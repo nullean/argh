@@ -10,7 +10,7 @@
     <PackageVersion Include="Proc" Version="0.22.1" />
     <PackageVersion Include="Proc.Fs" Version="0.22.1" />
     <!-- the build (build/scripts) -->
-    <PackageVersion Include="Runna.Fs" Version="0.2.0" />
+    <PackageVersion Include="Runna.Fs" Version="0.2.1" />
     <PackageVersion Include="FSharp.Core" Version="11.0.101" />
     <!-- netstandard2.0 only -->
     <PackageVersion Include="System.Memory" Version="4.6.3" />
@@ -18,7 +18,7 @@
     <!-- examples -->
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
     <!-- tests -->
-    <PackageVersion Include="TUnit" Version="1.87.12" />
+    <PackageVersion Include="TUnit" Version="1.90.2" />
     <PackageVersion Include="AwesomeAssertions" Version="9.6.0" />
   </ItemGroup>
   <!--
