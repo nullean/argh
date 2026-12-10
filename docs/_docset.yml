@@ -29,6 +29,7 @@ toc:
       - file: index.md
       - file: registration.md
       - file: namespaces.md
+      - file: aliases.md
   - folder: parameters
     children:
       - file: index.md

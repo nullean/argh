@@ -36,3 +36,4 @@ For programmatic route inspection, `ArghParser.Route(args)` returns a `RouteMatc
 
 - [Registration](registration.md) - detailed registration patterns
 - [Namespaces](namespaces.md) - grouping commands under shared paths
+- [Aliases and shortcuts](aliases.md) - extra names for commands and namespaces, and renamed commands

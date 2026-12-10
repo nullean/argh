@@ -108,6 +108,7 @@ public class RootHelpFullTextTests
 			  point-as-params-cmd
 			  point-cmd
 			  prop-doc-as-params
+			  rc                                            Shortcut for 'renamed-cmd'.
 			  renamed-cmd
 			  schema-default-value                          Schema test: command with a
 			                                                default value on --level.

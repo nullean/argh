@@ -49,6 +49,8 @@ public sealed partial class CliParserGenerator
 		public string? SchemaVersionOverride;
 		public string? EnvironmentPrefix;
 		public readonly RegistryNode Root = new();
+		/// <summary>Resolved aliases and shortcuts (<c>[Alias]</c>, <c>[Shortcut]</c>, <c>MapAlias</c>, <c>MapShortcut</c>).</summary>
+		public readonly List<AppAlias> Aliases = new();
 		public ImmutableArray<CommandModel> AllCommands = ImmutableArray<CommandModel>.Empty;
 		public ImmutableArray<GlobalMiddlewareRegistration> GlobalMiddleware = ImmutableArray<GlobalMiddlewareRegistration>.Empty;
 		public readonly List<ArglessNamespaceCodegenEntry> ArglessNamespaceCodegen = new();

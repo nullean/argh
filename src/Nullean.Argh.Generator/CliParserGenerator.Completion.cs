@@ -34,12 +34,12 @@ public sealed partial class CliParserGenerator
 
 		sb.AppendLine("\t\tprivate static readonly string[] __c_meta_root = new string[] { \"--help\", \"-h\", \"--version\" };");
 		EmitCompletionStringArray(sb, "__c_flags_global", CollectCompletionFlagStrings(globalMembers).ToList());
-		EmitNextSegmentsArray(sb, "__c_next_Root", app.Root);
+		EmitNextSegmentsArray(sb, "__c_next_Root", app.Root, ShortcutNamesAt(app, ImmutableArray<string>.Empty));
 
 		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
 		{
 			var key = CommandNamespacePathKey(path);
-			EmitNextSegmentsArray(sb, $"__c_next_{key}", node);
+			EmitNextSegmentsArray(sb, $"__c_next_{key}", node, ShortcutNamesAt(app, path));
 			var nsMembers = node.CommandNamespaceOptionsModel is { FlattenedMembers.Length: > 0 }
 				? node.CommandNamespaceOptionsModel.FlattenedMembers
 				: ImmutableArray<ParameterModel>.Empty;
@@ -94,6 +94,8 @@ public sealed partial class CliParserGenerator
 		sb.AppendLine("\t\t\t\t\tCompletionWriter.WriteFiltered(__c_next_Root, partial);");
 		sb.AppendLine("\t\t\t\treturn;");
 		sb.AppendLine("\t\t\t}");
+		if (app.Aliases.Count > 0)
+			sb.AppendLine("\t\t\tcommitted = ApplyAliases(committed, pos, true);");
 		sb.AppendLine("\t\t\tvar current = \"Root\";");
 		sb.AppendLine("\t\t\twhile (pos < committed.Length)");
 		sb.AppendLine("\t\t\t{");
@@ -456,9 +458,10 @@ public sealed partial class CliParserGenerator
 		sb.AppendLine("\t\t};");
 	}
 
-	private static void EmitNextSegmentsArray(StringBuilder sb, string name, RegistryNode node)
+	private static void EmitNextSegmentsArray(StringBuilder sb, string name, RegistryNode node, IEnumerable<string> shortcutNames)
 	{
 		var names = new List<string>();
+		names.AddRange(shortcutNames);
 		foreach (var ch in node.Children)
 			names.Add(ch.Segment);
 		foreach (var cmd in node.Commands.Where(c => !c.IsRootDefault))

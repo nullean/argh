@@ -10,4 +10,7 @@ internal static class CliHostPaths
 
 	/// <summary>The second host, whose app-root alias takes an <c>[Argument]</c> (issue #138).</summary>
 	internal const string RootArgumentHostDllFileName = "Nullean.Argh.Tests.RootArgumentHost.dll";
+
+	/// <summary>The host for <c>[Alias]</c>, <c>[Shortcut]</c>, <c>MapAlias</c> and <c>MapShortcut</c> (issue #164).</summary>
+	internal const string AliasHostDllFileName = "Nullean.Argh.Tests.AliasHost.dll";
 }
