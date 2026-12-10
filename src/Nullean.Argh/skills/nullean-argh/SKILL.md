@@ -90,8 +90,8 @@ All live in `Nullean.Argh` (`using Nullean.Argh;`), except the last group, in `N
 
 **Visibility**
 
-- `[Hidden]` on a command, parameter, property or class: leaves it out of `--help`. It still parses and still
-  shows in completions and in `__schema`. `[Hidden(Schema = true)]` also marks it `hidden: true` in `__schema`
+- `[Hidden]` on a command, parameter, property or class: leaves it out of `--help` and completions. It still parses
+  and still shows in `__schema`. `[Hidden(Schema = true)]` also marks it `hidden: true` in `__schema`
   so tools can skip it.
 - `[NoOptionsInjection]` on a method or class: the command does not have to take the global or namespace options
   type, so `AGH0021` stays quiet. The flags still parse.
