@@ -63,4 +63,30 @@ public class CompletionsTests
 		var result = CliHostRunner.Run("__complete", "pwsh", "--");
 		result.ExitCode.Should().Be(2);
 	}
+
+	private static string[] Suggestions(params string[] words) =>
+		CliHostRunner.StdoutText(CliHostRunner.Run(["__complete", "bash", "--", .. words])).Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
+
+	[Test]
+	public void Hidden_commands_and_namespaces_are_not_suggested_but_visible_ones_are()
+	{
+		var root = Suggestions("");
+		root.Should().Contain("visible-cmd").And.Contain("storage").And.Contain("schema-hidden-param");
+		root.Should().NotContain("hidden-cmd").And.NotContain("schema-hidden-ns").And.NotContain("schema-hidden-schema-ns");
+	}
+
+	[Test]
+	public void Hidden_flag_is_not_suggested_but_visible_ones_are()
+	{
+		var flags = Suggestions("schema-hidden-param", "--");
+		flags.Should().Contain("--name").And.NotContain("--internal-id");
+	}
+
+	[Test]
+	public void Hidden_command_still_runs()
+	{
+		var result = CliHostRunner.Run("hidden-cmd");
+		result.ExitCode.Should().Be(0);
+		CliHostRunner.StdoutText(result).Trim().Should().Be("hidden");
+	}
 }

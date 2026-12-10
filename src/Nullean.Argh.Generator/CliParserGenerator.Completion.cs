@@ -462,9 +462,10 @@ public sealed partial class CliParserGenerator
 	{
 		var names = new List<string>();
 		names.AddRange(shortcutNames);
-		foreach (var ch in node.Children)
+		// [Hidden] commands and namespaces are not suggested, as they are not in --help; they still run.
+		foreach (var ch in node.Children.Where(static c => !c.IsHidden))
 			names.Add(ch.Segment);
-		foreach (var cmd in node.Commands.Where(c => !c.IsRootDefault))
+		foreach (var cmd in node.Commands.Where(c => !c.IsRootDefault && !c.IsHidden))
 			names.Add(cmd.CommandName);
 		names.Sort(StringComparer.OrdinalIgnoreCase);
 		EmitCompletionStringArray(sb, name, names);
@@ -475,6 +476,9 @@ public sealed partial class CliParserGenerator
 		foreach (var p in members)
 		{
 			if (p.Kind != ParameterKind.Flag && p.Kind != ParameterKind.OptionsInjected)
+				continue;
+			// [Hidden] leaves the flag out of suggestions, as it does out of --help; it still parses.
+			if (p.IsHidden)
 				continue;
 			foreach (var s in ExpandFlagStrings(p))
 				yield return s;
