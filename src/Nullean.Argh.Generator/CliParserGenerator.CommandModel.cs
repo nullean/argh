@@ -51,7 +51,8 @@ public sealed partial class CliParserGenerator
 		bool IsDeprecated = false,
 		string? DeprecationMessage = null,
 		CommandIntentData? Intent = null,
-		CommandOutputData? Output = null
+		CommandOutputData? Output = null,
+		ImmutableArray<AliasSpec> AliasSpecs = default
 	)
 	{
 		/// <summary>Overload for the per-invocation Select step — uses <see cref="DiagnosticAccumulator"/> instead of SourceProductionContext.</summary>
@@ -184,7 +185,8 @@ public sealed partial class CliParserGenerator
 				IsDeprecated: isDeprecated,
 				DeprecationMessage: deprecationMsg,
 				Intent: TryGetCommandIntentData(method),
-				Output: BuildCommandOutputFromParameters(withDocs)
+				Output: BuildCommandOutputFromParameters(withDocs),
+				AliasSpecs: ReadAliasSpecs(method)
 			);
 		}
 

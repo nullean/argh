@@ -541,6 +541,8 @@ public sealed partial class CliParserGenerator
 		EmitTryParseRouteHierarchical(sb, app);
 		EmitIsIntrinsicCommand(sb, app);
 		EmitDispatchForNode(sb, app, app.Root, ImmutableArray<string>.Empty, "DispatchRoot", isRoot: true, entryAssemblyName);
+		if (app.Aliases.Count > 0)
+			EmitApplyAliases(sb, app, entryAssemblyName);
 		sb.AppendLine("\t\tprivate static bool? ParseNullableBool(string? raw, bool fromYesSwitch)");
 		sb.AppendLine("\t\t{");
 		sb.AppendLine("\t\t\tif (string.IsNullOrEmpty(raw)) return fromYesSwitch;");
@@ -611,6 +613,8 @@ public sealed partial class CliParserGenerator
 		if (hasLeadingOptionPrefetch)
 			sb.AppendLine("\t\t\tif (!TryParseGlobalOptions(args, idx)) return 2;");
 
+		if (app.Aliases.Count > 0)
+			sb.AppendLine("\t\t\tif (idx[0] < args.Length) args = ApplyAliases(args, idx[0], false);");
 		sb.AppendLine("\t\t\tif (idx[0] < args.Length && (args[idx[0]] == \"--help\" || args[idx[0]] == \"-h\"))");
 		sb.AppendLine("\t\t\t{");
 		sb.AppendLine("\t\t\t\tPrintRootHelp();");
@@ -656,9 +660,18 @@ public sealed partial class CliParserGenerator
 		maxOptWidthRoot = Math.Max(maxOptWidthRoot, "-h, --help".Length);
 
 		var visibleRootChildren = app.Root.Children.Where(static ch => !ch.IsHidden).ToList();
-		var maxNsListingW = visibleRootChildren.Count == 0 ? 0 : visibleRootChildren.Max(ch => ch.Segment.Length);
 		var visibleRootCmds = app.Root.Commands.Where(static c => !c.IsHidden).ToList();
-		var maxCmdListingW = visibleRootCmds.Count == 0 ? 0 : visibleRootCmds.Max(c => c.CommandName.Length);
+		var rootShortcuts = ShortcutRowsAt(app, ImmutableArray<string>.Empty, qualified: false);
+		var rootNsRows = MergeListingRows(
+			visibleRootChildren.Select(ch => (ch.Segment, ch.SummaryOneLiner)),
+			rootShortcuts.Where(static r => r.IsNamespace).Select(static r => (r.Name, r.Summary))
+		);
+		var rootCmdRows = MergeListingRows(
+			visibleRootCmds.Select(c => (c.CommandName, c.SummaryOneLiner)),
+			rootShortcuts.Where(static r => !r.IsNamespace).Select(static r => (r.Name, r.Summary))
+		);
+		var maxNsListingW = rootNsRows.Count == 0 ? 0 : rootNsRows.Max(r => r.Name.Length);
+		var maxCmdListingW = rootCmdRows.Count == 0 ? 0 : rootCmdRows.Max(r => r.Name.Length);
 
 		sb.AppendLine("\t\tprivate static void PrintRootHelp()");
 		sb.AppendLine("\t\t{");
@@ -687,25 +700,25 @@ public sealed partial class CliParserGenerator
 		);
 		EmitHelpOptionRows(sb, rootGlobalFlags, maxOptWidthRoot);
 		sb.AppendLine("\t\t\tConsole.Out.WriteLine();");
-		if (visibleRootChildren.Count > 0)
+		if (rootNsRows.Count > 0)
 		{
 			sb.AppendLine("\t\t\tConsole.Out.WriteLine(CliHelpFormatting.Section(\"Namespaces:\"));");
-			foreach (var ch in visibleRootChildren.OrderBy(ch => ch.Segment, StringComparer.OrdinalIgnoreCase).ThenBy(ch => ch.Segment, StringComparer.Ordinal))
+			foreach (var row in rootNsRows)
 			{
-				var sumArg = string.IsNullOrWhiteSpace(ch.SummaryOneLiner) ? "null" : $"\"{Escape(ch.SummaryOneLiner)}\"";
-				sb.AppendLine($"\t\t\tCliHelpFormatting.WriteHelpListNameAndDescription(true, \"{Escape(ch.Segment)}\", {sumArg}, {maxNsListingW});");
+				var sumArg = string.IsNullOrWhiteSpace(row.Summary) ? "null" : $"\"{Escape(row.Summary)}\"";
+				sb.AppendLine($"\t\t\tCliHelpFormatting.WriteHelpListNameAndDescription(true, \"{Escape(row.Name)}\", {sumArg}, {maxNsListingW});");
 			}
 
 			sb.AppendLine("\t\t\tConsole.Out.WriteLine();");
 		}
 
-		if (visibleRootCmds.Count > 0)
+		if (rootCmdRows.Count > 0)
 		{
 			sb.AppendLine("\t\t\tConsole.Out.WriteLine(CliHelpFormatting.Section(\"Commands:\"));");
-			foreach (var c in visibleRootCmds.OrderBy(c => c.CommandName, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.CommandName, StringComparer.Ordinal))
+			foreach (var row in rootCmdRows)
 			{
-				var sumArg = string.IsNullOrWhiteSpace(c.SummaryOneLiner) ? "null" : $"\"{Escape(c.SummaryOneLiner)}\"";
-				sb.AppendLine($"\t\t\tCliHelpFormatting.WriteHelpListNameAndDescription(false, \"{Escape(c.CommandName)}\", {sumArg}, {maxCmdListingW});");
+				var sumArg = string.IsNullOrWhiteSpace(row.Summary) ? "null" : $"\"{Escape(row.Summary)}\"";
+				sb.AppendLine($"\t\t\tCliHelpFormatting.WriteHelpListNameAndDescription(false, \"{Escape(row.Name)}\", {sumArg}, {maxCmdListingW});");
 			}
 		}
 
@@ -753,11 +766,18 @@ public sealed partial class CliParserGenerator
 		maxOptWidth = Math.Max(maxOptWidth, "-h, --help".Length);
 
 		var visibleChildNamespaces = node.Children.Where(static ch => !ch.IsHidden).ToList();
-		var maxChildNsListingW = visibleChildNamespaces.Count == 0 ? 0 : visibleChildNamespaces.Max(ch => FormatQualifiedCliPath(path, ch.Segment).Length);
-		var maxChildCmdListingW = 0;
 		var visibleNodeCmds = node.Commands.Where(static c => !c.IsHidden).ToList();
-		if (visibleNodeCmds.Count > 0)
-			maxChildCmdListingW = visibleNodeCmds.Max(c => FormatQualifiedCliPath(path, c.CommandName).Length);
+		var nsShortcuts = ShortcutRowsAt(app, path, qualified: true);
+		var childNsRows = MergeListingRows(
+			visibleChildNamespaces.Select(ch => (FormatQualifiedCliPath(path, ch.Segment), ch.SummaryOneLiner)),
+			nsShortcuts.Where(static r => r.IsNamespace).Select(static r => (r.Name, r.Summary))
+		);
+		var childCmdRows = MergeListingRows(
+			visibleNodeCmds.Select(c => (FormatQualifiedCliPath(path, c.CommandName), c.SummaryOneLiner)),
+			nsShortcuts.Where(static r => !r.IsNamespace).Select(static r => (r.Name, r.Summary))
+		);
+		var maxChildNsListingW = childNsRows.Count == 0 ? 0 : childNsRows.Max(r => r.Name.Length);
+		var maxChildCmdListingW = childCmdRows.Count == 0 ? 0 : childCmdRows.Max(r => r.Name.Length);
 
 		sb.AppendLine($"\t\tprivate static void PrintHelp_CommandNamespace_{key}()");
 		sb.AppendLine("\t\t{");
@@ -794,30 +814,25 @@ public sealed partial class CliParserGenerator
 			}
 		}
 
-		if (visibleChildNamespaces.Count > 0)
+		if (childNsRows.Count > 0)
 		{
 			sb.AppendLine("\t\t\tConsole.Out.WriteLine(CliHelpFormatting.Section(\"Namespaces:\"));");
-			foreach (var ch in visibleChildNamespaces.OrderBy(ch => ch.Segment, StringComparer.OrdinalIgnoreCase).ThenBy(
-				ch => ch.Segment,
-				StringComparer.Ordinal
-			))
+			foreach (var row in childNsRows)
 			{
-				var fullNs = FormatQualifiedCliPath(path, ch.Segment);
-				var sumArg = string.IsNullOrWhiteSpace(ch.SummaryOneLiner) ? "null" : $"\"{Escape(ch.SummaryOneLiner)}\"";
-				sb.AppendLine($"\t\t\tCliHelpFormatting.WriteHelpListNameAndDescription(true, \"{Escape(fullNs)}\", {sumArg}, {maxChildNsListingW});");
+				var sumArg = string.IsNullOrWhiteSpace(row.Summary) ? "null" : $"\"{Escape(row.Summary)}\"";
+				sb.AppendLine($"\t\t\tCliHelpFormatting.WriteHelpListNameAndDescription(true, \"{Escape(row.Name)}\", {sumArg}, {maxChildNsListingW});");
 			}
 
 			sb.AppendLine("\t\t\tConsole.Out.WriteLine();");
 		}
 
-		if (visibleNodeCmds.Count > 0)
+		if (childCmdRows.Count > 0)
 		{
 			sb.AppendLine("\t\t\tConsole.Out.WriteLine(CliHelpFormatting.Section(\"Commands:\"));");
-			foreach (var c in visibleNodeCmds.OrderBy(c => c.CommandName, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.CommandName, StringComparer.Ordinal))
+			foreach (var row in childCmdRows)
 			{
-				var fullCmd = FormatQualifiedCliPath(path, c.CommandName);
-				var sumArg = string.IsNullOrWhiteSpace(c.SummaryOneLiner) ? "null" : $"\"{Escape(c.SummaryOneLiner)}\"";
-				sb.AppendLine($"\t\t\tCliHelpFormatting.WriteHelpListNameAndDescription(false, \"{Escape(fullCmd)}\", {sumArg}, {maxChildCmdListingW});");
+				var sumArg = string.IsNullOrWhiteSpace(row.Summary) ? "null" : $"\"{Escape(row.Summary)}\"";
+				sb.AppendLine($"\t\t\tCliHelpFormatting.WriteHelpListNameAndDescription(false, \"{Escape(row.Name)}\", {sumArg}, {maxChildCmdListingW});");
 			}
 		}
 

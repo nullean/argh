@@ -169,6 +169,8 @@ public sealed partial class CliParserGenerator
 					var isNs = IsInvocationInsideMapNamespaceConfigure(invocation);
 					return AnalyzeMapRootInvocation(invocation, semanticModel, filePath, spanStart, parseOpts, isNamespaceRoot: isNs);
 				}
+			case "MapAlias" or "MapShortcut":
+				return AnalyzeMapAliasInvocation(invocation, method, semanticModel, filePath, spanStart);
 			case "MapNamespace":
 				return AnalyzeMapNamespaceInvocation(invocation, semanticModel, filePath, spanStart, parseOpts, ct);
 			default:
@@ -530,6 +532,7 @@ public sealed partial class CliParserGenerator
 		}
 
 		app.AllCommands = dedup.Values.ToImmutableArray();
+		BuildAliases(context, app, sorted);
 		// GlobalOptionsModel is set during ProcessAnalyzedInvocationsForNode.
 
 		// Pre-compute injection chains once per command; reused by validation, FixOptionsParamsInCommands, EmitOptionsReconstructLocals, and emit.

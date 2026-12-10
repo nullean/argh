@@ -46,6 +46,8 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 			case "UseSchemaVersion":
 			case "DocumentEnvironmentVariables":
 			case "MapNamespace":
+			case "MapAlias":
+			case "MapShortcut":
 			case "MapRoot":
 			case "UseGlobalOptions":
 			case "UseNamespaceOptions":
