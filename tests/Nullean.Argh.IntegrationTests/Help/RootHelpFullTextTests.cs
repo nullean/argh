@@ -28,7 +28,6 @@ public class RootHelpFullTextTests
 			  --severity <enum>    Enum default for global-flag parsing regression. [default: information]
 			                       One of: <trace|information|warning>
 			  -m, --mode <string>  Test-only global mode label (non-bool global short-option coverage). [default: ]
-			  --api-url <string>   API URL for env-binding global options tests. [env: TEST_API_URL]
 
 			Namespaces:
 			  alias-followed  Root alias followed by additional mapped command classes.

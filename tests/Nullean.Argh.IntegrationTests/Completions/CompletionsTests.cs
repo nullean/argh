@@ -89,4 +89,17 @@ public class CompletionsTests
 		result.ExitCode.Should().Be(0);
 		CliHostRunner.StdoutText(result).Trim().Should().Be("hidden");
 	}
+
+	[Test]
+	public void Hidden_flag_is_absent_from_help_but_still_parses()
+	{
+		var help = CliHostRunner.Run(new Dictionary<string, string>(StringComparer.Ordinal) { ["NO_COLOR"] = "1" }, "schema-hidden-param", "--help");
+		help.ExitCode.Should().Be(0);
+		var text = CliHostRunner.StdoutText(help);
+		text.Should().Contain("--name").And.NotContain("internal-id");
+
+		var run = CliHostRunner.Run("schema-hidden-param", "--name", "x", "--internal-id", "y");
+		run.ExitCode.Should().Be(0);
+		CliHostRunner.StdoutText(run).Trim().Should().Be("name:x");
+	}
 }
