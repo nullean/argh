@@ -561,6 +561,9 @@ public sealed partial class CliParserGenerator
 		var continuationIndent = new string(' ', maxOptWidth + 4);
 		foreach (var p in rows)
 		{
+			// [Hidden] keeps the flag out of --help; it still parses and shows in __schema unless Schema is hidden too.
+			if (p.IsHidden)
+				continue;
 			var left = HelpLayout.FormatOptionLeftCell(p).PadRight(maxOptWidth);
 			var desc = BuildDescriptionSuffix(p, forPositional: false, environmentPrefix);
 			var validationLine = BuildValidationLine(p);
@@ -721,11 +724,11 @@ public sealed partial class CliParserGenerator
 		);
 
 		var widthCandidates = new List<int> { "-h, --help".Length };
-		widthCandidates.AddRange(globalFlagMembers.Select(p => HelpLayout.FormatOptionLeftCell(p).Length));
+		widthCandidates.AddRange(globalFlagMembers.Where(static p => !p.IsHidden).Select(p => HelpLayout.FormatOptionLeftCell(p).Length));
 		foreach ((_, var rows) in namespaceOptionSections)
-			widthCandidates.AddRange(rows.Select(p => HelpLayout.FormatOptionLeftCell(p).Length));
+			widthCandidates.AddRange(rows.Where(static p => !p.IsHidden).Select(p => HelpLayout.FormatOptionLeftCell(p).Length));
 
-		widthCandidates.AddRange(commandOnlyFlags.Select(p => HelpLayout.FormatOptionLeftCell(p).Length));
+		widthCandidates.AddRange(commandOnlyFlags.Where(static p => !p.IsHidden).Select(p => HelpLayout.FormatOptionLeftCell(p).Length));
 		var maxOptWidth = Math.Min(widthCandidates.Max(), 40);
 		maxOptWidth = Math.Max(maxOptWidth, "-h, --help".Length);
 
@@ -814,7 +817,7 @@ public sealed partial class CliParserGenerator
 			sb.AppendLine("\t\t\tConsole.Out.WriteLine();");
 		}
 
-		if (commandOnlyFlags.Count > 0)
+		if (commandOnlyFlags.Any(static p => !p.IsHidden))
 		{
 			sb.AppendLine("\t\t\tConsole.Out.WriteLine(CliHelpFormatting.Section(\"Options:\"));");
 			EmitHelpOptionRows(sb, commandOnlyFlags, maxOptWidth, app.EnvironmentPrefix);
