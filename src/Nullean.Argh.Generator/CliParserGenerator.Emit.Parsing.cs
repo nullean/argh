@@ -450,6 +450,14 @@ public sealed partial class CliParserGenerator
 								$"decimal.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? {tmpName}P : {tmpName}",
 							"decimal?" =>
 								$"decimal.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? (decimal?){tmpName}P : {tmpName}",
+							"byte" =>
+								$"byte.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? {tmpName}P : {tmpName}",
+							"byte?" =>
+								$"byte.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? (byte?){tmpName}P : {tmpName}",
+							"char" => $"char.TryParse({tmpName}Txt, out var {tmpName}P) ? {tmpName}P : {tmpName}",
+							"char?" => $"char.TryParse({tmpName}Txt, out var {tmpName}P) ? (char?){tmpName}P : {tmpName}",
+							"Guid" => $"global::System.Guid.TryParse({tmpName}Txt, out var {tmpName}P) ? {tmpName}P : {tmpName}",
+							"Guid?" => $"global::System.Guid.TryParse({tmpName}Txt, out var {tmpName}P) ? (global::System.Guid?){tmpName}P : {tmpName}",
 							"DateTime" =>
 								$"global::System.DateTime.TryParse({tmpName}Txt, System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind | global::System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var {tmpName}P) ? {tmpName}P : {tmpName}",
 							"DateTime?" =>
@@ -604,7 +612,7 @@ public sealed partial class CliParserGenerator
 				flagHelpStdErrMethodName: flagHelpStdErrMethodName,
 				parseFailureRunHint: parseFailureRunHint
 			);
-			if (p.CollectionTargetIsReadOnlySet)
+			if (p.CollectionTargetIsSet)
 			{
 				sb.AppendLine($"\t\t\t\t\tif (!{acc}.Add(__ce_{p.LocalVarName}))");
 				sb.AppendLine("\t\t\t\t\t{");
@@ -640,7 +648,7 @@ public sealed partial class CliParserGenerator
 				flagHelpStdErrMethodName: flagHelpStdErrMethodName,
 				parseFailureRunHint: parseFailureRunHint
 			);
-			if (p.CollectionTargetIsReadOnlySet)
+			if (p.CollectionTargetIsSet)
 			{
 				sb.AppendLine($"\t\t\t\tif (!{acc}.Add(__ce_{p.LocalVarName}))");
 				sb.AppendLine("\t\t\t\t{");
@@ -666,17 +674,14 @@ public sealed partial class CliParserGenerator
 
 		var declType = p.FullDeclaredTypeFq ?? "object";
 		var useNullWhenUnset = !p.IsRequired && p.DeclaredNullableAnnotated;
+		// ImmutableArray<T> is a struct: a nullable one is Nullable<>, which is not a recognised shape, so it never takes the null path.
+		var built = p.CollectionTargetIsArray
+			? $"{acc}.ToArray()"
+			: p.CollectionTargetIsImmutableArray ? $"global::System.Collections.Immutable.ImmutableArray.CreateRange({acc})" : acc;
 		if (useNullWhenUnset)
-		{
-			if (p.CollectionTargetIsArray)
-				sb.AppendLine($"\t\t\t{declType} {p.LocalVarName} = {acc}.Count == 0 ? null : {acc}.ToArray();");
-			else
-				sb.AppendLine($"\t\t\t{declType} {p.LocalVarName} = {acc}.Count == 0 ? null : {acc};");
-		}
-		else if (p.CollectionTargetIsArray)
-			sb.AppendLine($"\t\t\t{declType} {p.LocalVarName} = {acc}.ToArray();");
+			sb.AppendLine($"\t\t\t{declType} {p.LocalVarName} = {acc}.Count == 0 ? null : {built};");
 		else
-			sb.AppendLine($"\t\t\t{declType} {p.LocalVarName} = {acc};");
+			sb.AppendLine($"\t\t\t{declType} {p.LocalVarName} = {built};");
 	}
 
 	private static void EmitAsParametersConstruction(StringBuilder sb, CommandModel cmd)
@@ -984,7 +989,10 @@ public sealed partial class CliParserGenerator
 		string? runHint
 	)
 	{
-		var lenExpr = p.CollectionTargetIsArray ? $"{varName}.Length" : $"{varName}.Count";
+		// IEnumerable<T> has no Count member; the value is a List<T> built by the parser, but Enumerable.Count is the honest way to ask.
+		var lenExpr = p.CollectionTargetIsArray || p.CollectionTargetIsImmutableArray
+			? $"{varName}.Length"
+			: p.CollectionTargetIsEnumerable ? $"global::System.Linq.Enumerable.Count({varName})" : $"{varName}.Count";
 		var nullGuard = !p.IsRequired && p.DeclaredNullableAnnotated ? $"{varName} != null && " : "";
 		string ccCond;
 		string ccMsg;

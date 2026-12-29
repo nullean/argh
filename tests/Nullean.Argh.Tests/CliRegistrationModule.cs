@@ -113,6 +113,41 @@ internal static class CliRegistrationModule
 		// Expression-bodied configure lambdas: nested MapNamespace must stay under each parent (AGH0022); same nested segment under two parents is OK.
 		app.Map("cross-assembly-echo", CrossAssemblyHandlers.Echo);
 		app.Map("ext-ns-as-params-echo", CrossAssemblyHandlers.ExternalNsEcho);
+		app.MapNamespace("bind", "Binding type coverage", g =>
+		{
+			g.Map("ilist", BindingShapeHandlers.IListCmd);
+			g.Map("icollection", BindingShapeHandlers.ICollectionCmd);
+			g.Map("ireadonlycollection", BindingShapeHandlers.IReadOnlyCollectionCmd);
+			g.Map("iset", BindingShapeHandlers.ISetCmd);
+			g.Map("hashset", BindingShapeHandlers.HashSetCmd);
+			g.Map("immutable-array", BindingShapeHandlers.ImmutableArrayCmd);
+			g.Map("ienumerable", BindingShapeHandlers.IEnumerableCmd);
+			g.Map("iset-enum", BindingShapeHandlers.ISetEnumCmd);
+			g.Map("immutable-array-sep", BindingShapeHandlers.ImmutableArraySepCmd);
+			g.Map("hashset-sep", BindingShapeHandlers.HashSetSepCmd);
+			g.Map("opt-ilist", BindingShapeHandlers.OptIListCmd);
+			g.Map("opt-iset", BindingShapeHandlers.OptISetCmd);
+			g.Map("opt-immutable-array", BindingShapeHandlers.OptImmutableArrayCmd);
+			g.Map("min-ienumerable", BindingShapeHandlers.MinIEnumerableCmd);
+			g.Map("max-ienumerable", BindingShapeHandlers.MaxIEnumerableCmd);
+			g.Map("min-icollection", BindingShapeHandlers.MinICollectionCmd);
+			g.Map("max-immutable-array", BindingShapeHandlers.MaxImmutableArrayCmd);
+			g.Map("min-hashset", BindingShapeHandlers.MinHashSetCmd);
+			g.Map("min-ireadonlycollection", BindingShapeHandlers.MinIReadOnlyCollectionCmd);
+			g.Map("guid", BindingShapeHandlers.GuidCmd);
+			g.Map("opt-guid", BindingShapeHandlers.OptGuidCmd);
+			g.Map("guid-arg", BindingShapeHandlers.GuidArgCmd);
+			g.Map("guid-env", BindingShapeHandlers.GuidEnvCmd);
+			g.Map("char", BindingShapeHandlers.CharCmd);
+			g.Map("opt-char", BindingShapeHandlers.OptCharCmd);
+			g.Map("byte", BindingShapeHandlers.ByteCmd);
+			g.Map("opt-byte", BindingShapeHandlers.OptByteCmd);
+			g.Map("byte-default", BindingShapeHandlers.ByteDefaultCmd);
+			g.Map("guid-list", BindingShapeHandlers.GuidListCmd);
+			g.Map("byte-array", BindingShapeHandlers.ByteArrayCmd);
+			g.Map("char-set", BindingShapeHandlers.CharSetCmd);
+			g.Map("guid-variadic", BindingShapeHandlers.GuidVariadicCmd);
+		});
 		app.MapNamespace(
 			"billing",
 			"Billing commands",

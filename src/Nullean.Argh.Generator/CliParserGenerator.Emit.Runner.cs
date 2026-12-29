@@ -753,7 +753,7 @@ public sealed partial class CliParserGenerator
 			if (p.IsCollection && p.Kind == ParameterKind.Flag)
 			{
 				var elemFq = GetElementCSharpFq(p);
-				var accType = p.CollectionTargetIsReadOnlySet ? "global::System.Collections.Generic.HashSet" : "global::System.Collections.Generic.List";
+				var accType = p.CollectionTargetIsSet ? "global::System.Collections.Generic.HashSet" : "global::System.Collections.Generic.List";
 				sb.AppendLine($"\t\t\tvar {p.LocalVarName}_acc = new {accType}<{elemFq}>();");
 				continue;
 			}
@@ -802,6 +802,12 @@ public sealed partial class CliParserGenerator
 			"double" => "double",
 			"decimal" => "decimal",
 			"bool" => "bool",
+			"byte" => "byte",
+			"char" => "char",
+			"Guid" => "global::System.Guid",
+			"byte?" => "byte?",
+			"char?" => "char?",
+			"Guid?" => "global::System.Guid?",
 			"DateTime" => "global::System.DateTime",
 			"DateTimeOffset" => "global::System.DateTimeOffset",
 			"TimeSpan" => "global::System.TimeSpan",
@@ -933,6 +939,12 @@ public sealed partial class CliParserGenerator
 			"decimal?" => "decimal?",
 			"bool" => "bool",
 			"bool?" => "bool?",
+			"byte" => "byte",
+			"byte?" => "byte?",
+			"char" => "char",
+			"char?" => "char?",
+			"Guid" => "global::System.Guid",
+			"Guid?" => "global::System.Guid?",
 			"DateTime" => "global::System.DateTime",
 			"DateTime?" => "global::System.DateTime?",
 			"DateTimeOffset" => "global::System.DateTimeOffset",
@@ -1362,7 +1374,7 @@ public sealed partial class CliParserGenerator
 			return;
 		}
 
-		if (p.Special == BoolSpecialKind.None && p.TypeName is "int?" or "long?" or "float?" or "double?" or "decimal?")
+		if (p.Special == BoolSpecialKind.None && p.TypeName is "int?" or "long?" or "float?" or "double?" or "decimal?" or "byte?" or "char?" or "Guid?")
 		{
 			EmitNullableNumericParseFromString(
 				sb,
@@ -1780,6 +1792,30 @@ public sealed partial class CliParserGenerator
 						sb.AppendLine($"{ind}{targetVar} = {tmp};");
 					break;
 				}
+			case BoolSpecialKind.None when p.TypeName == "byte":
+				sb.AppendLine($"{ind}if (!byte.TryParse({rawExpr}, NumberStyles.Integer, CultureInfo.InvariantCulture, {Out(targetVar)}))");
+				sb.AppendLine($"{ind}{{");
+				sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid byte for --{e}: '{{{rawExpr}}}'.\");");
+				EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
+				sb.AppendLine($"{ind}\t{failureExit};");
+				sb.AppendLine($"{ind}}}");
+				break;
+			case BoolSpecialKind.None when p.TypeName == "char":
+				sb.AppendLine($"{ind}if (!char.TryParse({rawExpr}, {Out(targetVar)}))");
+				sb.AppendLine($"{ind}{{");
+				sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid char for --{e}: '{{{rawExpr}}}'.\");");
+				EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
+				sb.AppendLine($"{ind}\t{failureExit};");
+				sb.AppendLine($"{ind}}}");
+				break;
+			case BoolSpecialKind.None when p.TypeName == "Guid":
+				sb.AppendLine($"{ind}if (!global::System.Guid.TryParse({rawExpr}, {Out(targetVar)}))");
+				sb.AppendLine($"{ind}{{");
+				sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid Guid for --{e}: '{{{rawExpr}}}'.\");");
+				EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
+				sb.AppendLine($"{ind}\t{failureExit};");
+				sb.AppendLine($"{ind}}}");
+				break;
 			case BoolSpecialKind.None when p.TypeName == "bool":
 				if (outVarKeyword)
 					sb.AppendLine($"{ind}var {targetVar} = bool.TryParse({rawExpr}, out var tmpBool) ? tmpBool : true;");
@@ -2090,6 +2126,15 @@ public sealed partial class CliParserGenerator
 				break;
 			case "decimal?":
 				sb.AppendLine($"{ind}\tif (!decimal.TryParse({rawExpr}, NumberStyles.Number, CultureInfo.InvariantCulture, out var {parsedOut}))");
+				break;
+			case "byte?":
+				sb.AppendLine($"{ind}\tif (!byte.TryParse({rawExpr}, NumberStyles.Integer, CultureInfo.InvariantCulture, out var {parsedOut}))");
+				break;
+			case "char?":
+				sb.AppendLine($"{ind}\tif (!char.TryParse({rawExpr}, out var {parsedOut}))");
+				break;
+			case "Guid?":
+				sb.AppendLine($"{ind}\tif (!global::System.Guid.TryParse({rawExpr}, out var {parsedOut}))");
 				break;
 			default:
 				throw new InvalidOperationException($"Unexpected nullable numeric type '{p.TypeName}'.");

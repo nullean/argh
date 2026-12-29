@@ -966,6 +966,7 @@ public sealed partial class CliParserGenerator
 		return p.TypeName switch
 		{
 			"string" => p.DefaultValueLiteral.Trim('"'),
+			"char" or "char?" => p.DefaultValueLiteral.Trim('\''),
 			_ => p.DefaultValueLiteral
 		};
 	}

@@ -33,6 +33,7 @@ public class RootHelpFullTextTests
 			  alias-followed  Root alias followed by additional mapped command classes.
 			  alias-scope     Root-alias integration test namespace.
 			  billing         Billing commands
+			  bind            Binding type coverage
 			  env-ns          Env binding namespace options tests.
 			  storage         Commands under storage. Nested BlobCommands must be registered
 			                  explicitly via MapNamespace<BlobCommands>.

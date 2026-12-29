@@ -50,7 +50,11 @@ public sealed partial class CliParserGenerator
 		bool AsParametersUseInit = false,
 		string? AsParametersClrName = null,
 		bool CollectionTargetIsArray = false,
-		bool CollectionTargetIsReadOnlySet = false,
+		bool CollectionTargetIsSet = false,
+		/// <summary>True when the declared collection type is <c>ImmutableArray&lt;T&gt;</c> (built with <c>CreateRange</c>; counted with <c>Length</c>).</summary>
+		bool CollectionTargetIsImmutableArray = false,
+		/// <summary>True when the declared collection type is <c>IEnumerable&lt;T&gt;</c>, which has no <c>Count</c> member to check count constraints against.</summary>
+		bool CollectionTargetIsEnumerable = false,
 		/// <summary>True when the declared collection type uses NRT annotation (e.g. <c>IReadOnlySet&lt;int&gt;?</c>). Optional params with this shape default to null when no values were parsed.</summary>
 		bool DeclaredNullableAnnotated = false,
 		bool ElementIsValueType = false,
@@ -158,6 +162,16 @@ public sealed partial class CliParserGenerator
 				out var pFq,
 				out var cFq
 			);
+			if (
+				reportAcc is not null && reportFallbackLocation is not null && elemSk == CliScalarKind.Primitive && elemTn ==
+					"string" && IsUnsupportedScalarType(elementType, isCollectionElement: true)
+			)
+				reportAcc.Add(
+					UnsupportedParameterType,
+					reportFallbackLocation,
+					symbolName,
+					collectionType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
+				);
 			var eCliMem = elemSk == CliScalarKind.Enum ? TryGetEnumCliNames(elementType) : default;
 			var elemEnumDocs = elemSk == CliScalarKind.Enum ? TryGetEnumDocs(elementType) : null;
 			if (reportAcc is not null)
@@ -220,7 +234,9 @@ public sealed partial class CliParserGenerator
 				ElementCustomValueTypeFq: cFq,
 				FullDeclaredTypeFq: fq,
 				CollectionTargetIsArray: collectionType is IArrayTypeSymbol,
-				CollectionTargetIsReadOnlySet: defFq == "global::System.Collections.Generic.IReadOnlySet<T>",
+				CollectionTargetIsSet: defFq is "global::System.Collections.Generic.IReadOnlySet<T>" or "global::System.Collections.Generic.ISet<T>" or "global::System.Collections.Generic.HashSet<T>",
+				CollectionTargetIsImmutableArray: defFq == "global::System.Collections.Immutable.ImmutableArray<T>",
+				CollectionTargetIsEnumerable: defFq == "global::System.Collections.Generic.IEnumerable<T>",
 				DeclaredNullableAnnotated: declaredNullableAnnotated,
 				ElementIsValueType: elementType.IsValueType,
 				ElementEnumMemberDocs: elemEnumDocs,
@@ -306,7 +322,19 @@ public sealed partial class CliParserGenerator
 				out var customValFq
 			);
 			if (reportAcc is not null)
+			{
 				ReportFilesystemPathAttributeIssues(p, sk, p.Name, reportAcc, reportFallbackLocation);
+				if (
+					reportFallbackLocation is not null && sk == CliScalarKind.Primitive && bs == BoolSpecialKind.None && typeName.TrimEnd('?') ==
+						"string" && IsUnsupportedScalarType(p.Type, isCollectionElement: false)
+				)
+					reportAcc.Add(
+						UnsupportedParameterType,
+						reportFallbackLocation,
+						p.Name,
+						p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
+					);
+			}
 
 			var required = ComputeRequired(p, bs);
 			var defLit = TryGetDefaultLiteral(p, bs);
@@ -1203,6 +1231,26 @@ public sealed partial class CliParserGenerator
 			return BoolSpecialKind.None;
 		}
 
+		/// <summary>
+		/// True when <paramref name="type"/> fell through the scalar classification as the "string" fallback although it is not
+		/// a string, and no conversion from the parsed string can exist, so the generated handler call would not compile.
+		/// Class and interface types are deliberately not reported for a bare parameter: they may be options types
+		/// that are spliced in later, or a type that string converts to (<c>object</c>, <c>IComparable</c>).
+		/// </summary>
+		private static bool IsUnsupportedScalarType(ITypeSymbol type, bool isCollectionElement)
+		{
+			var t = type;
+			if (t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nn)
+				t = nn.TypeArguments[0];
+			if (t.SpecialType == SpecialType.System_String || t.TypeKind is TypeKind.Enum or TypeKind.Error or TypeKind.TypeParameter)
+				return false;
+			if (GetSimpleTypeName(t) != "string")
+				return false;
+			if (isCollectionElement)
+				return true;
+			return t.TypeKind is TypeKind.Struct or TypeKind.Delegate or TypeKind.Array or TypeKind.Pointer or TypeKind.FunctionPointer;
+		}
+
 		private static string GetSimpleTypeName(ITypeSymbol type)
 		{
 			if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nn)
@@ -1227,6 +1275,10 @@ public sealed partial class CliParserGenerator
 				return "decimal";
 			if (type.SpecialType == SpecialType.System_Boolean)
 				return "bool";
+			if (type.SpecialType == SpecialType.System_Byte)
+				return "byte";
+			if (type.SpecialType == SpecialType.System_Char)
+				return "char";
 
 			if (type is INamedTypeSymbol named)
 			{
@@ -1241,6 +1293,8 @@ public sealed partial class CliParserGenerator
 						return "TimeSpan";
 					case "global::System.DateOnly":
 						return "DateOnly";
+					case "global::System.Guid":
+						return "Guid";
 				}
 			}
 
