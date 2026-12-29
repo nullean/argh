@@ -450,6 +450,21 @@ public sealed partial class CliParserGenerator
 			return;
 		}
 
+		// A variadic positional takes everything that is left; otherwise a token past the last declared
+		// positional would be dropped and the command would report success for input it never read.
+		// Not for the standalone DTO TryParseArgh above: it is handed the whole command line, command
+		// path included, and stays tolerant.
+		if (!cmd.Parameters.Any(p => p.Kind == ParameterKind.Positional && p.IsVariadic))
+		{
+			sb.AppendLine($"\t\t\tif (positionals.Count > {posIndex})");
+			sb.AppendLine("\t\t\t{");
+			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine($\"Error: unexpected argument '{{positionals[{posIndex}]}}'.\");");
+			if (helpMethodName is not null)
+				sb.AppendLine($"\t\t\t\t{helpMethodName}();");
+			sb.AppendLine($"\t\t\t\t{failureExit};");
+			sb.AppendLine("\t\t\t}");
+		}
+
 		EmitAsParametersConstruction(sb, cmd);
 
 		EmitValidationChecks(sb, cmd, failureExit, entryAssemblyName, flagHelpStdErrMethodName);
