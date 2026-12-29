@@ -62,7 +62,11 @@ internal static class SchemaExportCommand
 							"fileExtensions",
 							"existing",
 							"nonExisting",
-							"rejectSymbolicLinks"
+							"rejectSymbolicLinks",
+							"files",
+							"directories",
+							"allowEmpty",
+							"matchCount"
 						],
 					(nameof(CliIntentSchema), "scope") => ["file", "directory", "global"],
 					(nameof(CliDefaultHandlerSchema), "kind") => ["root", "namespace"],

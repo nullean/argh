@@ -97,6 +97,7 @@ internal static class CliRegistrationModule
 			g.UseNamespaceOptions<EnvTestNamespaceOptions>();
 			g.Map("key", EnvBindingHandlers.EnvNs);
 		});
+		app.MapNamespace<GlobCliCommands>("glob");
 		app.Map("schema-default-value", SchemaSpecificHandlers.SchemaDefaultValue);
 		app.Map("schema-separator-list", SchemaSpecificHandlers.SchemaSeparatorList);
 		app.Map("schema-hidden-param", SchemaSpecificHandlers.SchemaHiddenParam);

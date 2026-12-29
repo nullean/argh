@@ -114,9 +114,19 @@ Run 'myapp ingest --help' for usage.
 
 `[MinLength]` / `[MaxLength]` / `[Length]` on the same collection continue to validate item *count* (see [Collection validation](#collection-validation) above) and combine with the per-item filesystem checks.
 
+### Globs
+
+[`Glob`](../parameters/globs.md) parameters accept `[Existing]`, `[RejectSymbolicLinks]` and `[FileExtensions]`, applied to every matched file with all failures reported together. A glob that matches nothing is an error unless `[AllowEmpty]`; `[Files]` and `[Directories]` choose what may match, and `[MinLength]` / `[MaxLength]` on a single `Glob` bound the number of matches.
+
+| Attribute | Applies to | Help token |
+|-----------|------------|------------|
+| `[Files]` | `Glob` | `[files]` |
+| `[Directories]` | `Glob` | `[directories]` |
+| `[AllowEmpty]` | `Glob` | `[may match nothing]` |
+
 ## Schema integration
 
-Validations include JSON `kind` values in `__schema` output: `existing`, `nonExisting`, `rejectSymbolicLinks`, `expandUserProfile`.
+Validations include JSON `kind` values in `__schema` output: `existing`, `nonExisting`, `rejectSymbolicLinks`, `expandUserProfile`, and for `Glob` parameters `files`, `directories`, `allowEmpty`, `matchCount`.
 
 Validation also runs through the `TryParseArgh` static extension emitted for `[AsParameters]` DTOs, so unit tests can assert constraints without spawning a subprocess.
 

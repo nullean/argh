@@ -172,6 +172,27 @@ public sealed class RejectSymbolicLinksAttribute : Attribute;
 public sealed class ExpandUserProfileAttribute : Attribute;
 
 /// <summary>
+/// A <see cref="Glob"/> may match files only. Directories are ignored (and a trailing <c>/</c> in the pattern matches nothing).
+/// Implied by <c>[FileExtensions]</c>. Only valid on <see cref="Glob"/> parameters, properties and collections of them.
+/// </summary>
+[AttributeUsage(AttributeTargets.Parameter | AttributeTargets.Property)]
+public sealed class FilesAttribute : Attribute;
+
+/// <summary>
+/// A <see cref="Glob"/> may match directories only. Files are ignored.
+/// Only valid on <see cref="Glob"/> parameters, properties and collections of them.
+/// </summary>
+[AttributeUsage(AttributeTargets.Parameter | AttributeTargets.Property)]
+public sealed class DirectoriesAttribute : Attribute;
+
+/// <summary>
+/// A <see cref="Glob"/> that matches nothing is accepted (an empty result) instead of failing with exit code 2.
+/// Only valid on <see cref="Glob"/> parameters, properties and collections of them.
+/// </summary>
+[AttributeUsage(AttributeTargets.Parameter | AttributeTargets.Property)]
+public sealed class AllowEmptyAttribute : Attribute;
+
+/// <summary>
 /// Overrides the CLI string used to parse and display an enum member.
 /// Without this attribute the CLI string is the member name lowercased (e.g. <c>MyValue</c> → <c>myvalue</c>).
 /// The value is matched case-insensitively at parse time.

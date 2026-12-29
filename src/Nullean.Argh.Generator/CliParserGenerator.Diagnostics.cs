@@ -295,6 +295,15 @@ public sealed partial class CliParserGenerator
 		isEnabledByDefault: true
 	);
 
+	private static readonly DiagnosticDescriptor GlobAttributeMisuse = new(
+		"AGH0043",
+		"Glob attribute incompatible with parameter type or other attributes",
+		"'{0}': {1}",
+		"Argh",
+		DiagnosticSeverity.Error,
+		isEnabledByDefault: true
+	);
+
 	private static readonly DiagnosticDescriptor FilesystemPathAttributeTypeMismatch = new(
 		"AGH0032",
 		"Filesystem path attribute incompatible with parameter type",
@@ -409,6 +418,7 @@ public sealed partial class CliParserGenerator
 		"AGH0037" => UnionCasePropTypeNotSupported,
 		"AGH0041" => UnsupportedParameterType,
 		"AGH0042" => UnionCaseTypeNotSupported,
+		"AGH0043" => GlobAttributeMisuse,
 		_ => throw new ArgumentException($"Unknown diagnostic id: {id}")
 	};
 

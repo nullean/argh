@@ -36,6 +36,7 @@ toc:
       - file: flags.md
       - file: arguments.md
       - file: unions.md
+      - file: globs.md
       - file: custom-parsers.md
   - folder: hosting
     children:
