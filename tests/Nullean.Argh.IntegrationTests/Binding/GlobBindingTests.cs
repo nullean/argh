@@ -248,12 +248,13 @@ public class GlobBindingTests : IDisposable
 	}
 
 	[Test]
-	public void Schema_describes_globs_as_strings_with_glob_constraints()
+	public void Schema_describes_globs_as_strings_with_a_count_constraint()
 	{
 		var r = CliHostRunner.Run(NoColor, "__schema");
 		r.ExitCode.Should().Be(0);
 		var json = CliHostRunner.StdoutText(r);
-		json.Should().Contain("\"allowEmpty\"").And.Contain("\"directories\"").And.Contain("\"matchCount\"").And.Contain("\"files\"");
+		// cli-schema v1 has no kind for these Argh behaviours, so they stay out; the match count is a plain count.
+		json.Should().Contain("\"count\"").And.NotContain("\"allowEmpty\"").And.NotContain("\"matchCount\"").And.NotContain("\"directories\"");
 	}
 
 	[Test]

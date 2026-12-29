@@ -139,11 +139,7 @@
                     "fileExtensions",
                     "existing",
                     "nonExisting",
-                    "rejectSymbolicLinks",
-                    "files",
-                    "directories",
-                    "allowEmpty",
-                    "matchCount"
+                    "rejectSymbolicLinks"
                   ]
                 },
                 "min": {

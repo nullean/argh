@@ -126,7 +126,7 @@ Run 'myapp ingest --help' for usage.
 
 ## Schema integration
 
-Validations include JSON `kind` values in `__schema` output: `existing`, `nonExisting`, `rejectSymbolicLinks`, `expandUserProfile`, and for `Glob` parameters `files`, `directories`, `allowEmpty`, `matchCount`.
+Validations include JSON `kind` values in `__schema` output: `existing`, `nonExisting`, `rejectSymbolicLinks`, `expandUserProfile`. For a `Glob`, a match-count limit is reported as `count`. `[Files]`, `[Directories]` and `[AllowEmpty]` are not cli-schema constraint kinds and are left out of the schema.
 
 Validation also runs through the `TryParseArgh` static extension emitted for `[AsParameters]` DTOs, so unit tests can assert constraints without spawning a subprocess.
 

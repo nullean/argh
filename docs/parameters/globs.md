@@ -129,4 +129,4 @@ Matching is polynomial in the pattern and name lengths: there is no regular expr
 
 ## Help and schema
 
-The placeholder is `<glob>`. `__schema` reports the parameter as a `string` and adds the constraint kinds `files`, `directories`, `allowEmpty` and `matchCount` next to the existing `existing`, `rejectSymbolicLinks` and `fileExtensions`.
+The placeholder is `<glob>`. `__schema` reports the parameter as a `string` and reports `existing`, `rejectSymbolicLinks`, `fileExtensions` and a match-count limit as `count`. `[Files]`, `[Directories]` and `[AllowEmpty]` are not cli-schema constraint kinds and are left out.

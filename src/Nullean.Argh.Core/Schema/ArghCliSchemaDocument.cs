@@ -93,7 +93,7 @@ public sealed record CliParameterSchema(
 );
 
 /// <summary>A single validation constraint on a CLI parameter.</summary>
-/// <param name="Kind">One of: range, length, count, regex, allowed, denied, email, url, uriScheme, fileExtensions, timeSpanRange, existing, nonExisting, rejectSymbolicLinks, expandUserProfile, files, directories, allowEmpty, matchCount.</param>
+/// <param name="Kind">One of: range, length, count, regex, allowed, denied, email, url, uriScheme, fileExtensions, timeSpanRange, existing, nonExisting, rejectSymbolicLinks, expandUserProfile.</param>
 public sealed record CliConstraintSchema(string Kind, string? Min = null, string? Max = null, string? Pattern = null, string[]? Values = null);
 
 /// <summary>
