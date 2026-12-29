@@ -187,6 +187,23 @@ public class UnionFlagCollisionTests
 	}
 
 	[Test]
+	public void Framework_type_as_union_case_is_reported()
+	{
+		var diagnostics = RunGenerator(
+			Source(
+				"",
+				"public Format(System.IO.FileInfo f) { Value = f; } public Format(System.IO.DirectoryInfo d) { Value = d; }",
+				"public static void Convert(Format format) { }"
+			)
+		);
+
+		var reported = diagnostics.Where(x => x.Id == "AGH0042").ToList();
+		reported.Should().HaveCount(2);
+		reported.Should().OnlyContain(x => x.Severity == DiagnosticSeverity.Error);
+		reported.Select(x => x.GetMessage()).Should().Contain(m => m.Contains("System.IO.FileInfo")).And.Contain(m => m.Contains("System.IO.DirectoryInfo"));
+	}
+
+	[Test]
 	public void Supported_case_property_types_are_not_reported()
 	{
 		var diagnostics = RunGenerator(

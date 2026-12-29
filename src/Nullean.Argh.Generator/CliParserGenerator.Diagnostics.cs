@@ -349,6 +349,15 @@ public sealed partial class CliParserGenerator
 		isEnabledByDefault: true
 	);
 
+	private static readonly DiagnosticDescriptor UnionCaseTypeNotSupported = new(
+		"AGH0042",
+		"Union case type not supported",
+		"Union parameter '{0}': case type '{1}' is a framework type. Union cases are records or classes whose constructor parameters become flags, so a framework type such as FileInfo binds nothing. For a path that is a file or a directory, bind System.IO.FileSystemInfo.",
+		"Argh",
+		DiagnosticSeverity.Error,
+		isEnabledByDefault: true
+	);
+
 	private sealed class DiagnosticAccumulator
 	{
 		private List<PendingDiagnostic>? _diagnostics;
@@ -399,6 +408,7 @@ public sealed partial class CliParserGenerator
 		"AGH0036" => UnionFlagCollision,
 		"AGH0037" => UnionCasePropTypeNotSupported,
 		"AGH0041" => UnsupportedParameterType,
+		"AGH0042" => UnionCaseTypeNotSupported,
 		_ => throw new ArgumentException($"Unknown diagnostic id: {id}")
 	};
 

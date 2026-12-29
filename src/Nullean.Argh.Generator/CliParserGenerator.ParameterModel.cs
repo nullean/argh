@@ -923,6 +923,13 @@ public sealed partial class CliParserGenerator
 					return;
 				}
 
+				if (fq == "global::System.IO.FileSystemInfo")
+				{
+					kind = CliScalarKind.FileSystemInfo;
+					primitiveName = "FileSystemInfo";
+					return;
+				}
+
 				if (fq == "global::System.Uri")
 				{
 					kind = CliScalarKind.Uri;
@@ -1014,6 +1021,13 @@ public sealed partial class CliParserGenerator
 				{
 					kind = CliScalarKind.DirectoryInfo;
 					primitiveName = "DirectoryInfo";
+					return;
+				}
+
+				if (fq == "global::System.IO.FileSystemInfo")
+				{
+					kind = CliScalarKind.FileSystemInfo;
+					primitiveName = "FileSystemInfo";
 					return;
 				}
 

@@ -402,15 +402,15 @@ public sealed partial class CliParserGenerator
 					}
 					break;
 				case "global::Nullean.Argh.ExistingAttribute":
-					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo)
+					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo)
 						builder.Add(new ExistingPathConstraint());
 					break;
 				case "global::Nullean.Argh.NonExistingAttribute":
-					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo)
+					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo)
 						builder.Add(new NonExistingPathConstraint());
 					break;
 				case "global::Nullean.Argh.RejectSymbolicLinksAttribute":
-					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo)
+					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo)
 						builder.Add(new RejectSymbolicLinksConstraint());
 					break;
 			}

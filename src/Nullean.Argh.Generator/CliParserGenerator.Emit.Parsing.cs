@@ -508,6 +508,12 @@ public sealed partial class CliParserGenerator
 							sb.AppendLine($"\t\t\t\t{tmpName} = new global::System.IO.FileInfo({tmpName}Txt);");
 						sb.AppendLine("\t\t\t}");
 					}
+					else if (m.ScalarKind == CliScalarKind.FileSystemInfo)
+					{
+						sb.AppendLine(
+							$"\t\t\tif ({tmpName}Txt is not null) {tmpName} = global::Nullean.Argh.ArghPath.ToFileSystemInfo({tmpName}Txt, {(m.ExpandUserProfileBeforeBind ? "true" : "false")});"
+						);
+					}
 					else if (m.ScalarKind == CliScalarKind.DirectoryInfo)
 					{
 						sb.AppendLine($"\t\t\tif ({tmpName}Txt is not null)");
@@ -1271,7 +1277,18 @@ public sealed partial class CliParserGenerator
 		var isNullable = !p.IsRequired;
 		var access = isNullable ? $"{varName}!" : varName;
 		var nullGuard = isNullable ? $"{varName} != null && " : "";
-		if (p.ScalarKind == CliScalarKind.FileInfo)
+		if (p.ScalarKind == CliScalarKind.FileSystemInfo)
+		{
+			sb.AppendLine(
+				$"\t\t\tif ({nullGuard}!(global::System.IO.File.Exists({access}.FullName) || global::System.IO.Directory.Exists({access}.FullName)))"
+			);
+			sb.AppendLine("\t\t\t{");
+			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: path does not exist.\");");
+			EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
+			sb.AppendLine($"\t\t\t\t{failureExit};");
+			sb.AppendLine("\t\t\t}");
+		}
+		else if (p.ScalarKind == CliScalarKind.FileInfo)
 		{
 			sb.AppendLine($"\t\t\tif ({nullGuard}!global::System.IO.File.Exists({access}.FullName))");
 			sb.AppendLine("\t\t\t{");
@@ -1308,6 +1325,8 @@ public sealed partial class CliParserGenerator
 		sb.AppendLine("\t\t\t{");
 		if (p.ScalarKind == CliScalarKind.FileInfo)
 			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: path already exists or is occupied by a directory.\");");
+		else if (p.ScalarKind == CliScalarKind.FileSystemInfo)
+			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: path already exists.\");");
 		else
 			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: path already exists.\");");
 		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
@@ -1374,6 +1393,7 @@ public sealed partial class CliParserGenerator
 			return;
 
 		var isDir = p.ElementScalarKind == CliScalarKind.DirectoryInfo;
+		var isAny = p.ElementScalarKind == CliScalarKind.FileSystemInfo;
 		var failuresVar = "__fsFailures_" + p.LocalVarName;
 		var itemVar = "__fsItem_" + p.LocalVarName;
 		var msgVar = "__fsMsg_" + p.LocalVarName;
@@ -1406,7 +1426,14 @@ public sealed partial class CliParserGenerator
 					sb.AppendLine($"{bodyIndent}}}");
 					break;
 				case ExistingPathConstraint:
-					if (isDir)
+					if (isAny)
+					{
+						sb.AppendLine(
+							$"{bodyIndent}if (!(global::System.IO.File.Exists({itemVar}.FullName) || global::System.IO.Directory.Exists({itemVar}.FullName)))"
+						);
+						sb.AppendLine($"{bodyIndent}\t{failuresVar}.Add({itemVar}.FullName + \": path does not exist.\");");
+					}
+					else if (isDir)
 					{
 						sb.AppendLine($"{bodyIndent}if (!global::System.IO.Directory.Exists({itemVar}.FullName))");
 						sb.AppendLine($"{bodyIndent}\t{failuresVar}.Add({itemVar}.FullName + \": directory does not exist.\");");

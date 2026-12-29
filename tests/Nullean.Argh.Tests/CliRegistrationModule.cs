@@ -64,6 +64,11 @@ internal static class CliRegistrationModule
 		app.Map("validate-dto", ValidationCliHandlers.ValidateDto);
 		app.Map("validate-timespan-range", ValidationCliHandlers.ValidateTimeSpanRange);
 		app.Map("validate-existing-file", ValidationCliHandlers.ValidateExistingFile);
+		app.Map("fsi-any", ValidationCliHandlers.FsiAny);
+		app.Map("fsi-existing", ValidationCliHandlers.FsiExisting);
+		app.Map("fsi-non-existing", ValidationCliHandlers.FsiNonExisting);
+		app.Map("fsi-optional", ValidationCliHandlers.FsiOptional);
+		app.Map("fsi-variadic", ValidationCliHandlers.FsiVariadic);
 		app.Map("validate-non-existing-file", ValidationCliHandlers.ValidateNonExistingFile);
 		app.Map("validate-existing-directory", ValidationCliHandlers.ValidateExistingDirectory);
 		app.Map("validate-existing-directory-opt", ValidationCliHandlers.ValidateExistingOptionalDirectory);

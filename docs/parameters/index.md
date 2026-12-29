@@ -18,7 +18,7 @@ Nullean.Argh supports several parameter binding modes:
 | Category | Types |
 |----------|-------|
 | Primitives | `string`, `bool`, `byte`, `char`, `int`, `long`, `float`, `double`, `decimal`, and the nullable form of each |
-| System | `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan`, `DateOnly` (nullable too), `enum`, `FileInfo`, `DirectoryInfo`, `Uri` |
+| System | `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan`, `DateOnly` (nullable too), `enum`, `FileInfo`, `DirectoryInfo`, `FileSystemInfo`, `Uri` |
 | Collections | `T[]`, `List<T>`, `IList<T>`, `ICollection<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `IEnumerable<T>`, `ImmutableArray<T>`, `HashSet<T>`, `ISet<T>`, `IReadOnlySet<T>` |
 
 Numbers, `Guid` and the date types parse with the invariant culture. A `char` takes exactly one character, and a `byte` takes 0 to 255. A bad value exits with code 2 and `Error: invalid <type> for --<flag>: '<raw>'.`
@@ -66,3 +66,7 @@ myapp deploy --tags blue,green
 The source generator reads your method signatures at build time and emits typed parsers for each parameter. Parameter names are converted from camelCase to kebab-case for CLI flags.
 
 Parameters with default values are optional; those without are required.
+
+### File or directory
+
+A `System.IO.FileSystemInfo` parameter takes a path that can be either. The value is a `DirectoryInfo` when the path is an existing directory or ends in a directory separator, and a `FileInfo` otherwise, including for a path that does not exist yet. Test it with `is FileInfo` and `is DirectoryInfo`. The filesystem attributes in [validation](../features/validation.md) apply, except `[FileExtensions]`, which needs a `FileInfo`.

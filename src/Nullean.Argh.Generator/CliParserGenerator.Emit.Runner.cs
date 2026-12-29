@@ -785,6 +785,8 @@ public sealed partial class CliParserGenerator
 				return "global::System.IO.FileInfo";
 			case CliScalarKind.DirectoryInfo:
 				return "global::System.IO.DirectoryInfo";
+			case CliScalarKind.FileSystemInfo:
+				return "global::System.IO.FileSystemInfo";
 			case CliScalarKind.Uri:
 				return "global::System.Uri";
 			case CliScalarKind.CustomParser when p.ElementCustomValueTypeFq is not null:
@@ -914,6 +916,10 @@ public sealed partial class CliParserGenerator
 				return (p.IsRequired || p.UsesRuntimeDefault) && !p.IsNullableAnnotated
 					? "global::System.IO.DirectoryInfo"
 					: "global::System.IO.DirectoryInfo?";
+			case CliScalarKind.FileSystemInfo:
+				return (p.IsRequired || p.UsesRuntimeDefault) && !p.IsNullableAnnotated
+					? "global::System.IO.FileSystemInfo"
+					: "global::System.IO.FileSystemInfo?";
 			case CliScalarKind.Uri:
 				return (p.IsRequired || p.UsesRuntimeDefault) && !p.IsNullableAnnotated ? "global::System.Uri" : "global::System.Uri?";
 			case CliScalarKind.CustomParser when p.CustomValueTypeFq is not null:
@@ -967,7 +973,7 @@ public sealed partial class CliParserGenerator
 
 		if (
 			!p.IsRequired &&
-			p.ScalarKind is CliScalarKind.Enum or CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.Uri or CliScalarKind.CustomParser
+			p.ScalarKind is CliScalarKind.Enum or CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo or CliScalarKind.Uri or CliScalarKind.CustomParser
 		)
 			return "null";
 
@@ -1334,6 +1340,12 @@ public sealed partial class CliParserGenerator
 			return;
 		}
 
+		if (p.ScalarKind == CliScalarKind.FileSystemInfo)
+		{
+			EmitFileSystemInfoParseFromString(sb, p, rawExpr, targetVar, ind, outVarKeyword);
+			return;
+		}
+
 		if (p.ScalarKind == CliScalarKind.DirectoryInfo)
 		{
 			EmitDirectoryInfoParseFromString(
@@ -1517,6 +1529,31 @@ public sealed partial class CliParserGenerator
 		else
 			sb.AppendLine($"{ind}{targetVar} = new global::System.IO.FileInfo({pathSrc});");
 		return;
+	}
+
+	/// <summary>
+	/// <c>FileSystemInfo</c> binds to a <c>DirectoryInfo</c> when the path is an existing directory or ends in a
+	/// directory separator, and to a <c>FileInfo</c> otherwise (a missing path is a <c>FileInfo</c>; pair with
+	/// <c>[Existing]</c> to reject it).
+	/// </summary>
+	private static void EmitFileSystemInfoParseFromString(StringBuilder sb, ParameterModel p, string rawExpr, string targetVar, string ind, bool outVarKeyword)
+	{
+		var expand = p.ExpandUserProfileBeforeBind ? "true" : "false";
+		if (!p.IsRequired)
+		{
+			var tmp = "__nullableFsi_" + Naming.SanitizeIdentifier(p.LocalVarName);
+			sb.AppendLine($"{ind}{GetCSharpCliType(p)} {tmp} = null;");
+			sb.AppendLine($"{ind}if (!string.IsNullOrWhiteSpace({rawExpr}))");
+			sb.AppendLine($"{ind}\t{tmp} = global::Nullean.Argh.ArghPath.ToFileSystemInfo({rawExpr}!, {expand});");
+			sb.AppendLine(outVarKeyword ? $"{ind}var {targetVar} = {tmp};" : $"{ind}{targetVar} = {tmp};");
+			return;
+		}
+
+		sb.AppendLine(
+			outVarKeyword
+				? $"{ind}var {targetVar} = global::Nullean.Argh.ArghPath.ToFileSystemInfo({rawExpr}!, {expand});"
+				: $"{ind}{targetVar} = global::Nullean.Argh.ArghPath.ToFileSystemInfo({rawExpr}!, {expand});"
+		);
 	}
 
 	private static void EmitDirectoryInfoParseFromString(
@@ -2567,14 +2604,14 @@ public sealed partial class CliParserGenerator
 
 		var isFileInfo = fsKind == CliScalarKind.FileInfo;
 		var isDirInfo = fsKind == CliScalarKind.DirectoryInfo;
-		var isFileOrDir = isFileInfo || isDirInfo;
+		var isFileOrDir = isFileInfo || isDirInfo || fsKind == CliScalarKind.FileSystemInfo;
 
 		if (hasExisting && !isFileOrDir)
 			acc?.Add(
 				FilesystemPathAttributeTypeMismatch,
 				loc,
 				declaredName,
-				"[Existing] only applies to FileInfo, FileInfo?, DirectoryInfo, DirectoryInfo?, or a collection of FileInfo/DirectoryInfo parameters and properties."
+				"[Existing] only applies to FileInfo, DirectoryInfo, FileSystemInfo (nullable or not), or a collection of them, on parameters and properties."
 			);
 
 		if (hasNonExisting && !isFileOrDir)
@@ -2582,7 +2619,7 @@ public sealed partial class CliParserGenerator
 				FilesystemPathAttributeTypeMismatch,
 				loc,
 				declaredName,
-				"[NonExisting] only applies to FileInfo, FileInfo?, DirectoryInfo, DirectoryInfo?, or a collection of FileInfo/DirectoryInfo parameters and properties."
+				"[NonExisting] only applies to FileInfo, DirectoryInfo, FileSystemInfo (nullable or not), or a collection of them, on parameters and properties."
 			);
 
 		if (hasExpandProfile && !isFileOrDir)
@@ -2590,7 +2627,7 @@ public sealed partial class CliParserGenerator
 				FilesystemPathAttributeTypeMismatch,
 				loc,
 				declaredName,
-				"[ExpandUserProfile] only applies to FileInfo, DirectoryInfo, or a collection of FileInfo/DirectoryInfo parameters and properties."
+				"[ExpandUserProfile] only applies to FileInfo, DirectoryInfo, FileSystemInfo, or a collection of them, on parameters and properties."
 			);
 
 		if (hasRejectSymlinks && !isFileOrDir)
@@ -2598,7 +2635,7 @@ public sealed partial class CliParserGenerator
 				FilesystemPathAttributeTypeMismatch,
 				loc,
 				declaredName,
-				"[RejectSymbolicLinks] only applies to FileInfo, DirectoryInfo, or a collection of FileInfo/DirectoryInfo parameters and properties."
+				"[RejectSymbolicLinks] only applies to FileInfo, DirectoryInfo, FileSystemInfo, or a collection of them, on parameters and properties."
 			);
 
 		if (hasFileExtensions && !isFileInfo)
@@ -2616,7 +2653,7 @@ public sealed partial class CliParserGenerator
 		{
 			if (attr.AttributeClass?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == "global::Nullean.Argh.ExpandUserProfileAttribute")
 			{
-				return scalarKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo;
+				return scalarKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo;
 			}
 		}
 
