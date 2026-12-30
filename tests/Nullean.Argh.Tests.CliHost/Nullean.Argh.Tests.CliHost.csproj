@@ -31,6 +31,7 @@
     <Compile Include="..\Nullean.Argh.Tests\Fixtures\RootAliasFixtures.cs" Link="Fixtures\RootAliasFixtures.cs" />
     <Compile Include="..\Nullean.Argh.Tests\Fixtures\SchemaSpecificHandlers.cs" Link="Fixtures\SchemaSpecificHandlers.cs" />
     <Compile Include="..\Nullean.Argh.Tests\Fixtures\UnionFormatFixtures.cs" Link="Fixtures\UnionFormatFixtures.cs" />
+    <Compile Include="..\Nullean.Argh.Tests\Fixtures\XmlDocFixtures.cs" Link="Fixtures\XmlDocFixtures.cs" />
   </ItemGroup>
 
 </Project>

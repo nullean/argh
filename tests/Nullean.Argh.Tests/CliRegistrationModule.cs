@@ -92,6 +92,8 @@ internal static class CliRegistrationModule
 		app.Map("env-required", EnvBindingHandlers.EnvRequired);
 		app.Map("env-bool", EnvBindingHandlers.EnvBool);
 		app.Map("env-global", EnvBindingHandlers.EnvGlobal);
+		app.MapNamespace<XmlDocCommands>("xml-docs", _ =>
+		{ });
 		app.MapNamespace("env-ns", "Env binding namespace options tests.", g =>
 		{
 			g.UseNamespaceOptions<EnvTestNamespaceOptions>();
