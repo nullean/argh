@@ -1559,7 +1559,6 @@ public sealed partial class CliParserGenerator
 			w.Line(errorStatement);
 			EmitAfterCliParseErrorHelp(w, p, failure);
 			w.Line(failure.Exit + ";");
-			w.Line("break;");
 		}
 	}
 

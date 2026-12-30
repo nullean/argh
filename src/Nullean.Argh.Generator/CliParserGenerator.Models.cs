@@ -157,6 +157,15 @@ public sealed partial class CliParserGenerator
 			return found.RawKind == element.RawKind ? found : null;
 		}
 
+		/// <summary>The location in the syntax tree of <paramref name="compilation"/>, where <c>#pragma warning disable</c> applies to it.</summary>
+		public Location ToLocation(Compilation compilation)
+		{
+			var path = FilePath;
+			var span = new TextSpan(Start, Length);
+			var tree = path.Length == 0 ? null : compilation.SyntaxTrees.FirstOrDefault(t => t.FilePath == path);
+			return tree is not null && span.End <= tree.Length ? Location.Create(tree, span) : ToLocation();
+		}
+
 		public Location ToLocation() =>
 			FilePath.Length == 0
 				? Location.None
@@ -181,7 +190,11 @@ public sealed partial class CliParserGenerator
 	// records and EquatableArrays. No ISymbol references, and no ImmutableArray, which compares by
 	// reference. Roslyn compares them between compilations to decide whether anything has to be emitted again.
 
-	private abstract record AnalyzedInvocation(string FilePath, int SpanStart);
+	private abstract record AnalyzedInvocation(string FilePath, int SpanStart)
+	{
+		/// <summary>Obsolete and experimental symbols the generated code references for this invocation, reported at the call.</summary>
+		public EquatableArray<SymbolUsage> SymbolUsages { get; init; } = EquatableArray<SymbolUsage>.Empty;
+	}
 
 	/// <summary>A <c>GlobalOptions&lt;T&gt;()</c> invocation — only valid at root scope.</summary>
 	private sealed record AIUseGlobalOptions(string FilePath, int SpanStart, OptionsTypeModel Model) : AnalyzedInvocation(FilePath, SpanStart);

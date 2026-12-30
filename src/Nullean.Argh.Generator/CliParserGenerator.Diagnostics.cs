@@ -392,7 +392,7 @@ public sealed partial class CliParserGenerator
 		/// <param name="current">The compilation to report it for. Its declarations and registrations are the same.</param>
 		/// <param name="ct">Cancels the search.</param>
 		public Diagnostic ToDiagnostic(Compilation analyzed, Compilation current, CancellationToken ct) =>
-			Diagnostic.Create(Descriptor, Span.MoveTo(analyzed, current, ct).ToLocation(), Args.Cast<object>().ToArray());
+			Diagnostic.Create(Descriptor, Span.MoveTo(analyzed, current, ct).ToLocation(current), Args.Cast<object>().ToArray());
 	}
 
 	private static DiagnosticDescriptor GetDescriptorById(string id) => id switch
@@ -438,6 +438,8 @@ public sealed partial class CliParserGenerator
 		"AGH0041" => UnsupportedParameterType,
 		"AGH0042" => UnionCaseTypeNotSupported,
 		"AGH0043" => GlobAttributeMisuse,
+		"AGH0045" => ObsoleteApiInGeneratedCode,
+		"AGH0046" => ObsoleteApiErrorInGeneratedCode,
 		_ => throw new ArgumentException($"Unknown diagnostic id: {id}")
 	};
 
