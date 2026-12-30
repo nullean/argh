@@ -148,6 +148,57 @@ jobs:
       - name: Theme and landing page
         run: scripts/docs-finish.sh .artifacts/docs/html
 
+  # Loads each completion script into its shell and asks the shell what Tab offers, so a script that doesn't parse, or that
+  # sends the app the wrong words, fails here. macOS only on pushes to main, like build; pull requests test its bash, 3.2, in
+  # a container
+  completion:
+    if: github.event_name != 'release'
+    name: completion (${{ matrix.runner }}, ${{ matrix.shell }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: >-
+          ${{ fromJSON(github.event_name == 'push'
+            && '["ubuntu-latest", "macos-latest"]'
+            || '["ubuntu-latest"]') }}
+        shell: [bash, zsh, fish]
+        include:
+          - { runner: windows-latest, shell: bash }
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      with:
+        cache: false # this workflow publishes what it builds; never restore a cache a PR could have written
+      env:
+        MISE_JOBS: "1" # dotnet versions share one DOTNET_ROOT; installing them in parallel races
+    - name: Install the shell, or expect to press Tab in bash
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        TOOL: ${{ matrix.shell == 'bash' && 'expect' || matrix.shell }}
+      run: |
+        command -v "$TOOL" && exit
+        if [ "$RUNNER_OS" = macOS ]; then brew install "$TOOL"; else sudo apt-get update && sudo apt-get install -y "$TOOL"; fi
+    - name: Publish the example CLI
+      run: dotnet publish examples/Basic -c Release
+    - name: Test completion
+      shell: bash
+      env:
+        SHELL_NAME: ${{ matrix.shell }}
+      run: PATH="$PWD/.artifacts/publish/Basic/release:$PATH" bash tests/completion/run.sh "$SHELL_NAME"
+    - name: Test completion in bash 3.2
+      if: runner.os == 'Linux' && matrix.shell == 'bash'
+      run: |
+        dotnet publish examples/Basic -c Release -r linux-musl-x64 --self-contained -o "$RUNNER_TEMP/basic-musl"
+        docker run --rm -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 -v "$RUNNER_TEMP/basic-musl:/app:ro" -v "$PWD/tests/completion:/completion:ro" bash:3.2 \
+          bash -c 'apk add -q --no-cache libstdc++ expect && PATH="/app:$PATH" && bash /completion/test-bash.sh && expect /completion/test-bash-tab.exp bash'
+
   # every push to main publishes a canary build to GitHub Packages
   canary:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')

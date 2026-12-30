@@ -1,0 +1,34 @@
+#!/usr/bin/env expect
+# Presses Tab in an interactive bash. test-bash.sh calls the completion function, so it can't see how bash splits the line
+# or which part of it bash replaces. Usage: expect test-bash-tab.exp [bash] [app]
+set bash [expr {$argc > 0 ? [lindex $argv 0] : "bash"}]
+set app [expr {$argc > 1 ? [lindex $argv 1] : "Basic"}]
+set timeout 20
+set failures 0
+log_user 0
+
+spawn $bash --norc --noprofile -i
+send "PS1='READY> '; bind 'set enable-bracketed-paste off' 2>/dev/null; eval \"\$($app __completion bash)\"; echo LOADED\r"
+expect "\nLOADED" {} timeout { puts "FAIL: the completion script didn't load"; exit 1 }
+expect "READY> "
+
+foreach {line expected} [list \
+	"$app sto" "$app storage" \
+	"$app storage b" "$app storage blob" \
+	"$app hello --n" "$app hello --name"] {
+	# Tab, then turn the line into an echo of itself: Ctrl-A goes to its start and Ctrl-E to its end
+	send -- "$line\t"
+	sleep 1
+	send "\001echo 'GOT:\005:END'\r"
+	set got "nothing"
+	expect -re "\nGOT:(\[^\r\n\]*):END" { set got [string trim $expect_out(1,string)] }
+	if {$got eq $expected} {
+		puts "ok   Tab: \[$line\] -> $got"
+	} else {
+		puts "FAIL Tab: \[$line\] -> $got (expected $expected)"
+		incr failures
+	}
+	expect "READY> "
+}
+
+exit [expr {$failures > 0}]
