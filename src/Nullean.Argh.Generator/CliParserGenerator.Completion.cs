@@ -45,28 +45,26 @@ public sealed partial class CliParserGenerator
 			EmitCompletionStringArray(w, $"__c_flags_ns_{key}", mergedNs);
 		}
 
-		foreach (var cmd in app.AllCommands.Where(c => !c.IsRootDefault))
-		{
-			var chain = BuildOptionsInjectionChain(app, cmd);
-			var list = new List<string>();
-			list.AddRange(CollectCompletionFlagStrings(globalMembers));
-			foreach (var (_, _, _, _, _, flat, _) in chain)
-				list.AddRange(CollectCompletionFlagStrings(flat));
-			list.AddRange(CollectCompletionFlagStrings(cmd.Parameters));
-			foreach (var p in cmd.Parameters)
-			{
-				if (p.ScalarKind != CliScalarKind.Union)
-					continue;
-				var caseRows = new List<ParameterModel>();
-				AddUnionCasePropRows(caseRows, p);
-				list.AddRange(CollectCompletionFlagStrings(caseRows.ToImmutableArray()));
-			}
+		EmitCompleteHierarchicalBody(w, app, globalMembers);
+	}
 
-			var distinct = list.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(s => s, StringComparer.Ordinal).ToList();
-			EmitCompletionStringArray(w, $"__c_flags_cmd_{cmd.RunMethodName}", distinct);
+	private static void EmitCommandCompletion(CodeWriter w, CommandInput input)
+	{
+		var cmd = input.Command;
+		var flags = new List<string>();
+		foreach (var (_, _, _, _, _, flat, _) in BuildOptionsInjectionChain(input.GlobalOptions, input.NamespaceOptions))
+			flags.AddRange(CollectCompletionFlagStrings(flat));
+		flags.AddRange(CollectCompletionFlagStrings(cmd.Parameters));
+		foreach (var p in cmd.Parameters.Where(static p => p.ScalarKind == CliScalarKind.Union))
+		{
+			var caseRows = new List<ParameterModel>();
+			AddUnionCasePropRows(caseRows, p);
+			flags.AddRange(CollectCompletionFlagStrings(caseRows.ToImmutableArray()));
 		}
 
-		EmitCompleteHierarchicalBody(w, app, globalMembers);
+		var distinct = flags.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(s => s, StringComparer.Ordinal).ToList();
+		EmitCompletionStringArray(w, $"__c_flags_cmd_{cmd.RunMethodName}", distinct);
+		EmitOptionsConsumeForComplete(w, $"ConsumeForComplete_Command_{cmd.RunMethodName}", cmd.Parameters);
 	}
 
 	/// <summary>A namespace's flattened options members, or none.</summary>
@@ -185,8 +183,7 @@ public sealed partial class CliParserGenerator
 			"default"
 		);
 
-	private static void EmitConsumeCommandTailSwitch(CodeWriter w, AppEmitModel app)
-	{
+	private static void EmitConsumeCommandTailSwitch(CodeWriter w, AppEmitModel app) =>
 		EmitRunMethodSwitch(
 			w,
 			"private static int ConsumeCommandTail(string runMethodName, string[] committed, int pos, int end)",
@@ -194,9 +191,6 @@ public sealed partial class CliParserGenerator
 			static cmd => $"ConsumeForComplete_Command_{cmd.RunMethodName}(committed, pos, end)",
 			"pos"
 		);
-		foreach (var cmd in app.AllCommands.Where(c => !c.IsRootDefault))
-			EmitOptionsConsumeForComplete(w, $"ConsumeForComplete_Command_{cmd.RunMethodName}", cmd.Parameters);
-	}
 
 	private static void EmitWriteAtNamespace(CodeWriter w, AppEmitModel app)
 	{

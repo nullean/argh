@@ -75,9 +75,12 @@ exactly one release label.
 
 1. **Finds** the files with registrations by syntax alone (`CreateSyntaxProvider`). Don't use symbols there: Roslyn runs it on every keystroke.
 2. **Analyzes** each registration into a symbol-free `AnalyzedInvocation` record. This runs on `CompilationProvider` with `DeclarationComparer`, which ignores edits that can't change the CLI, such as typing in a handler's body. If the analysis starts to read something new, make sure the comparer doesn't ignore it.
-3. **Builds** an `AppEmitModel` / `RegistryNode` tree from the records, without their source positions, in `RegisterSourceOutput`. Diagnostics have an output of their own that keeps the positions.
-4. **Emits** into three generated files:
-   - `ArghGenerated.g.cs` — dispatch switch tree, option parsers, help printers, completion tables, schema factory, module initializer
+3. **Builds** an `AppEmitModel` / `RegistryNode` tree from the records, without their source positions, and splits it into a `CommandInput` per command and a `BoundTypeInput` per options or `[AsParameters]` type. Diagnostics have an output of their own that keeps the positions.
+4. **Emits** these files, each from a source output of its own that only runs when its input changed. A `CommandInput` holds everything the code of a command depends on, so don't pass anything else to its emitters:
+   - `ArghGenerated.g.cs` — dispatch switch tree, global and namespace option parsers, module initializer
+   - `ArghGenerated.Run_<command>.g.cs` — one per command: option parser, runner, help printer, completion, schema
+   - `ArghGenerated.{Help,Completion,Schema}.g.cs` — root and namespace help, namespace completion, schema document
+   - `ArghGenerated.Dto_<type>.g.cs` — one per `[AsParameters]` type
    - `ArghTypeBindingExtensions.g.cs` — C# 14 static extension methods for DTO binding (`[AsParameters]`)
    - `ArghNamespaceSegmentInitializer.g.cs` — module initializer for argless namespace segment registration
 

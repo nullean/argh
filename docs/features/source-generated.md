@@ -4,9 +4,12 @@ Nullean.Argh uses a Roslyn incremental source generator that runs at build time.
 
 ## What gets generated
 
-The generator produces three files in your compilation:
+The generator adds these files to your compilation:
 
-- **`ArghGenerated.g.cs`** - dispatch switch tree, option parsers, help printers, completion tables, schema factory, module initializer
+- **`ArghGenerated.g.cs`** - dispatch switch tree, global and namespace option parsers, module initializer
+- **`ArghGenerated.Run_<command>.g.cs`** - one per command: its option parser, runner, help printer, completion and schema
+- **`ArghGenerated.Help.g.cs`**, **`.Completion.g.cs`**, **`.Schema.g.cs`** - root and namespace help, namespace completion, schema document
+- **`ArghGenerated.Dto_<type>.g.cs`** - one per `[AsParameters]` type: its parser
 - **`ArghTypeBindingExtensions.g.cs`** - static extension methods for DTO binding (`[AsParameters]`)
 - **`ArghNamespaceSegmentInitializer.g.cs`** - module initializer for namespace segment registration
 

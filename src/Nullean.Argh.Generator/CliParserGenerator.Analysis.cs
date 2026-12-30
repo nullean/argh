@@ -540,7 +540,7 @@ public sealed partial class CliParserGenerator
 		// for short/long parsing and static-field reconstruction after the route segment.
 		app.InjectionChains = app.AllCommands.ToImmutableDictionary(
 			cmd => cmd.RunMethodName,
-			cmd => BuildOptionsInjectionChain(app, cmd),
+			cmd => BuildOptionsInjectionChain(app.GlobalOptionsModel, GetNamespaceOptions(app, cmd.RoutePrefix)),
 			StringComparer.Ordinal
 		);
 
@@ -883,7 +883,9 @@ public sealed partial class CliParserGenerator
 				continue;
 
 			// Most specific required options type = last entry in the injection chain.
-			var chain = app.InjectionChains.TryGetValue(cmd.RunMethodName, out var precomputed) ? precomputed : BuildOptionsInjectionChain(app, cmd);
+			var chain = app.InjectionChains.TryGetValue(cmd.RunMethodName, out var precomputed)
+				? precomputed
+				: BuildOptionsInjectionChain(app.GlobalOptionsModel, GetNamespaceOptions(app, cmd.RoutePrefix));
 			if (chain.IsEmpty)
 				continue;
 			var (requiredTypeFq, requiredMetaName, requiredBaseNames, _, _, _, _) = chain[chain.Length - 1];
@@ -930,60 +932,34 @@ public sealed partial class CliParserGenerator
 	/// All fields are symbol-free (strings / pre-computed ParameterModel arrays).
 	/// </summary>
 	private static ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> BuildOptionsInjectionChain(
-		AppEmitModel app,
-		CommandModel cmd
-	) => BuildOptionsInjectionChain(app, cmd.RoutePrefix);
-
-	private static ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> BuildOptionsInjectionChain(
-		AppEmitModel app,
-		ImmutableArray<string> namespacePath
+		OptionsTypeModel? globalOptions,
+		IEnumerable<NamespaceOptions> namespaceOptions
 	)
 	{
 		var result = ImmutableArray.CreateBuilder<(string, string, ImmutableArray<string>, string, string, ImmutableArray<ParameterModel>, ImmutableArray<string>?)>();
-		if (app.GlobalOptionsModel is { } gom)
-			result.Add(
-				(gom.TypeFq, gom.TypeMetadataName, gom.AllBaseTypeMetadataNames, OptionsStaticFieldNameFq(
-					gom.TypeFq,
-					ImmutableArray<string>.Empty
-				), OptionsLocalVarNameFq(gom.TypeFq), gom.FlattenedMembers, gom.BestCtorParamOrder)
-			);
-
-		var current = app.Root;
-		var path = ImmutableArray<string>.Empty;
-		foreach (var seg in namespacePath)
+		if (globalOptions is not null)
+			Add(globalOptions, ImmutableArray<string>.Empty);
+		foreach (var options in namespaceOptions)
 		{
-			RegistryNode.NamedCommandNamespaceChild? found = null;
-			foreach (var ch in current.Children)
+			// A scope inside another one with the same type replaces it: it starts from the outer one's values.
+			for (var i = result.Count - 1; i >= 0; i--)
 			{
-				if (string.Equals(ch.Segment, seg, StringComparison.OrdinalIgnoreCase))
-				{
-					found = ch;
-					break;
-				}
+				if (result[i].Item1 == options.Model.TypeFq)
+					result.RemoveAt(i);
 			}
-			if (found is null)
-				break;
-			current = found.Node;
-			path = AppendSegment(path, found.Segment);
-			if (current.CommandNamespaceOptionsModel is { } nsModel)
-			{
-				// A scope inside another one with the same type replaces it: it starts from the outer one's values.
-				for (var i = result.Count - 1; i >= 0; i--)
-				{
-					if (result[i].Item1 == nsModel.TypeFq)
-						result.RemoveAt(i);
-				}
 
-				result.Add(
-					(nsModel.TypeFq, nsModel.TypeMetadataName, nsModel.AllBaseTypeMetadataNames, OptionsStaticFieldNameFq(
-						nsModel.TypeFq,
-						path
-					), OptionsLocalVarNameFq(nsModel.TypeFq), nsModel.FlattenedMembers, nsModel.BestCtorParamOrder)
-				);
-			}
+			Add(options.Model, options.Path);
 		}
 
 		return result.ToImmutable();
+
+		void Add(OptionsTypeModel options, ImmutableArray<string> path) =>
+			result.Add(
+				(options.TypeFq, options.TypeMetadataName, options.AllBaseTypeMetadataNames, OptionsStaticFieldNameFq(
+					options.TypeFq,
+					path
+				), OptionsLocalVarNameFq(options.TypeFq), options.FlattenedMembers, options.BestCtorParamOrder)
+			);
 	}
 
 	/// <summary>
@@ -1002,7 +978,9 @@ public sealed partial class CliParserGenerator
 				continue;
 			}
 
-			var injChain = app.InjectionChains.TryGetValue(cmd.RunMethodName, out var precomputed2) ? precomputed2 : BuildOptionsInjectionChain(app, cmd);
+			var injChain = app.InjectionChains.TryGetValue(cmd.RunMethodName, out var precomputed2)
+				? precomputed2
+				: BuildOptionsInjectionChain(app.GlobalOptionsModel, GetNamespaceOptions(app, cmd.RoutePrefix));
 			if (injChain.IsEmpty)
 			{
 				updated.Add(cmd);

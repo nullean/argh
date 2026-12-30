@@ -33,7 +33,7 @@ public sealed partial class CliParserGenerator
 			"new[] { \"__complete\", \"__completion\", \"__schema\" }",
 			SchemaOptionsExpression(app.GlobalOptionsModel, prefix),
 			SchemaDefaultHandlerExpression("root", app.Root.RootCommand, entryAssemblyName, prefix),
-			SchemaCommandsExpression(app.Root, entryAssemblyName, prefix),
+			SchemaCommandsExpression(app.Root),
 			SchemaNamespacesExpression(app.Root.Children, entryAssemblyName, prefix),
 		};
 		if (SchemaEnvironmentExpression(app) is { } environment)
@@ -80,16 +80,27 @@ public sealed partial class CliParserGenerator
 		);
 	}
 
-	private static string SchemaCommandsExpression(RegistryNode node, string entryAssemblyName, string? environmentPrefix) =>
+	private static string SchemaCommandsExpression(RegistryNode node) =>
 		CodeWriter.NewArray(
 			"CliCommandSchema",
 			node
 				.Commands
 				.Where(static c => !c.IsRootDefault)
 				.OrderBy(c => c.CommandName, StringComparer.Ordinal)
-				.Select(c => CliCommandSchemaExpression(c, entryAssemblyName, environmentPrefix))
+				.Select(static c => CommandSchemaMethodName(c) + "()")
 				.ToList()
 		);
+
+	private static string CommandSchemaMethodName(CommandModel cmd) => "CommandSchema_" + cmd.RunMethodName;
+
+	private static void EmitCommandSchemaMethod(CodeWriter w, CommandInput input)
+	{
+		w.Arrow(
+			$"private static CliCommandSchema {CommandSchemaMethodName(input.Command)}()",
+			CliCommandSchemaExpression(input.Command, input.AssemblyName, input.EnvironmentPrefix)
+		);
+		w.Line();
+	}
 
 	private static string CliCommandSchemaExpression(CommandModel cmd, string entryAssemblyName, string? environmentPrefix)
 	{
@@ -163,7 +174,7 @@ public sealed partial class CliParserGenerator
 				QuoteOrNull(FlattenTypeRemarksInnerXml(node.RemarksInnerXml)),
 				SchemaOptionsExpression(node.CommandNamespaceOptionsModel, environmentPrefix),
 				SchemaDefaultHandlerExpression("namespace", node.RootCommand, entryAssemblyName, environmentPrefix),
-				SchemaCommandsExpression(node, entryAssemblyName, environmentPrefix),
+				SchemaCommandsExpression(node),
 				SchemaNamespacesExpression(node.Children, entryAssemblyName, environmentPrefix),
 			]
 		);

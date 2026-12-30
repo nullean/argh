@@ -150,11 +150,40 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 		// regenerates nothing.
 		var positionFree = analyzed.Select(static (invocations, _) => RemovePositions(invocations)).WithTrackingName(TrackingNames.PositionFreeInvocations);
 
-		context.RegisterSourceOutput(positionFree.Combine(assemblyInfo), static (spc, tuple) =>
-		{
-			var (invocations, (asmName, asmVer, asmSchemaVer)) = tuple;
-			Execute(spc, invocations, asmName, asmVer, asmSchemaVer);
-		});
+		var cli = positionFree
+			.Combine(assemblyInfo)
+			.Select(static (input, _) => BuildCli(input.Left, input.Right.Name, input.Right.Ver, input.Right.SchemaVer))
+			.WithTrackingName(TrackingNames.Cli);
+
+		// Every command and every bound type is a value of its own from here on, and only those that differ from the previous
+		// run are generated again.
+		context.RegisterSourceOutput(
+			cli.SelectMany(static (cli, _) => cli.Commands).WithTrackingName(TrackingNames.Commands),
+			static (spc, command) => AddSource(spc, command.HintName, GenerateCommand(command))
+		);
+		context.RegisterSourceOutput(
+			cli.SelectMany(static (cli, _) => cli.BoundTypes).WithTrackingName(TrackingNames.BoundTypes),
+			static (spc, type) => AddSource(spc, type.HintName, GenerateBoundType(type))
+		);
+
+		// The rest is about all commands at once. It is compared as text, so the IDE keeps the parsed tree of a file that
+		// comes out the same.
+		RegisterSharedFile("ArghGenerated.g.cs", static cli => GenerateEntryPoint(cli));
+		RegisterSharedFile("ArghGenerated.Completion.g.cs", static cli => GenerateCompletion(cli));
+		RegisterSharedFile("ArghGenerated.Help.g.cs", static cli => GenerateHelp(cli));
+		RegisterSharedFile("ArghGenerated.Schema.g.cs", static cli => GenerateSchema(cli));
+		RegisterSharedFile("ArghTypeBindingExtensions.g.cs", static cli => GenerateDtoTypeExtensions(cli));
+		RegisterSharedFile("ArghNamespaceSegmentInitializer.g.cs", static cli => GenerateNamespaceSegments(cli));
+
+		// A generator that returns null leaves the file out.
+		void RegisterSharedFile(string hintName, Func<Cli, string?> generate) =>
+			context.RegisterSourceOutput(cli.Select((cli, _) => generate(cli)).WithTrackingName(TrackingNames.SharedFile), (spc, source) =>
+			{
+				if (source is not null)
+					AddSource(spc, hintName, source);
+			});
+
+		static void AddSource(SourceProductionContext spc, string hintName, string source) => spc.AddSource(hintName, SourceText.From(source, Encoding.UTF8));
 	}
 
 	private static ImmutableArray<AnalyzedInvocation> AnalyzeRegistrations(Compilation compilation, EquatableArray<string> files, CancellationToken ct)
@@ -193,32 +222,11 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 		return found.ToImmutable();
 	}
 
-	/// <summary>New Execute — fully incremental: no Compilation reference, works with symbol-free AnalyzedInvocation[].</summary>
-	private static void Execute(
-		SourceProductionContext context,
-		ImmutableArray<AnalyzedInvocation> analyzed,
-		string entryAsmName,
-		string entryAsmVersion,
-		string entrySchemaVersion
-	)
+	private static Cli BuildCli(ImmutableArray<AnalyzedInvocation> analyzed, string entryAsmName, string entryAsmVersion, string entrySchemaVersion)
 	{
-		if (analyzed.IsDefaultOrEmpty)
-		{
-			EmitEmpty(context, entryAsmName, entryAsmVersion);
-			return;
-		}
-
-		var built = TryBuildAppEmitModel(DiagnosticSink.None, analyzed, out var appModel);
-		if (appModel is not null)
-			EmitNamespaceSegmentCodegen(context, appModel);
-
-		if (!built || appModel is null)
-		{
-			EmitEmpty(context, entryAsmName, entryAsmVersion);
-			return;
-		}
-
-		EmitApp(context, appModel, entryAsmName, entryAsmVersion, entrySchemaVersion);
+		AppEmitModel? app = null;
+		var built = !analyzed.IsDefaultOrEmpty && TryBuildAppEmitModel(DiagnosticSink.None, analyzed, out app);
+		return new Cli(app, built, entryAsmName, entryAsmVersion, entrySchemaVersion);
 	}
 
 	/// <summary>Legacy Execute — kept for reference / fallback; not wired into the pipeline.</summary>
