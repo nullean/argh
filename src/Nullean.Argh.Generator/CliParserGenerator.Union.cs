@@ -74,12 +74,6 @@ public sealed partial class CliParserGenerator
 
 	private static bool UnionBoolDefaultsTrue(UnionCasePropInfo prop) => prop.Special == BoolSpecialKind.Bool && prop.DefaultValueLiteral == "true";
 
-	/// <summary>The default as help shows it: no <c>f</c>/<c>m</c> literal suffix.</summary>
-	private static string? UnionCasePropHelpDefault(UnionCasePropInfo prop) =>
-		prop.DefaultValueLiteral is { Length: > 1 } d && prop.TypeName is "float" or "decimal" && (d.EndsWith("f") || d.EndsWith("m"))
-			? d.Substring(0, d.Length - 1)
-			: prop.DefaultValueLiteral;
-
 	private static ParameterModel UnionCasePropHelpRow(string cliName, UnionCasePropInfo prop, string description) =>
 		new(
 			prop.Name,
@@ -96,7 +90,7 @@ public sealed partial class CliParserGenerator
 			CustomValueTypeFq: null,
 			IsRequired: false,
 			// A plain switch defaults to off, which goes without saying.
-			DefaultValueLiteral: prop.Special == BoolSpecialKind.Bool && !UnionBoolDefaultsTrue(prop) ? null : UnionCasePropHelpDefault(prop),
+			DefaultValueLiteral: prop.Special == BoolSpecialKind.Bool && !UnionBoolDefaultsTrue(prop) ? null : prop.DefaultValueLiteral,
 			Description: description,
 			ShortOpt: null,
 			Aliases: ImmutableArray<string>.Empty,
@@ -123,9 +117,9 @@ public sealed partial class CliParserGenerator
 
 	/// <summary>
 	/// A C# literal for the case property's default, valid in a typed local declaration: enum members by name
-	/// (<c>global::App.Level.Info</c>), <c>f</c>/<c>m</c> suffixes on float and decimal. Null when the property has no default.
+	/// (<c>global::App.Level.Info</c>), numbers with their exact type. Null when the property has no default.
 	/// </summary>
-	private static string? UnionCasePropDefaultLiteral(IParameterSymbol p, CliScalarKind sk, BoolSpecialKind bs, string typeName, string? enumFq)
+	private static string? UnionCasePropDefaultLiteral(IParameterSymbol p, CliScalarKind sk, BoolSpecialKind bs, string? enumFq)
 	{
 		if (!p.HasExplicitDefaultValue)
 			return bs == BoolSpecialKind.Bool ? "false" : null;
@@ -141,13 +135,7 @@ public sealed partial class CliParserGenerator
 			}
 			return $"({enumFq})({SymbolDisplay.FormatPrimitive(v, quoteStrings: false, useHexadecimalNumbers: false)})";
 		}
-		var lit = SymbolDisplay.FormatPrimitive(v, quoteStrings: true, useHexadecimalNumbers: false);
-		return typeName switch
-		{
-			"float" => lit + "f",
-			"decimal" => lit + "m",
-			_ => lit
-		};
+		return FormatNumericLiteral(v) ?? SymbolDisplay.FormatPrimitive(v, quoteStrings: true, useHexadecimalNumbers: false);
 	}
 
 	/// <summary>Reports AGH0042 for a union case that is a framework type, and AGH0037 for each union case property whose type union case flags cannot bind.</summary>

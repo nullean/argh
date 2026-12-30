@@ -391,8 +391,12 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
-	private static string? TryFormatInitializerOperation(IOperation? op, INamedTypeSymbol? enumTypeHint = null)
+	private static string? TryFormatInitializerOperation(IOperation? op, INamedTypeSymbol? enumTypeHint = null, ITypeSymbol? targetType = null)
 	{
+		// The compiler folds `= -1.5`, `= 60 * 60` and `= double.NaN`; the literal takes the member's type (`= 5` on a long is 5L)
+		if (op?.ConstantValue is { HasValue: true, Value: { } folded } && ConvertNumeric(folded, UnwrapNullable(targetType)) is { } number)
+			return FormatNumericLiteral(number);
+
 		while (op is IConversionOperation conv)
 			op = conv.Operand;
 		while (op is IParenthesizedOperation paren)
@@ -425,8 +429,7 @@ public sealed partial class CliParserGenerator
 						string s => SymbolDisplay.FormatPrimitive(s, quoteStrings: true, useHexadecimalNumbers: false),
 						char ch => SymbolDisplay.FormatPrimitive(ch, quoteStrings: true, useHexadecimalNumbers: false),
 						bool b => b ? "true" : "false",
-						IFormattable => Convert.ToString(v, CultureInfo.InvariantCulture) ?? "default",
-						_ => "default"
+						_ => FormatNumericLiteral(v) ?? "default"
 					};
 				}
 			default:
@@ -467,7 +470,7 @@ public sealed partial class CliParserGenerator
 		if (model is null)
 			return null;
 		var hint = enumTypeHint is INamedTypeSymbol namedHint && namedHint.TypeKind == TypeKind.Enum ? namedHint : null;
-		var fromOp = TryFormatInitializerOperation(model.GetOperation(expr), hint);
+		var fromOp = TryFormatInitializerOperation(model.GetOperation(expr), hint, enumTypeHint);
 		if (fromOp is not null)
 			return fromOp;
 

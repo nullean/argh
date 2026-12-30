@@ -358,6 +358,15 @@ public sealed partial class CliParserGenerator
 		isEnabledByDefault: true
 	);
 
+	private static readonly DiagnosticDescriptor InvalidRangeBounds = new(
+		"AGH0047",
+		"[Range] bounds can't be checked",
+		"[Range] on '{0}' can't be checked: {1}",
+		"Argh",
+		DiagnosticSeverity.Error,
+		isEnabledByDefault: true
+	);
+
 	private sealed class DiagnosticAccumulator
 	{
 		private List<PendingDiagnostic>? _diagnostics;
@@ -440,6 +449,7 @@ public sealed partial class CliParserGenerator
 		"AGH0043" => GlobAttributeMisuse,
 		"AGH0045" => ObsoleteApiInGeneratedCode,
 		"AGH0046" => ObsoleteApiErrorInGeneratedCode,
+		"AGH0047" => InvalidRangeBounds,
 		_ => throw new ArgumentException($"Unknown diagnostic id: {id}")
 	};
 

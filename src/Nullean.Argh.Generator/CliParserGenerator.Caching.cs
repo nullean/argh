@@ -148,6 +148,8 @@ public sealed partial class CliParserGenerator
 						TypeSnapshot = RemovePositions(map.TypeSnapshot),
 						EmbeddedDiagnostics = EquatableArray<PendingDiagnostic>.Empty
 					},
+				AIUseGlobalOptions options => options with { EmbeddedDiagnostics = EquatableArray<PendingDiagnostic>.Empty },
+				AIUseNamespaceOptions options => options with { EmbeddedDiagnostics = EquatableArray<PendingDiagnostic>.Empty },
 				AIMapRootCommand root => root with { Cmd = RemovePosition(root.Cmd) },
 				AIMapAndRootAlias alias =>
 					alias with { TypeSnapshot = RemovePositions(alias.TypeSnapshot)!, EmbeddedDiagnostics = EquatableArray<PendingDiagnostic>.Empty },

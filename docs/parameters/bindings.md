@@ -99,7 +99,7 @@ Failures go to stderr and the process exits with code `2`. Constraint hints appe
 
 | Attribute | Applies to |
 |-----------|------------|
-| `[Range]` | numeric types |
+| `[Range]` | numeric types; a bound at the type's own limit is [no limit](../features/validation.md#unbounded-range-limits) |
 | `[TimeSpanRange(min, max)]` | `TimeSpan`, `TimeSpan?` |
 | `[StringLength]`, `[MinLength]`, `[MaxLength]`, `[Length]` | `string` (length), collections (item count) |
 | `[RegularExpression]`, `[EmailAddress]` | `string` |

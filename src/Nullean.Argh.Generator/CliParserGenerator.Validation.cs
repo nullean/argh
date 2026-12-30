@@ -257,9 +257,9 @@ public sealed partial class CliParserGenerator
 			var fqn = attr.AttributeClass?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ?? "";
 			switch (fqn)
 			{
-				case "global::System.ComponentModel.DataAnnotations.RangeAttribute":
-					if (attr.ConstructorArguments.Length >= 2)
-						builder.Add(new RangeConstraint(attr.ConstructorArguments[0].ToCSharpString(), attr.ConstructorArguments[1].ToCSharpString()));
+				case RangeAttributeFq:
+					if (TryBuildRangeConstraint(attr, attributeHost) is { } range)
+						builder.Add(range);
 					break;
 				case "global::Nullean.Argh.TimeSpanRangeAttribute":
 					if (primitiveTypeName is "TimeSpan" or "TimeSpan?" && attr.ConstructorArguments.Length >= 2)
@@ -323,7 +323,7 @@ public sealed partial class CliParserGenerator
 					{
 						var vals = attr.ConstructorArguments[0].Values.Select(v => v.ToCSharpString()).ToImmutableArray();
 						if (!vals.IsEmpty)
-							builder.Add(new AllowedValuesConstraint(vals));
+							builder.Add(new AllowedValuesConstraint(vals, ConstantLiterals(attr.ConstructorArguments[0].Values, attributeHost)));
 					}
 					break;
 				case "global::System.ComponentModel.DataAnnotations.DeniedValuesAttribute":
@@ -331,7 +331,7 @@ public sealed partial class CliParserGenerator
 					{
 						var vals = attr.ConstructorArguments[0].Values.Select(v => v.ToCSharpString()).ToImmutableArray();
 						if (!vals.IsEmpty)
-							builder.Add(new DeniedValuesConstraint(vals));
+							builder.Add(new DeniedValuesConstraint(vals, ConstantLiterals(attr.ConstructorArguments[0].Values, attributeHost)));
 					}
 					break;
 				case "global::System.ComponentModel.DataAnnotations.EmailAddressAttribute":
@@ -521,8 +521,14 @@ public sealed partial class CliParserGenerator
 			{
 				switch (v)
 				{
-					case RangeConstraint r:
-						tokens.Add($"[range: {r.MinLiteral.Trim('"')}-{r.MaxLiteral.Trim('"')}]");
+					case RangeConstraint { MinText: { } min, MaxText: { } max }:
+						tokens.Add($"[range: {min}-{max}]");
+						break;
+					case RangeConstraint { MinText: { } min }:
+						tokens.Add($"[min: {min}]");
+						break;
+					case RangeConstraint { MaxText: { } max }:
+						tokens.Add($"[max: {max}]");
 						break;
 					case CollectionCountConstraint cc when cc.Min.HasValue && cc.Max.HasValue:
 						tokens.Add($"[count: {cc.Min}-{cc.Max}]");
@@ -604,17 +610,18 @@ public sealed partial class CliParserGenerator
 
 	private sealed record CollectionCountConstraint(int? Min, int? Max) : ValidationConstraint;
 
-	private sealed record RangeConstraint(string MinLiteral, string MaxLiteral) : ValidationConstraint;
-
 	private sealed record TimeSpanRangeConstraint(string MinLiteral, string MaxLiteral) : ValidationConstraint;
 
 	private sealed record StringLengthConstraint(int? Min, int? Max) : ValidationConstraint;
 
 	private sealed record RegexConstraint(string Pattern) : ValidationConstraint;
 
-	private sealed record AllowedValuesConstraint(EquatableArray<string> Values) : ValidationConstraint;
+	/// <param name="Values">The constants for display.</param>
+	/// <param name="Literals">The constants as C# literals of the parameter's type.</param>
+	private sealed record AllowedValuesConstraint(EquatableArray<string> Values, EquatableArray<string> Literals) : ValidationConstraint;
 
-	private sealed record DeniedValuesConstraint(EquatableArray<string> Values) : ValidationConstraint;
+	/// <inheritdoc cref="AllowedValuesConstraint"/>
+	private sealed record DeniedValuesConstraint(EquatableArray<string> Values, EquatableArray<string> Literals) : ValidationConstraint;
 
 	private sealed record EmailConstraint : ValidationConstraint;
 
