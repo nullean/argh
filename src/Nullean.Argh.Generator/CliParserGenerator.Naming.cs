@@ -62,6 +62,29 @@ public sealed partial class CliParserGenerator
 			return sb.Length == 0 ? "cmd" : sb.ToString();
 		}
 
+		/// <summary>
+		/// The identifier of a command or namespace path, different for every path: <c>foo bar</c> is <c>foo__bar</c>, and
+		/// <c>foo-bar</c> is <c>foo_bar</c>. One underscore is a hyphen, two separate segments, and three start an escaped character.
+		/// </summary>
+		public static string PathIdentifier(IEnumerable<string> path) => string.Join("__", path.Select(SegmentIdentifier));
+
+		private static string SegmentIdentifier(string segment)
+		{
+			var sb = new StringBuilder();
+			for (var i = 0; i < segment.Length; i++)
+			{
+				var c = segment[i];
+				if (char.IsLetterOrDigit(c))
+					sb.Append(c);
+				else if (c == '-' && i > 0 && i < segment.Length - 1 && char.IsLetterOrDigit(segment[i - 1]) && char.IsLetterOrDigit(segment[i + 1]))
+					sb.Append('_');
+				else
+					sb.Append("___").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture)).Append('_');
+			}
+
+			return sb.ToString();
+		}
+
 		private static string StripCommandSuffixes(string typeName)
 		{
 			string[] suffixes = ["Commands", "Command", "Handlers", "Handler"];

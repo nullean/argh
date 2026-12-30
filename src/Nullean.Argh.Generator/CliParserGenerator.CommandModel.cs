@@ -373,18 +373,11 @@ public sealed partial class CliParserGenerator
 			), ContainingTypeCtorParams: ctorParams, MiddlewareData: middlewareData, DocCommentId: docId);
 		}
 
-		/// <summary><c>Run_{segment}_…_{command}</c>, each part made a valid identifier.</summary>
 		internal static string BuildRunMethodName(ImmutableArray<string> routePrefix, string commandName) =>
-			"Run_" + string.Join(
-				"_",
-				(routePrefix.IsDefault ? ImmutableArray<string>.Empty : routePrefix).Append(commandName).Select(Naming.SanitizeIdentifier)
-			);
+			"Run_" + Naming.PathIdentifier(AppendSegment(routePrefix, commandName));
 
-		/// <summary>Visible to <see cref="CliParserGenerator"/> for lambda root commands (same naming as <see cref="FromRootMethod"/>).</summary>
-		internal static string BuildRootDefaultRunMethodName(ImmutableArray<string> routePrefix) => BuildRunMethodName(routePrefix, "RootDefault");
-
-		/// <summary>Public helper used by the analyzed-invocation pipeline to re-compute run method names when prefixing.</summary>
-		internal static string BuildRunMethodNameStatic(ImmutableArray<string> routePrefix, string commandName) => BuildRunMethodName(routePrefix, commandName);
+		internal static string BuildRootDefaultRunMethodName(ImmutableArray<string> routePrefix) =>
+			"RunDefault" + (routePrefix.IsDefaultOrEmpty ? "" : "_" + Naming.PathIdentifier(routePrefix));
 
 		private static ImmutableArray<ParameterModel> ApplyParamDocumentation(
 			ImmutableArray<ParameterModel> parameters,

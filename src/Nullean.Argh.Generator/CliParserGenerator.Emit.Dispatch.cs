@@ -580,21 +580,7 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
-	private static string CommandNamespacePathKey(ImmutableArray<string> path)
-	{
-		if (path.IsDefaultOrEmpty)
-			return "Root";
-
-		var sb = new StringBuilder();
-		for (var i = 0; i < path.Length; i++)
-		{
-			if (i > 0)
-				sb.Append('_');
-			sb.Append(Naming.SanitizeIdentifier(path[i]));
-		}
-
-		return sb.ToString();
-	}
+	private static string CommandNamespacePathKey(ImmutableArray<string> path) => path.IsDefaultOrEmpty ? "Root" : "_" + Naming.PathIdentifier(path);
 
 	private static string CommandNamespaceOptionsParseMethodName(ImmutableArray<string> path) =>
 		"TryParseCommandNamespaceOptions_" + CommandNamespacePathKey(path);
