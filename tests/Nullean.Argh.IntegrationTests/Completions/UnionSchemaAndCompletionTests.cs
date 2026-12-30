@@ -67,4 +67,19 @@ public class UnionSchemaAndCompletionTests
 		var lines = CliHostRunner.StdoutText(result).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 		lines.Should().Contain(new[] { "--pretty", "--indent" });
 	}
+
+	[Test]
+	[Arguments("--shape", "circle rect")]
+	[Arguments("--circle-fill", "dash none solid")]
+	[Arguments("--rect-rounded", "")]
+	public void Completion_offers_case_names_and_enum_case_values(string flag, string expected)
+	{
+		var result = CliHostRunner.Run("__complete", "bash", "--", "union-shape", flag, "");
+		result.ExitCode.Should().Be(0);
+		CliHostRunner
+			.StdoutText(result)
+			.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+			.Should()
+			.Equal(expected.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+	}
 }

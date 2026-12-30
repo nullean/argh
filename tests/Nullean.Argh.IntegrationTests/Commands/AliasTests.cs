@@ -103,6 +103,10 @@ public class AliasTests
 	}
 
 	[Test]
+	public void Completions_offer_flag_values_behind_a_shortcut() =>
+		CliHostRunner.StdoutText(CliHostRunner.RunAliasHost("__complete", "bash", "--", "ship", "--channel", "")).Should().Be("preview\nstable\n");
+
+	[Test]
 	public void Aliases_do_not_appear_in_the_schema()
 	{
 		var schema = CliHostRunner.StdoutText(CliHostRunner.RunAliasHost("__schema"));

@@ -10,14 +10,21 @@ internal sealed class StatusCommands
 	public void Status() => Console.Out.WriteLine("marker:status");
 }
 
+internal enum ReleaseChannel
+{
+	Stable,
+	Preview
+}
+
 /// <summary>Release commands.</summary>
 internal sealed class ReleaseCommands
 {
 	/// <summary>Releases outside the normal flow.</summary>
 	/// <param name="tag">Tag to release.</param>
+	/// <param name="channel">Channel to release to.</param>
 	[Alias("changelog", "gh-release")]
 	[Alias("legacy-adhoc", Notice = false)]
-	public void Adhoc(string? tag = null) => Console.Out.WriteLine($"marker:adhoc tag={tag ?? "null"}");
+	public void Adhoc(string? tag = null, ReleaseChannel? channel = null) => Console.Out.WriteLine($"marker:adhoc tag={tag ?? "null"}");
 
 	/// <summary>Lists releases.</summary>
 	[Shortcut("ls")]

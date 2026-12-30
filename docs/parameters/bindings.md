@@ -119,4 +119,4 @@ For a validator that spans several options, register one with `ArghValidation.Re
 - `IFileInfo`, `IDirectoryInfo` and other `System.IO.Abstractions` types.
 - `--` as an end-of-options marker: every token that starts with `--` is parsed as a flag.
 - Combined short flags such as `-abc`.
-- Value completion in shell completions: completions offer command, namespace and flag names only.
+- Shell completion of open-ended values. Enums, `[AllowedValues]` and union cases [do complete](../features/completions.md).
