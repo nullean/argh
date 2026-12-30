@@ -36,7 +36,7 @@ public sealed partial class CliParserGenerator
 	private static readonly DiagnosticDescriptor AliasRewriteInvalid = new(
 		"AGH0040",
 		"Alias rewrite must be a static method group",
-		"The rewrite for alias '{0}' must be a method group of a static method with the signature string[] Rewrite(string[] args).",
+		"The rewrite for alias '{0}' must be a method group of a static method with the signature string[] Rewrite(string[] args), and not private or a local function.",
 		"Argh",
 		DiagnosticSeverity.Error,
 		isEnabledByDefault: true
@@ -128,43 +128,34 @@ public sealed partial class CliParserGenerator
 		return b.ToImmutable();
 	}
 
-	/// <summary>Analyzes a <c>MapAlias</c> / <c>MapShortcut</c> call; both paths must be string literals.</summary>
+	/// <summary>Analyzes a <c>MapAlias</c> / <c>MapShortcut</c> call; both paths must be string constants.</summary>
 	private static AnalyzedInvocation? AnalyzeMapAliasInvocation(
 		InvocationExpressionSyntax invocation,
 		IMethodSymbol method,
 		SemanticModel semanticModel,
-		string filePath,
-		int spanStart
+		DiagnosticAccumulator acc
 	)
 	{
 		if (method.ContainingType?.Name != "ArghAliasExtensions" || method.ContainingType.ContainingNamespace?.ToDisplayString() != "Nullean.Argh")
 			return null;
-		var args = invocation.ArgumentList.Arguments;
-		if (args.Count < 2)
-			return null;
-		var from = TryGetStringLiteral(args[0].Expression);
-		var to = TryGetStringLiteral(args[1].Expression);
-		if (string.IsNullOrWhiteSpace(from) || string.IsNullOrWhiteSpace(to))
-			return null;
 		var visible = method.Name == "MapShortcut";
+		var from = ReadName(invocation, method, visible ? "shortcut" : "alias", semanticModel, acc);
+		var to = ReadName(invocation, method, "target", semanticModel, acc);
+		if (from is null || to is null)
+			return null;
 		var notice = !visible;
 		string? rewriteFq = null;
 		var rewriteInvalid = false;
 		if (!visible)
 		{
-			for (var i = 2; i < args.Count; i++)
+			if (GetArgument(invocation, method, "notice") is { } noticeExpr && semanticModel.GetConstantValue(noticeExpr) is { HasValue: true, Value: bool n })
+				notice = n;
+			if (GetArgument(invocation, method, "rewrite") is { } rewriteExpr)
 			{
-				var expr = args[i].Expression;
-				if (expr is LiteralExpressionSyntax { Token.Value: bool n })
-				{
-					notice = n;
-					continue;
-				}
-
-				var info = semanticModel.GetSymbolInfo(expr);
+				var info = semanticModel.GetSymbolInfo(rewriteExpr);
 				var target = info.Symbol as IMethodSymbol ?? (info.CandidateSymbols.Length == 1 ? info.CandidateSymbols[0] as IMethodSymbol : null);
 				if (
-					target is { IsStatic: true, Parameters.Length: 1 } &&
+					target is { IsStatic: true, Parameters.Length: 1 } && IsCallable(semanticModel, target) &&
 					target.Parameters[0].Type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String } &&
 					target.ReturnType is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_String } && !target.IsGenericMethod
 				)
@@ -174,7 +165,16 @@ public sealed partial class CliParserGenerator
 			}
 		}
 
-		return new AIMapAlias(filePath, spanStart, SplitAliasPath(new[] { from }), SplitAliasPath(new[] { to }), visible, notice, rewriteFq, rewriteInvalid);
+		return new AIMapAlias(
+			invocation.SyntaxTree.FilePath,
+			invocation.SpanStart,
+			SplitAliasPath(new[] { from }),
+			SplitAliasPath(new[] { to }),
+			visible,
+			notice,
+			rewriteFq,
+			rewriteInvalid
+		);
 	}
 
 	private static string AliasKey(IEnumerable<string> path) => string.Join(" ", path).ToLowerInvariant();
@@ -229,14 +229,17 @@ public sealed partial class CliParserGenerator
 			if (ai is not AIMapAlias m)
 				continue;
 			if (m.RewriteInvalid)
-				context.ReportDiagnostic(DiagnosticInfo.Create(AliasRewriteInvalid, Location.None, string.Join(" ", m.From)));
+				context.ReportDiagnostic(DiagnosticInfo.Create(AliasRewriteInvalid, m.Span.ToLocation(), string.Join(" ", m.From)));
 			else
-				raw.Add((m.From, m.To, m.Visible, m.Notice, Location.None, m.RewriteFq));
+				raw.Add((m.From, m.To, m.Visible, m.Notice, m.Span.ToLocation(), m.RewriteFq));
 		}
 
 		var seen = new HashSet<string>();
 		foreach (var (from, to, visible, notice, loc, rewrite) in raw)
 		{
+			for (var i = 0; i < from.Length; i++)
+				ReportName(context, from[i], isRoot: i == 0, SourceSpanInfo.From(loc));
+
 			var fromKey = AliasKey(from);
 			var toKey = AliasKey(to);
 			var isCmd = commandPaths.Contains(toKey);

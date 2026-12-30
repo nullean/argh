@@ -69,7 +69,6 @@ public sealed partial class CliParserGenerator
 			walker.MarkReferencedByCaller(typeArgument);
 
 		var typeArg = builderMethod.TypeArguments.Length > 0 ? builderMethod.TypeArguments[0] as INamedTypeSymbol : null;
-		var args = invocation.ArgumentList.Arguments;
 		switch (builderMethod.Name)
 		{
 			case "UseGlobalOptions" or "UseNamespaceOptions" when typeArg is not null:
@@ -81,17 +80,13 @@ public sealed partial class CliParserGenerator
 			case "Map" or "MapTransient" or "MapScoped" or "MapSingleton" or "MapAndRootAlias" or "MapNamespace" when typeArg is not null:
 				walker.AddCommandType(typeArg);
 				break;
-			case "Map" when args.Count >= 2:
-				AddHandler(args[1].Expression);
-				break;
-			case "MapRoot" when args.Count >= 1:
-				AddHandler(args[0].Expression);
+			case "Map" or "MapRoot" when GetArgument(invocation, builderMethod, "handler") is { } handler:
+				AddHandler(handler);
 				break;
 		}
 
-		var location = invocation.Expression is MemberAccessExpressionSyntax member ? member.Name.GetLocation() : invocation.GetLocation();
 		var inObsoleteContext = IsInObsoleteContext(semanticModel.GetEnclosingSymbol(invocation.SpanStart, ct));
-		return walker.ToUsages(SourceSpanInfo.From(location), inObsoleteContext);
+		return walker.ToUsages(SourceSpanInfo.From(GetNameLocation(invocation)), inObsoleteContext);
 
 		void AddHandler(ExpressionSyntax handlerExpr)
 		{
@@ -206,11 +201,7 @@ public sealed partial class CliParserGenerator
 			var hasInstanceCommand = false;
 			foreach (var member in type.GetMembers())
 			{
-				if (member is not IMethodSymbol method || method.MethodKind != MethodKind.Ordinary)
-					continue;
-				if (method.AssociatedSymbol is not null)
-					continue;
-				if (method.DeclaredAccessibility != Accessibility.Public)
+				if (member is not IMethodSymbol method || !IsCommandMethod(method))
 					continue;
 				hasInstanceCommand |= !method.IsStatic;
 				AddMethod(method);

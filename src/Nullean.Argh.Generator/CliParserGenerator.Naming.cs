@@ -108,7 +108,7 @@ public sealed partial class CliParserGenerator
 				var c = name[i];
 				if (char.IsUpper(c))
 				{
-					if (i > 0 && (char.IsLower(name[i - 1]) || (i + 1 < name.Length && char.IsLower(name[i + 1]))))
+					if (i > 0 && name[i - 1] != '_' && (char.IsLower(name[i - 1]) || (i + 1 < name.Length && char.IsLower(name[i + 1]))))
 						sb.Append('-');
 					sb.Append(char.ToLowerInvariant(c));
 				}
@@ -175,7 +175,8 @@ public sealed partial class CliParserGenerator
 
 		private static bool LooksLikeShortFlag(string seg) => seg.Length == 2 && seg[0] == '-' && seg[1] != '-' && (char.IsLetterOrDigit(seg[1]));
 
-		private static bool LooksLikeLongFlag(string seg) => seg.Length > 2 && seg.StartsWith("--", StringComparison.Ordinal);
+		private static bool LooksLikeLongFlag(string seg) =>
+			seg.Length > 2 && seg.StartsWith("--", StringComparison.Ordinal) && seg[2] != '-' && !seg.Any(static c => c == '=' || char.IsWhiteSpace(c));
 	}
 
 	private static class HelpLayout

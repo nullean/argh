@@ -207,9 +207,12 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 		}
 
 		return result.ToImmutable();
+	}
 
-		static bool IsArghType(ITypeSymbol? type) =>
-			type is not null && (IsArghNamespace(type) || (type is INamedTypeSymbol named && named.AllInterfaces.Any(IsArghNamespace)));
+	/// <summary>Whether a type is one of Argh's, or implements one of its interfaces.</summary>
+	private static bool IsArghType(ITypeSymbol? type)
+	{
+		return type is not null && (IsArghNamespace(type) || (type is INamedTypeSymbol named && named.AllInterfaces.Any(IsArghNamespace)));
 
 		static bool IsArghNamespace(ITypeSymbol t) => t.ContainingNamespace?.ToDisplayString().StartsWith("Nullean.Argh", StringComparison.Ordinal) == true;
 	}
@@ -220,7 +223,12 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 			return ImmutableArray<DiagnosticInfo>.Empty;
 		var found = ImmutableArray.CreateBuilder<DiagnosticInfo>();
 		foreach (var invocation in invocations)
+		{
 			found.AddRange(invocation.SymbolUsages.Select(ToDiagnosticInfo));
+			found.AddRange(
+				invocation.Diagnostics.Select(static d => new DiagnosticInfo(GetDescriptorById(d.DescriptorId), d.Span, ImmutableArray.Create(d.Arg0, d.Arg1)))
+			);
+		}
 		TryBuildAppEmitModel(new DiagnosticSink(found.Add), invocations, out _);
 		return found.ToImmutable();
 	}

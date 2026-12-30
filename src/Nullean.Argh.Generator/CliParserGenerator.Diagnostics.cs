@@ -36,8 +36,8 @@ public sealed partial class CliParserGenerator
 
 	private static readonly DiagnosticDescriptor HandlerMustBeMethod = new(
 		"AGH0002",
-		"Command handler must be a method group",
-		"The second argument to Map must be a method group (not a lambda or local function) so the generator can emit an AOT-compatible call.",
+		"Handler can't be called by the generated code",
+		"The handler must be a lambda, or the name of a method that the generated code can call: not a local function, a private method, a delegate variable or a 'delegate { }'.",
 		"Argh",
 		DiagnosticSeverity.Error,
 		isEnabledByDefault: true
@@ -133,10 +133,10 @@ public sealed partial class CliParserGenerator
 		isEnabledByDefault: true
 	);
 
-	private static readonly DiagnosticDescriptor ReservedCommandNameRoot = new(
+	private static readonly DiagnosticDescriptor ReservedCommandName = new(
 		"AGH0013",
 		"Reserved command name",
-		"The name '{0}' is reserved for root default commands; choose a different command name.",
+		"'{0}' is reserved: Argh handles it before any command, namespace or alias. Choose a different name.",
 		"Argh",
 		DiagnosticSeverity.Error,
 		isEnabledByDefault: true
@@ -151,10 +151,10 @@ public sealed partial class CliParserGenerator
 		isEnabledByDefault: true
 	);
 
-	private static readonly DiagnosticDescriptor AddNamespaceDescriptionNotConstant = new(
+	private static readonly DiagnosticDescriptor TextNotConstant = new(
 		"AGH0015",
-		"MapNamespace description not a compile-time string",
-		"The description argument must be a string literal or const string so the generator can emit namespace help text.",
+		"Text not known at build time",
+		"'{0}' has no effect: it must be a string literal or constant, because it is read at build time.",
 		"Argh",
 		DiagnosticSeverity.Warning,
 		isEnabledByDefault: true
@@ -181,9 +181,9 @@ public sealed partial class CliParserGenerator
 	private static readonly DiagnosticDescriptor NamespaceSegmentConflict = new(
 		"AGH0018",
 		"Conflicting namespace segment",
-		"Namespace segment for '{0}' is specified as '{1}' in one place and '{2}' in another; use a single source.",
+		"[NamespaceSegment(\"{0}\")] on the type has no effect, because this call names the namespace '{1}'. Use one name, or leave out the argument.",
 		"Argh",
-		DiagnosticSeverity.Error,
+		DiagnosticSeverity.Warning,
 		isEnabledByDefault: true
 	);
 
@@ -385,6 +385,51 @@ public sealed partial class CliParserGenerator
 		isEnabledByDefault: true
 	);
 
+	private static readonly DiagnosticDescriptor NameNotConstant = new(
+		"AGH0050",
+		"Name not known at build time",
+		"Nothing is registered: '{0}' must be a string literal or constant that isn't empty, because it is read at build time.",
+		"Argh",
+		DiagnosticSeverity.Error,
+		isEnabledByDefault: true
+	);
+
+	private static readonly DiagnosticDescriptor NamespaceCallbackNotLambda = new(
+		"AGH0051",
+		"MapNamespace callback must be a lambda",
+		"The callback of MapNamespace must be a lambda, because the generator reads the commands of the namespace from it.",
+		"Argh",
+		DiagnosticSeverity.Error,
+		isEnabledByDefault: true
+	);
+
+	private static readonly DiagnosticDescriptor CommandAndNamespaceSameName = new(
+		"AGH0052",
+		"Command and namespace with the same name",
+		"'{0}' is both a command and a namespace in the same scope. Rename one, or make the command the default of the namespace with MapRoot.",
+		"Argh",
+		DiagnosticSeverity.Error,
+		isEnabledByDefault: true
+	);
+
+	private static readonly DiagnosticDescriptor UnusualName = new(
+		"AGH0053",
+		"Name is hard to type",
+		"The name '{0}' {1}.",
+		"Argh",
+		DiagnosticSeverity.Warning,
+		isEnabledByDefault: true
+	);
+
+	private static readonly DiagnosticDescriptor FlagShowsHelp = new(
+		"AGH0054",
+		"Flag shows help",
+		"'{0}' always shows help, so it never sets '{1}'. Give the flag another name.",
+		"Argh",
+		DiagnosticSeverity.Warning,
+		isEnabledByDefault: true
+	);
+
 	private sealed class DiagnosticAccumulator
 	{
 		private List<PendingDiagnostic>? _diagnostics;
@@ -436,9 +481,9 @@ public sealed partial class CliParserGenerator
 		"AGH0010" => DuplicateRootCommand,
 		"AGH0011" => AddRootCommandOnlyAtAppRoot,
 		"AGH0012" => AddNamespaceRootCommandOnlyInNamespace,
-		"AGH0013" => ReservedCommandNameRoot,
+		"AGH0013" => ReservedCommandName,
 		"AGH0014" => AddNamespaceRequiresExplicitDescriptionOrType,
-		"AGH0015" => AddNamespaceDescriptionNotConstant,
+		"AGH0015" => TextNotConstant,
 		"AGH0016" => RedundantAddInsideAddNamespaceT,
 		"AGH0017" => NamespaceSegmentUnresolved,
 		"AGH0018" => NamespaceSegmentConflict,
@@ -471,6 +516,11 @@ public sealed partial class CliParserGenerator
 		"AGH0047" => InvalidRangeBounds,
 		"AGH0048" => EnvironmentOnlyNotSupported,
 		"AGH0049" => EnvironmentOnlyWithoutName,
+		"AGH0050" => NameNotConstant,
+		"AGH0051" => NamespaceCallbackNotLambda,
+		"AGH0052" => CommandAndNamespaceSameName,
+		"AGH0053" => UnusualName,
+		"AGH0054" => FlagShowsHelp,
 		_ => throw new ArgumentException($"Unknown diagnostic id: {id}")
 	};
 
@@ -479,6 +529,6 @@ public sealed partial class CliParserGenerator
 	/// Runs with a <see cref="SemanticModel"/> but produces a fully symbol-free <see cref="AnalyzedInvocation"/>
 	/// so the pipeline boundary data is stable across unrelated edits.
 	/// Diagnostics that cannot be reported here (no SourceProductionContext in Select step) are embedded
-	/// in the returned record via EmbeddedDiagnostics and reported later by TryBuildAppEmitModel.
+	/// in <see cref="AnalyzedInvocation.Diagnostics"/> of the returned record and reported later by FindDiagnostics.
 	/// </summary>
 }

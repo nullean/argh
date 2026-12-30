@@ -11,6 +11,8 @@ app.Map("greet", (string name) => Console.WriteLine($"Hello, {name}!"));
 
 The command name determines the CLI invocation path: `myapp deploy …`, `myapp greet …`.
 
+The generator reads these calls at build time, so names and descriptions must be string literals or constants. A method group must name a method the generated code can call: not a local function or a private method. [Build diagnostics](#build-diagnostics) lists what is reported.
+
 ## Map&lt;T&gt;()
 
 Register every public method on `T` as a command. Method names are converted to kebab-case:
@@ -66,3 +68,20 @@ app.UseCliDescription("Manage and deploy your application's cloud resources.");
 :::{warning}
 `UseCliDescription` cannot be combined with `MapRoot`. The generator reports `AGH0023` if both are present.
 :::
+
+## Build diagnostics
+
+| ID | Severity | Reported for |
+|---|---|---|
+| `AGH0002` | error | A handler the generated code can't call: a local function, a private method, a delegate variable or a `delegate { }` |
+| `AGH0010` | error | A second default handler in a scope (`MapRoot`, `MapAndRootAlias`, `[DefaultCommand]`) |
+| `AGH0013` | error | A name Argh handles itself: `--help`, `-h`, and at the app root `--version`, `__schema`, `__complete`, `__completion` and `__powershell-module` |
+| `AGH0015` | warning | A description, schema version or environment prefix that isn't a constant; it has no effect |
+| `AGH0017` | error | `MapNamespace<T>(configure)` when `T` has no `[NamespaceSegment]` |
+| `AGH0018` | warning | `MapNamespace<T>("name")` when `[NamespaceSegment]` on `T` has another name |
+| `AGH0027` | error | A command name registered twice in a scope |
+| `AGH0050` | error | A command name, namespace name or alias path that is empty or not a constant |
+| `AGH0051` | error | A `MapNamespace` callback that isn't a lambda |
+| `AGH0052` | error | A command and a namespace with the same name in a scope |
+| `AGH0053` | warning | A name that starts with `-` or contains a space |
+| `AGH0054` | warning | A flag spelled `-h` or `--help`, which always shows help |
