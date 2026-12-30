@@ -419,19 +419,14 @@ public sealed partial class CliParserGenerator
 		if (m.ScalarKind == CliScalarKind.Primitive)
 		{
 			// Re-parse from text if present, keeping static value if not.
-			// int, long, float and double parse differently from their nullable forms here.
-			var outArg = "out var " + parsed;
-			var reparse = m.TypeName switch
+			string parseExpr;
+			if (ParsedValueType(m.TypeName) is { } valueType)
 			{
-				"int" or "long" => $"{m.TypeName}.TryParse({text}, {outArg})",
-				"float" or "double" =>
-					$"{m.TypeName}.TryParse({text}, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, {outArg})",
-				_ => ScalarTryParseCall(m.TypeName.TrimEnd('?'), text, outArg, "System.Globalization."),
-			};
-			var cast = m.TypeName.EndsWith("?", StringComparison.Ordinal) ? "(" + GetCSharpCliType(m) + ")" : "";
-			var parseExpr = reparse is not null
-				? $"{reparse} ? {cast}{parsed} : {tmpName}"
-				: m.TypeName is "string" or "string?" ? $"{text} ?? {tmpName}" : $"{text} != null ? {text} : {tmpName}";
+				var cast = m.TypeName.EndsWith("?", StringComparison.Ordinal) ? $"({valueType}?)" : "";
+				parseExpr = $"{ValueTryParse(valueType, text, $"{valueType} {parsed}")} ? {cast}{parsed} : {tmpName}";
+			}
+			else
+				parseExpr = m.TypeName is "string" or "string?" ? $"{text} ?? {tmpName}" : $"{text} != null ? {text} : {tmpName}";
 			if (m.TypeName is "string" or "string?")
 				w.Line($"{tmpName} = {parseExpr};");
 			else
@@ -488,8 +483,8 @@ public sealed partial class CliParserGenerator
 			var pvVar = ParamTemp(m, "pv_ropt");
 			using (w.If($"{text} is not null"))
 			{
-				w.Line($"var {parserVar} = new {m.ParserTypeFq}();");
-				w.If($"{parserVar}.TryParse({text}, out var {pvVar})", $"{tmpName} = {pvVar};");
+				w.Line($"{CustomParserLocalType(m)} {parserVar} = new {m.ParserTypeFq}();");
+				w.If($"{parserVar}.TryParse({text}, {ParserOptionsExpr}, out var {pvVar})", $"{tmpName} = {pvVar};");
 			}
 		}
 	}
@@ -760,6 +755,10 @@ public sealed partial class CliParserGenerator
 	/// <summary><c>Console.Error.WriteLine("Error: --name: <paramref name="message"/>");</c>, the message already escaped.</summary>
 	private static string FlagErrorLine(ValidationTarget t, string message) => ErrorLine($"Error: --{Escape(t.CliName)}: {message}");
 
+	/// <summary>Like <see cref="FlagErrorLine"/> for a message that isn't escaped and may hold <see cref="CultureText"/>.</summary>
+	private static string FlagErrorTextLine(ValidationTarget t, string message) =>
+		$"Console.Error.WriteLine({HelpTextLiteral($"Error: --{t.CliName}: {message}")});";
+
 	/// <summary>
 	/// Whether a check reads a value that may be unset: a nullable value type is read through <c>.Value</c> after a
 	/// <c>.HasValue</c> guard, and an unset value passes.
@@ -778,7 +777,7 @@ public sealed partial class CliParserGenerator
 			" || ",
 			new[] { min is null ? null : $"{access} < {min}", max is null ? null : $"{access} > {max}" }.Where(static c => c is not null)
 		);
-		EmitValidationFailure(w, t, isNullableValueType ? $"{t.VarName}.HasValue && ({outside})" : outside, FlagErrorLine(t, $"value must be {limits}."));
+		EmitValidationFailure(w, t, isNullableValueType ? $"{t.VarName}.HasValue && ({outside})" : outside, FlagErrorTextLine(t, $"value must be {limits}."));
 	}
 
 	/// <summary>
@@ -797,9 +796,9 @@ public sealed partial class CliParserGenerator
 			r.MaxLiteral,
 			r switch
 			{
-				{ MaxLiteral: null } => $"at least {r.MinText}",
-				{ MinLiteral: null } => $"at most {r.MaxText}",
-				_ => $"between {r.MinText} and {r.MaxText}",
+				{ MaxLiteral: null } => $"at least {r.MinHelpText}",
+				{ MinLiteral: null } => $"at most {r.MaxHelpText}",
+				_ => $"between {r.MinHelpText} and {r.MaxHelpText}",
 			}
 		);
 
@@ -813,7 +812,7 @@ public sealed partial class CliParserGenerator
 			$"!global::Nullean.Argh.ArghTimeSpan.TryParse({tsr.MinLiteral}, out var {tsMin}) || !global::Nullean.Argh.ArghTimeSpan.TryParse({tsr.MaxLiteral}, out var {tsMax})",
 			FlagErrorLine(t, "invalid TimeSpanRange bounds.")
 		);
-		EmitOutsideRangeCheck(w, t, tsMin, tsMax, $"between {Escape(tsr.MinLiteral.Trim('"'))} and {Escape(tsr.MaxLiteral.Trim('"'))}");
+		EmitOutsideRangeCheck(w, t, tsMin, tsMax, $"between {tsr.MinLiteral.Trim('"')} and {tsr.MaxLiteral.Trim('"')}");
 	}
 
 	/// <summary>The condition and message for a minimum and/or maximum on a length or count.</summary>
@@ -889,17 +888,18 @@ public sealed partial class CliParserGenerator
 			w,
 			t,
 			MembershipCondition(t, av.Literals, negate: true),
-			FlagErrorLine(t, $"value must be one of: {MembershipDisplay(t.P, av.Values)}.")
+			FlagErrorTextLine(t, $"value must be one of: {MembershipDisplay(t.P, av.Values, av.Literals)}.")
 		);
 
-	private static string MembershipDisplay(ParameterModel p, ImmutableArray<string> values) => Escape(string.Join(", ", ConstantsAsTyped(p, values)));
+	private static string MembershipDisplay(ParameterModel p, ImmutableArray<string> values, ImmutableArray<string> literals) =>
+		string.Join(", ", ConstantsForHelp(p, values, literals));
 
 	private static void EmitDeniedValuesConstraintCheck(CodeWriter w, ValidationTarget t, DeniedValuesConstraint dv) =>
 		EmitValidationFailure(
 			w,
 			t,
 			MembershipCondition(t, dv.Literals, negate: false),
-			FlagErrorLine(t, $"value must not be: {MembershipDisplay(t.P, dv.Values)}.")
+			FlagErrorTextLine(t, $"value must not be: {MembershipDisplay(t.P, dv.Values, dv.Literals)}.")
 		);
 
 	private static void EmitEmailConstraintCheck(CodeWriter w, ValidationTarget t)

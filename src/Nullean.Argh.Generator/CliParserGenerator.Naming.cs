@@ -32,7 +32,7 @@ public sealed partial class CliParserGenerator
 	/// <summary>Doubles <c>{</c> and <c>}</c> so text can be embedded in generated C# <c>$"…"</c> without forming interpolation holes.</summary>
 	private static string EscapeInterpolationBraces(string s) => s.Replace("{", "{{").Replace("}", "}}");
 
-	private static string EscapeForHelpInterpolation(string s) => EscapeInterpolationBraces(Escape(s));
+	private static string EscapeForHelpInterpolation(string s) => ExpandCultureText(EscapeInterpolationBraces(Escape(s)));
 
 	private static string EscapeDocXml(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
 

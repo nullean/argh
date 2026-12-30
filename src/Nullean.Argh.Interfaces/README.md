@@ -28,9 +28,9 @@ public readonly record struct Port(int Value);
 
 public sealed class PortParser : IArgumentParser<Port>
 {
-	public bool TryParse(string raw, out Port value)
+	public bool TryParse(string raw, ParserOptions options, out Port value)
 	{
-		var ok = int.TryParse(raw, out var n) && n is > 0 and < 65536;
+		var ok = int.TryParse(raw, options.NumberStyles, options.Culture, out var n) && n is > 0 and < 65536;
 		value = new Port(ok ? n : 0);
 		return ok;
 	}
@@ -40,7 +40,7 @@ public sealed class PortParser : IArgumentParser<Port>
 ## What's inside
 
 - `IArghBuilder` and `IArghNamespaceBuilder`: the builder contracts.
-- `IArgumentParser<T>`: the custom type parser interface.
+- `IArgumentParser<T>`: the custom type parser interface, and the `ParserOptions` (culture and styles) it receives.
 - `ICommandMiddleware` and the middleware delegates: pipeline extension points.
 - All attributes: `[Argument]`, `[AsParameters]`, `[ArgumentParser]`, `[CommandName]`, `[DefaultCommand]`,
   `[Hidden]`, `[Existing]`, `[Env]` and more.

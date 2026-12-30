@@ -34,6 +34,7 @@ public class RootHelpFullTextTests
 			  alias-scope     Root-alias integration test namespace.
 			  billing         Billing commands
 			  bind            Binding type coverage
+			  culture         Values that parse with the parser options.
 			  env-ns          Env binding namespace options tests.
 			  glob            Glob binding tests.
 			  numbers         Numeric defaults and limits.

@@ -111,6 +111,14 @@ internal static class CliRegistrationModule
 			g.Map("key", EnvBindingHandlers.EnvNs);
 		});
 		app.MapNamespace<GlobCliCommands>("glob");
+		app.MapNamespace("culture", "Values that parse with the parser options.", g =>
+		{
+			g.UseNamespaceOptions<CultureOptions>();
+			g.Map("values", CultureCliHandlers.Values);
+			g.Map("options", CultureCliHandlers.Options);
+			g.Map("limits", CultureCliHandlers.Limits);
+			g.Map("points", CultureCliHandlers.Points);
+		});
 		app.Map("schema-default-value", SchemaSpecificHandlers.SchemaDefaultValue);
 		app.Map("schema-separator-list", SchemaSpecificHandlers.SchemaSeparatorList);
 		app.Map("schema-hidden-param", SchemaSpecificHandlers.SchemaHiddenParam);

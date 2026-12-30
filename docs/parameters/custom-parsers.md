@@ -7,10 +7,12 @@ For types with no built-in support, implement `IArgumentParser<T>` and annotate 
 ```csharp
 public class SemVerParser : IArgumentParser<SemVer>
 {
-    public static bool TryParse(string value, out SemVer result) =>
+    public bool TryParse(string value, ParserOptions options, out SemVer result) =>
         SemVer.TryParse(value, out result);
 }
 ```
+
+`options` holds the app's [culture and styles](index.md#culture-and-styles). Pass them on when you parse numbers or dates, so your type parses the same way as the built-in ones.
 
 ## Using the parser
 
@@ -20,6 +22,8 @@ Annotate the parameter with `[ArgumentParser(typeof(...))]`:
 public static Task<int> Release([ArgumentParser(typeof(SemVerParser))] SemVer version) { … }
 // myapp release 1.2.3
 ```
+
+A parser for a struct `T` also binds `T?`, which is `null` when the option is absent. If the parser implements `IArgumentParser<T?>` too, that one is used.
 
 ## Package reference
 

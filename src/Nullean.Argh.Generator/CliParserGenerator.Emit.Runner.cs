@@ -852,7 +852,9 @@ public sealed partial class CliParserGenerator
 			case CliScalarKind.Glob:
 				return (p.IsRequired || p.UsesRuntimeDefault) && !p.IsNullableAnnotated ? "global::Nullean.Argh.Glob" : "global::Nullean.Argh.Glob?";
 			case CliScalarKind.CustomParser when p.CustomValueTypeFq is not null:
-				return (p.IsRequired || p.UsesRuntimeDefault) && !p.IsNullableAnnotated ? p.CustomValueTypeFq : p.CustomValueTypeFq + "?";
+				return ((p.IsRequired || p.UsesRuntimeDefault) && !p.IsNullableAnnotated) || p.CustomValueTypeFq.EndsWith("?", StringComparison.Ordinal)
+					? p.CustomValueTypeFq
+					: p.CustomValueTypeFq + "?";
 			default:
 				break;
 		}
@@ -1157,11 +1159,8 @@ public sealed partial class CliParserGenerator
 			EmitUriParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
 		else if (p.ScalarKind == CliScalarKind.CustomParser && p.ParserTypeFq is not null && p.CustomValueTypeFq is not null)
 			EmitCustomParserFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
-		else if (
-			p.Special == BoolSpecialKind.None &&
-			p.TypeName is "int?" or "long?" or "float?" or "double?" or "decimal?" or "byte?" or "char?" or "Guid?" or "DateTime?" or "DateTimeOffset?" or "TimeSpan?" or "DateOnly?" or "TimeOnly?"
-		)
-			EmitNullableParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
+		else if (p.Special == BoolSpecialKind.None && ParsedValueType(p.TypeName) is { } valueType)
+			EmitValueParseFromString(w, p, valueType, rawExpr, targetVar, outVarKeyword, failure);
 		else
 			EmitPrimitiveScalarParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
 	}
@@ -1328,10 +1327,10 @@ public sealed partial class CliParserGenerator
 	{
 		var parser = ParamTemp(p, "parser");
 		var parsed = ParamTemp(p, "pv");
-		w.Line($"var {parser} = new {p.ParserTypeFq}();");
+		w.Line($"{CustomParserLocalType(p)} {parser} = new {p.ParserTypeFq}();");
 		EmitParseError(
 			w,
-			$"!{parser}.TryParse({rawExpr}!, out var {parsed})",
+			$"!{parser}.TryParse({rawExpr}!, {ParserOptionsExpr}, out var {parsed})",
 			$"Console.Error.WriteLine($\"Error: invalid value for --{Escape(p.CliLongName)}.\");",
 			p,
 			failure
@@ -1340,44 +1339,6 @@ public sealed partial class CliParserGenerator
 	}
 
 	private static bool IsNumericTypeName(string typeName) => typeName is "int" or "long" or "float" or "double" or "decimal";
-
-	/// <summary>Types whose <c>TryParse</c> writes straight into the target; the others go through a temporary (<see cref="PrimitiveParseTemp"/>).</summary>
-	private static bool ParsesIntoTarget(string typeName) => IsNumericTypeName(typeName) || typeName is "byte" or "char" or "Guid";
-
-	/// <summary>
-	/// The culture-invariant <c>TryParse</c> call for a built-in value type, or <see langword="null"/> for any other type.
-	/// <paramref name="globalization"/> qualifies <c>System.Globalization</c> types where the generated code spells them out.
-	/// </summary>
-	private static string? ScalarTryParseCall(string typeName, string text, string outArg, string globalization = "")
-	{
-		const string dateStyles = "global::System.Globalization.DateTimeStyles.";
-		var numberStyles = globalization + "NumberStyles.";
-		var invariant = globalization + "CultureInfo.InvariantCulture";
-		return typeName switch
-		{
-			"int" or "long" or "byte" => $"{typeName}.TryParse({text}, {numberStyles}Integer, {invariant}, {outArg})",
-			"char" => $"char.TryParse({text}, {outArg})",
-			"Guid" => $"global::System.Guid.TryParse({text}, {outArg})",
-			"float" or "double" => $"{typeName}.TryParse({text}, {numberStyles}Float | {numberStyles}AllowThousands, {invariant}, {outArg})",
-			"decimal" => $"decimal.TryParse({text}, {numberStyles}Number, {invariant}, {outArg})",
-			"DateTime" or "DateTimeOffset" =>
-				$"global::System.{typeName}.TryParse({text}, {invariant}, {dateStyles}RoundtripKind | {dateStyles}AllowWhiteSpaces, {outArg})",
-			"TimeSpan" => $"global::Nullean.Argh.ArghTimeSpan.TryParse({text}, {outArg})",
-			"DateOnly" or "TimeOnly" => $"global::System.{typeName}.TryParse({text}, {invariant}, {dateStyles}None, {outArg})",
-			_ => null
-		};
-	}
-
-	/// <summary>The temp name for a primitive parsed into a local before it's assigned, or <see langword="null"/> when it's parsed straight into the target.</summary>
-	private static string? PrimitiveParseTemp(string typeName) => typeName switch
-	{
-		"DateTime" => "dt",
-		"DateTimeOffset" => "dto",
-		"TimeSpan" => "ts",
-		"DateOnly" => "do",
-		"TimeOnly" => "to",
-		_ => null,
-	};
 
 	private static void EmitPrimitiveScalarParseFromString(
 		CodeWriter w,
@@ -1392,21 +1353,6 @@ public sealed partial class CliParserGenerator
 		if (type == "string")
 		{
 			EmitAssign(w, outVarKeyword, targetVar, outVarKeyword || !p.IsRequired ? rawExpr : rawExpr + "!");
-			return;
-		}
-
-		if (ParsesIntoTarget(type))
-		{
-			var outArg = outVarKeyword ? "out var " + targetVar : "out " + targetVar;
-			EmitParseError(w, $"!{ScalarTryParseCall(type, rawExpr, outArg)}", InvalidValueError(type, p, rawExpr), p, failure);
-			return;
-		}
-
-		if (PrimitiveParseTemp(type) is { } tempRole)
-		{
-			var tmp = ParamTemp(p, tempRole);
-			EmitParseError(w, $"!{ScalarTryParseCall(type, rawExpr, "out var " + tmp)}", InvalidValueError(type, p, rawExpr), p, failure);
-			EmitAssign(w, outVarKeyword, targetVar, tmp);
 			return;
 		}
 
@@ -1599,25 +1545,7 @@ public sealed partial class CliParserGenerator
 		}
 
 		w.Line($"{prop.TypeName} {parsedVar} = {prop.DefaultValueLiteral ?? "default"};");
-		var tryParse = ScalarTryParseCall(prop.TypeName, rawVar, "out " + parsedVar, "global::System.Globalization.");
-		EmitParseError(w, $"{rawVar} is not null && !{tryParse}", invalidValue, helpRow, failure);
-	}
-
-	/// <summary>A <c>T?</c> of a built-in value type: null when there is no text, else what <c>T</c>'s <c>TryParse</c> gives.</summary>
-	private static void EmitNullableParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
-	{
-		var type = p.TypeName.TrimEnd('?');
-		var (nullable, value) = ParsesIntoTarget(type)
-			? (ParamTemp(p, "nullableNumericParsed"), ParamTemp(p, "nv"))
-			: (ParamTemp(p, "nullableTemporalParsed"), ParamTemp(p, "nt"));
-		w.Line($"{GetCSharpCliType(p)} {nullable} = null;");
-		using (w.If($"{rawExpr} is not null"))
-		{
-			EmitParseError(w, $"!{ScalarTryParseCall(type, rawExpr, "out var " + value)}", InvalidValueError(type, p, rawExpr), p, failure);
-			w.Line($"{nullable} = {value};");
-		}
-
-		EmitAssign(w, outVarKeyword, targetVar, nullable);
+		EmitParseError(w, $"{rawVar} is not null && !{ValueTryParse(prop.TypeName, rawVar, parsedVar)}", invalidValue, helpRow, failure);
 	}
 
 	/// <summary>

@@ -1,9 +1,11 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Nullean.Argh.Builder;
 using Nullean.Argh.Documentation;
 using Nullean.Argh.Middleware;
+using Nullean.Argh.Parsing;
 using Nullean.Argh.Runtime;
 
 namespace Nullean.Argh.Hosting;
@@ -188,6 +190,20 @@ public sealed class ArghHostingBuilder : IArghHostingBuilder
 	IArghRootBuilder IArghRootBuilder.UseSchemaVersion(string version)
 	{
 		_ = _inner.UseSchemaVersion(version);
+		return this;
+	}
+
+	/// <inheritdoc />
+	IArghRootBuilder IArghRootBuilder.UseCulture(CultureInfo culture)
+	{
+		_ = _inner.UseCulture(culture);
+		return this;
+	}
+
+	/// <inheritdoc />
+	IArghRootBuilder IArghRootBuilder.UseParserOptions(ParserOptions options)
+	{
+		_ = _inner.UseParserOptions(options);
 		return this;
 	}
 

@@ -167,7 +167,13 @@ public class NumberLiteralTests
 
 		var generated = Generate(Source("Shape shape", union)).Generated;
 
-		generated.Should().Contain("global::System.Double.PositiveInfinity;").And.Contain("[default: Infinity]").And.Contain("[default: 1.5]");
+		generated
+			.Should()
+			.Contain("global::System.Double.PositiveInfinity;")
+			.And
+			.Contain("[default: {((double)(global::System.Double.PositiveInfinity)).ToString(")
+			.And
+			.Contain("[default: {((decimal)(1.5m)).ToString(");
 	}
 
 	[Test]
@@ -200,9 +206,9 @@ public class NumberLiteralTests
 		Generate(OptionsSource("public double Offset { get; set; } = -1.5; public long Seconds { get; set; } = 60 * 60;"))
 			.Generated
 			.Should()
-			.Contain("[default: -1.5]")
+			.Contain("[default: {((double)(-1.5d)).ToString(")
 			.And
-			.Contain("[default: 3600]")
+			.Contain("[default: {((long)(3600L)).ToString(")
 			.And
 			.NotContain("missing required flag");
 }

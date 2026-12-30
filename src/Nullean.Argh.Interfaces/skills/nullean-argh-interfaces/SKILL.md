@@ -28,10 +28,10 @@ public readonly struct Port
 // A parser for a type Argh does not bind itself. Return false to report an invalid value.
 public sealed class PortParser : IArgumentParser<Port>
 {
-	public bool TryParse(string raw, out Port value)
+	public bool TryParse(string raw, ParserOptions options, out Port value)
 	{
 		value = default;
-		if (!int.TryParse(raw, out var n) || n is < 1 or > 65535) return false;
+		if (!int.TryParse(raw, options.NumberStyles, options.Culture, out var n) || n is < 1 or > 65535) return false;
 		value = new Port(n);
 		return true;
 	}
@@ -66,6 +66,7 @@ public static class Handlers
 ## Gotchas
 
 - `IArgumentParser<T>.TryParse` is an instance method. The parser needs a public parameterless constructor.
+- `options` is what the app set with `UseCulture` or `UseParserOptions` (invariant culture by default).
 - A `false` from the parser exits `2` with `invalid value for --port`. Middleware does not run when parsing fails.
 - `CommandContext.ExitCode` is the command's exit code after `next` returns; set it, or call `ReportError`, to fail
   from middleware without calling `next`.

@@ -521,13 +521,13 @@ public sealed partial class CliParserGenerator
 			{
 				switch (v)
 				{
-					case RangeConstraint { MinText: { } min, MaxText: { } max }:
+					case RangeConstraint { MinHelpText: { } min, MaxHelpText: { } max }:
 						tokens.Add($"[range: {min}-{max}]");
 						break;
-					case RangeConstraint { MinText: { } min }:
+					case RangeConstraint { MinHelpText: { } min }:
 						tokens.Add($"[min: {min}]");
 						break;
-					case RangeConstraint { MaxText: { } max }:
+					case RangeConstraint { MaxHelpText: { } max }:
 						tokens.Add($"[max: {max}]");
 						break;
 					case CollectionCountConstraint cc when cc.Min.HasValue && cc.Max.HasValue:
@@ -552,10 +552,10 @@ public sealed partial class CliParserGenerator
 						tokens.Add($"[pattern: {rx.Pattern}]");
 						break;
 					case AllowedValuesConstraint av:
-						tokens.Add("[allowed: " + string.Join("|", ConstantsAsTyped(p, av.Values)) + "]");
+						tokens.Add("[allowed: " + string.Join("|", ConstantsForHelp(p, av.Values, av.Literals)) + "]");
 						break;
 					case DeniedValuesConstraint dv:
-						tokens.Add("[denied: " + string.Join("|", ConstantsAsTyped(p, dv.Values)) + "]");
+						tokens.Add("[denied: " + string.Join("|", ConstantsForHelp(p, dv.Values, dv.Literals)) + "]");
 						break;
 					case EmailConstraint:
 						tokens.Add("[email]");

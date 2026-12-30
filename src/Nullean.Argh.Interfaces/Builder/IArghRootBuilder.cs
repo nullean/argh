@@ -1,4 +1,6 @@
+using System.Globalization;
 using Nullean.Argh.Documentation;
+using Nullean.Argh.Parsing;
 
 namespace Nullean.Argh.Builder;
 
@@ -38,4 +40,18 @@ public interface IArghRootBuilder : IArghBuilder
 	/// Does not affect the <c>--version</c> CLI flag, which always shows the full informational version.
 	/// </summary>
 	IArghRootBuilder UseSchemaVersion(string version);
+
+	/// <summary>
+	/// Sets the culture that argument and environment-variable values are parsed with, and that help and errors show numbers in.
+	/// Defaults to <see cref="CultureInfo.InvariantCulture"/>. Keeps the styles set with <see cref="UseParserOptions"/>.
+	/// Unlike the other root options this is a runtime setting: it applies to every parse after the call.
+	/// </summary>
+	IArghRootBuilder UseCulture(CultureInfo culture);
+
+	/// <summary>
+	/// Sets how argument and environment-variable values are parsed: the culture, number styles and date styles.
+	/// Custom <see cref="IArgumentParser{T}"/> implementations receive the same options.
+	/// Unlike the other root options this is a runtime setting: it applies to every parse after the call.
+	/// </summary>
+	IArghRootBuilder UseParserOptions(ParserOptions options);
 }

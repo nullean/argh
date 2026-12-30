@@ -31,7 +31,7 @@ public class UnsupportedParameterTypeTests
 
 			public sealed class PointParser : IArgumentParser<Point>
 			{
-				public bool TryParse(string raw, out Point value) { value = default; return true; }
+				public bool TryParse(string raw, ParserOptions options, out Point value) { value = default; return true; }
 			}
 
 			public sealed record Args(int Count, Guid Id, string? Name = null);

@@ -24,9 +24,39 @@ Nullean.Argh supports several parameter binding modes:
 | Filesystem patterns | [`Glob`](globs.md) |
 | Collections | `T[]`, `List<T>`, `IList<T>`, `ICollection<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `IEnumerable<T>`, `ImmutableArray<T>`, `HashSet<T>`, `ISet<T>`, `IReadOnlySet<T>` |
 
-Numbers, `Guid` and the date types parse with the invariant culture. A `char` takes exactly one character, and a `byte` takes 0 to 255. A bad value exits with code 2 and `Error: invalid <type> for --<flag>: '<raw>'.`
+Numbers and dates parse with the invariant culture unless you [set another](#culture-and-styles). A `char` takes exactly one character, and a `byte` takes 0 to 255. A bad value exits with code 2 and `Error: invalid <type> for --<flag>: '<raw>'.`
 
 A value type, delegate or array parameter (or a collection element) that is none of these, and has no `[ArgumentParser]`, is a build error (`AGH0041`) instead of being bound as a string.
+
+### Culture and styles
+
+Numbers, dates, times and `TimeSpan` values parse with the invariant culture, whatever the machine is set to. To accept another culture's format, set it on the app or hosting builder:
+
+```csharp
+app.UseCulture(CultureInfo.GetCultureInfo("de-DE"));
+// myapp pay --amount 1,5 --day 15.06.2024
+```
+
+`UseParserOptions` sets the styles as well:
+
+```csharp
+app.UseParserOptions(new ParserOptions
+{
+    Culture = CultureInfo.GetCultureInfo("en-GB"),
+    NumberStyles = NumberStyles.Float | NumberStyles.AllowThousands, // --count 1,000
+    DateTimeStyles = DateTimeStyles.AdjustToUniversal,
+});
+```
+
+| Option | Default | Notes |
+|--------|---------|-------|
+| `Culture` | `InvariantCulture` | |
+| `NumberStyles` | `Float` | For every number type: `1.5`, `-2` and `1e3` parse, `1,000` doesn't. An `int` or `long` accepts any whole number, such as `1e3` or `1.0`; a `byte` takes digits only. |
+| `DateTimeStyles` | `RoundtripKind \| AllowWhiteSpaces` | `2024-06-15T14:30:00Z` stays UTC. `DateOnly` uses only the whitespace flags, and `TimeSpan` none. |
+
+The options apply to flags, positionals, environment variables and collection elements, and [custom parsers](custom-parsers.md) receive them. Help and validation errors show numbers in the culture (`[default: 1,5]`). Names, enum values and `__schema` stay invariant. `TryParseArgh` and `TryParseArghExact` have overloads that take `ParserOptions` for one call.
+
+A culture reads dates in its own calendar: under `fa-IR`, `2024-06-15` is a day in the Persian year 2024.
 
 ### Collections
 
