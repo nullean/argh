@@ -401,7 +401,7 @@ public sealed partial class CliParserGenerator
 
 		public static ParameterModel FromOptionsProperty(IPropertySymbol prop, Compilation? compilation = null, string? defaultValueLiteral = null)
 		{
-			var rawSummary = Documentation.GetPropertySummaryLine(prop, compilation, TryExtractFullDocumentationFromPropertyTrivia(prop));
+			var rawSummary = Documentation.GetSummaryLine(prop, compilation);
 			var doc = ParseOptionsFlagDocumentation(rawSummary);
 			var derivedLongNameProp = Naming.ToCliLongName(prop.Name);
 			var effectiveLongNameProp = doc.ExplicitLongName ?? derivedLongNameProp;
@@ -493,7 +493,7 @@ public sealed partial class CliParserGenerator
 
 		public static ParameterModel FromOptionsField(IFieldSymbol field, Compilation? compilation = null, string? defaultValueLiteral = null)
 		{
-			var rawSummary = Documentation.GetFieldSummaryLine(field, compilation, TryExtractFullDocumentationFromFieldTrivia(field));
+			var rawSummary = Documentation.GetSummaryLine(field, compilation);
 			var doc = ParseOptionsFlagDocumentation(rawSummary);
 			var derivedLongNameField = Naming.ToCliLongName(field.Name);
 			var effectiveLongNameField = doc.ExplicitLongName ?? derivedLongNameField;
@@ -618,7 +618,7 @@ public sealed partial class CliParserGenerator
 			var bs = ClassifyBool(cp.Type);
 			var cli = namePrefix + Naming.ToCliLongName(cp.Name);
 			var local = SafeLocalName(methodParamName + "__" + cp.Name);
-			var desc = Documentation.GetParamDocFromType(containingType, cp.Name, compilation, TryExtractFullDocumentationFromTypeTrivia(containingType));
+			var desc = Documentation.GetParamDocFromType(containingType, cp.Name, compilation);
 			if (string.IsNullOrWhiteSpace(desc))
 			{
 				var pxml = cp.GetDocumentationCommentXml();
@@ -769,7 +769,7 @@ public sealed partial class CliParserGenerator
 			ReportTypeIssues(prop, prop.Type, reportAcc, reportFallbackLocation, out _);
 			var bs = ClassifyBool(prop.Type);
 			var local = SafeLocalName(methodParamName + "__" + prop.Name);
-			var rawSummary = Documentation.GetPropertySummaryLine(prop, compilation, TryExtractFullDocumentationFromPropertyTrivia(prop));
+			var rawSummary = Documentation.GetSummaryLine(prop, compilation);
 			var doc = ParseOptionsFlagDocumentation(rawSummary);
 			var derivedCli = namePrefix + Naming.ToCliLongName(prop.Name);
 			var cli = doc.ExplicitLongName is not null ? namePrefix + doc.ExplicitLongName : derivedCli;
@@ -1341,7 +1341,7 @@ public sealed partial class CliParserGenerator
 			{
 				if (m is not IFieldSymbol { HasConstantValue: true, IsImplicitlyDeclared: false } field)
 					continue;
-				var summary = Documentation.GetFieldSummaryLine(field, compilation, TryExtractFullDocumentationFromFieldTrivia(field));
+				var summary = Documentation.GetSummaryLine(field, compilation);
 				if (summary.Length > 0)
 					b.Add(new EnumMemberDoc(field.Name, summary));
 			}

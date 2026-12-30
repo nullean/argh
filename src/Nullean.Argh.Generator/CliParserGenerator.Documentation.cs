@@ -210,33 +210,8 @@ public sealed partial class CliParserGenerator
 		return sb.ToString();
 	}
 
-	private static string GetTypeListingSummaryOneLiner(INamedTypeSymbol type)
-	{
-		var xml = type.GetDocumentationCommentXml();
-		if (string.IsNullOrWhiteSpace(xml))
-			xml = TryExtractFullDocumentationFromTypeTrivia(type);
-		if (!string.IsNullOrWhiteSpace(xml))
-		{
-			var fromXml = Documentation.GetTypeSummaryLine(xml);
-			if (!string.IsNullOrWhiteSpace(fromXml))
-				return fromXml.Trim();
-		}
-		return "";
-	}
-
-	/// <summary>
-	/// The documentation of a method: its doc comment, which is there without GenerateDocumentationFile too, or else that of
-	/// the documentation file next to its assembly.
-	/// </summary>
-	private static MethodDocumentation GetMethodDocumentation(IMethodSymbol method, Compilation? compilation, CSharpParseOptions parseOptions)
-	{
-		var xml = TryExtractFullDocumentationFromTrivia(method);
-		if (xml.Length == 0)
-			xml = method.GetDocumentationCommentXml();
-		if (string.IsNullOrWhiteSpace(xml))
-			xml = Documentation.GetDocumentationXmlFromMetadataReference(method, compilation);
-		return Documentation.ParseMethod(xml, parseOptions);
-	}
+	private static string GetTypeListingSummaryOneLiner(INamedTypeSymbol type, Compilation? compilation) =>
+		Documentation.GetTypeSummaryLine(Documentation.GetXml(type, compilation));
 
 	private static string? TransformRemarksInnerXmlForHelp(
 		string? innerXml,
@@ -397,6 +372,140 @@ public sealed partial class CliParserGenerator
 			return XElement.Parse("<root>" + xml + "</root>", LoadOptions.PreserveWhitespace);
 		}
 
+		private static readonly ConditionalWeakTable<ISymbol, string> InheritedXml = new();
+
+		/// <summary>
+		/// The doc comment of <paramref name="symbol"/>, from its source or from the documentation file of its assembly, with each
+		/// <c>&lt;inheritdoc/&gt;</c> replaced by what it inherits.
+		/// </summary>
+		public static string GetXml(ISymbol symbol, Compilation? compilation)
+		{
+			var xml = GetOwnXml(symbol, compilation);
+			// Kept per symbol: this runs on every edit in an IDE, several times for one symbol.
+			return HasInheritDoc(xml)
+				? InheritedXml.GetValue(symbol, s => ExpandInheritDoc(s, xml, compilation, new HashSet<ISymbol>(SymbolEqualityComparer.Default)))
+				: xml;
+		}
+
+		private static bool HasInheritDoc(string xml) => xml.IndexOf("<inheritdoc", StringComparison.Ordinal) >= 0;
+
+		/// <summary>The doc comment as written. Without GenerateDocumentationFile the compiler has none, but the comment is in the source.</summary>
+		private static string GetOwnXml(ISymbol symbol, Compilation? compilation)
+		{
+			var trivia = symbol switch
+			{
+				IMethodSymbol method => TryExtractFullDocumentationFromTrivia(method),
+				IPropertySymbol property => TryExtractFullDocumentationFromPropertyTrivia(property),
+				IFieldSymbol field => TryExtractFullDocumentationFromFieldTrivia(field),
+				INamedTypeSymbol type => TryExtractFullDocumentationFromTypeTrivia(type),
+				_ => ""
+			};
+			// The compiler joins the comments of a partial type.
+			if (trivia.Length > 0 && symbol.DeclaringSyntaxReferences.Length == 1)
+				return trivia;
+			var xml = symbol.GetDocumentationCommentXml();
+			if (string.IsNullOrWhiteSpace(xml))
+				xml = GetDocumentationXmlFromMetadataReference(symbol, compilation);
+			return string.IsNullOrWhiteSpace(xml) ? trivia : xml!;
+		}
+
+		/// <summary>
+		/// The doc comment <paramref name="xml"/> with the tags its <c>&lt;inheritdoc/&gt;</c> adds; its own tags win. Inside a tag,
+		/// <c>&lt;inheritdoc/&gt;</c> stands for the content of the inherited tag. <paramref name="visited"/> ends a cycle.
+		/// </summary>
+		private static string ExpandInheritDoc(ISymbol symbol, string xml, Compilation? compilation, HashSet<ISymbol> visited)
+		{
+			if (!visited.Add(symbol))
+				return "";
+			try
+			{
+				var root = Parse(xml);
+				var sources = new Dictionary<string, XElement>(StringComparer.Ordinal);
+				foreach (var inheritDoc in root.Elements("inheritdoc").ToList())
+				{
+					inheritDoc.Remove();
+					root.Add(Source(inheritDoc).Elements().Where(tag => !SameTags(root, tag).Any()).ToList());
+				}
+
+				foreach (var inheritDoc in root.Descendants("inheritdoc").ToList())
+					inheritDoc.ReplaceWith(SameTags(Source(inheritDoc), inheritDoc.Ancestors().First(a => a.Parent == root)).Take(1).Nodes());
+				return InnerXml(root);
+
+				XElement Source(XElement inheritDoc)
+				{
+					var cref = inheritDoc.Attribute("cref")?.Value ?? "";
+					if (sources.TryGetValue(cref, out var source))
+						return source;
+					var from = (cref.Length == 0 ? GetInheritedSymbol(symbol) : ResolveCref(cref, symbol, compilation))?.OriginalDefinition;
+					var inherited = from is null ? "" : GetOwnXml(from, compilation);
+					// Like the IDE, go on through members without a comment.
+					while (string.IsNullOrWhiteSpace(inherited) && from is IMethodSymbol or IPropertySymbol && GetInheritedSymbol(from) is { } next)
+					{
+						from = next.OriginalDefinition;
+						inherited = GetOwnXml(from, compilation);
+					}
+					if (from is not null && HasInheritDoc(inherited))
+						inherited = ExpandInheritDoc(from, inherited, compilation, visited);
+					return sources[cref] = Parse(inherited);
+				}
+			}
+			catch (System.Xml.XmlException)
+			{
+				return "";
+			}
+			finally
+			{
+				visited.Remove(symbol);
+			}
+
+			static IEnumerable<XElement> SameTags(XElement parent, XElement tag) =>
+				parent.Elements(tag.Name).Where(e => e.Attribute("name")?.Value == tag.Attribute("name")?.Value);
+		}
+
+		/// <summary>What <paramref name="symbol"/> overrides or implements. For a class that's its base class or else its first interface.</summary>
+		private static ISymbol? GetInheritedSymbol(ISymbol symbol) => symbol switch
+		{
+			INamedTypeSymbol type => type.BaseType is { SpecialType: SpecialType.None } baseType ? baseType : type.Interfaces.FirstOrDefault(),
+			IMethodSymbol { OverriddenMethod: { } method } => method,
+			IPropertySymbol { OverriddenProperty: { } property } => property,
+			_ =>
+				symbol.ContainingType?.AllInterfaces.SelectMany(i => i.GetMembers(symbol.Name)).FirstOrDefault(
+					m => SymbolEqualityComparer.Default.Equals(symbol.ContainingType.FindImplementationForInterfaceMember(m), symbol)
+				)
+		};
+
+		/// <summary>The symbol of a <c>cref</c> in the comment on <paramref name="symbol"/>: a documentation ID in the compiler's XML, else as written.</summary>
+		private static ISymbol? ResolveCref(string cref, ISymbol symbol, Compilation? compilation)
+		{
+			if (compilation is null)
+				return null;
+			if (cref.Length > 1 && cref[1] == ':')
+				return DocumentationCommentId.GetFirstSymbolForDeclarationId(cref, compilation);
+			if (symbol.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !compilation.ContainsSyntaxTree(declaration.SyntaxTree))
+				return null;
+
+			// Roslyn binds a cref only inside a comment that it parsed as documentation, so bind the name as an expression.
+			var model = compilation.GetSemanticModel(declaration.SyntaxTree);
+			var position = declaration.Span.Start;
+			var name = SyntaxFactory.ParseExpression(cref.Split('(')[0].Replace('{', '<').Replace('}', '>'));
+			var info = model.GetSpeculativeSymbolInfo(position, name, SpeculativeBindingOption.BindAsExpression);
+			if (info.Symbol is { } single)
+				return single;
+			if (cref.IndexOf('(') < 0)
+				return info.CandidateSymbols.FirstOrDefault();
+
+			var types = SyntaxFactory
+				.ParseCompilationUnit($"/// <see cref=\"{cref}\"/>")
+				.DescendantNodes(descendIntoTrivia: true)
+				.OfType<CrefParameterSyntax>()
+				.Select(p => model.GetSpeculativeTypeInfo(position, p.Type, SpeculativeBindingOption.BindAsTypeOrNamespace).Type)
+				.ToList();
+			return info
+				.CandidateSymbols
+				.OfType<IMethodSymbol>()
+				.FirstOrDefault(m => m.Parameters.Select(static p => p.Type).SequenceEqual(types, SymbolEqualityComparer.Default)) ?? info.CandidateSymbols.FirstOrDefault();
+		}
+
 		public static MethodDocumentation ParseMethod(string? xml, CSharpParseOptions parseOptions)
 		{
 			if (string.IsNullOrWhiteSpace(xml))
@@ -443,15 +552,8 @@ public sealed partial class CliParserGenerator
 			return InnerXml(el);
 		}
 
-		public static string GetParamDocFromType(INamedTypeSymbol type, string parameterName, Compilation? compilation = null, string? fallbackXml = null)
-		{
-			var xml = type.GetDocumentationCommentXml();
-			if (string.IsNullOrWhiteSpace(xml))
-				xml = GetDocumentationXmlFromMetadataReference(type, compilation);
-			if (string.IsNullOrWhiteSpace(xml))
-				xml = fallbackXml;
-			return GetParamDocFromXmlFragment(xml, parameterName);
-		}
+		public static string GetParamDocFromType(INamedTypeSymbol type, string parameterName, Compilation? compilation) =>
+			GetParamDocFromXmlFragment(GetXml(type, compilation), parameterName);
 
 		/// <summary>Extracts <c>&lt;param name="…"&gt;</c> text from documentation XML (handles <c>&lt;member&gt;</c>-wrapped compiler output).</summary>
 		public static string GetParamDocFromXmlFragment(string? xml, string parameterName)
@@ -480,27 +582,8 @@ public sealed partial class CliParserGenerator
 			return "";
 		}
 
-		public static string GetPropertySummaryLine(IPropertySymbol prop, Compilation? compilation = null, string? fallbackXml = null)
-		{
-			var xml = prop.GetDocumentationCommentXml();
-			if (string.IsNullOrWhiteSpace(xml))
-				xml = GetDocumentationXmlFromMetadataReference(prop, compilation);
-			if (string.IsNullOrWhiteSpace(xml))
-				xml = fallbackXml;
-			// Compiler / GetDocumentationCommentXml often wraps content in <member>; use the same
-			// summary resolution as types (descendant <summary>) so help text is not dropped.
-			return GetTypeSummaryLine(xml);
-		}
-
-		public static string GetFieldSummaryLine(IFieldSymbol field, Compilation? compilation = null, string? fallbackXml = null)
-		{
-			var xml = field.GetDocumentationCommentXml();
-			if (string.IsNullOrWhiteSpace(xml))
-				xml = GetDocumentationXmlFromMetadataReference(field, compilation);
-			if (string.IsNullOrWhiteSpace(xml))
-				xml = fallbackXml;
-			return GetTypeSummaryLine(xml);
-		}
+		/// <summary>The <c>&lt;summary&gt;</c> of a member on one line.</summary>
+		public static string GetSummaryLine(ISymbol member, Compilation? compilation) => GetTypeSummaryLine(GetXml(member, compilation));
 
 		public static string GetDocumentationXmlFromMetadataReference(ISymbol symbol, Compilation? compilation, string? artifactsPath = null)
 		{
