@@ -6,6 +6,7 @@ Method parameters become CLI flags automatically. No attribute boilerplate for t
 
 Nullean.Argh supports several parameter binding modes:
 
+- **[Supported bindings](bindings.md)** - every type, collection shape and validation the generator supports
 - **[Flags](flags.md)** - named options (`--output-dir ./bin`), derived from C# parameter names
 - **[Arguments](arguments.md)** - positional parameters (`myapp deploy production`), marked with `[Argument]`
 - **[Globs](globs.md)** - `Glob` patterns (`src/**/*.cs`) expanded against the filesystem, with per-match validation
