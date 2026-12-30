@@ -74,6 +74,17 @@ A boolean value on the command line, such as `--flag=<value>`, `-f=<value>` or a
 
 The command line wins over the environment variable; the environment variable wins over the default.
 
+## Environment variable names
+
+`[Env("VAR")]` on a parameter reads that variable when the flag is absent. `UseEnvironmentPrefix` gives every flag a variable without an attribute on each one:
+
+```csharp
+app.UseEnvironmentPrefix("MY_APP_");
+// --output-dir  falls back to  MY_APP_OUTPUT_DIR
+```
+
+The name is the prefix, then the flag's long name in upper case with `-` as `_`. An explicit `[Env]` name wins, and the prefix is not added to it. The prefix applies to flags only, not to positionals. A union selector and its case flags read no environment variable at all. Help shows the variable as `[env: MY_APP_OUTPUT_DIR]`. The prefix must be a string literal, because the generator reads it at build time.
+
 ## Options read only from the environment
 
 For a secret, `[Env(…, Only = true)]` leaves out the flag, so the value can't end up in shell history or a process list:

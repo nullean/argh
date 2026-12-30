@@ -37,6 +37,8 @@ when it is a flag, or when the handler takes an `[Argument]`: with `Validate([Ar
 equals a command name runs that command. A handler without an `[Argument]` keeps the `unknown command` error and its
 suggestions.
 
+A default handler also takes its own flags when the app has [global](../advanced/global-options.md) or [namespace options](../advanced/namespace-options.md). With `UseGlobalOptions` and a `MapRoot` handler that has a `path` argument and an `--output` flag, `myapp --output o src` and `myapp --output o` both run the handler. After such a flag a word is an argument of the handler, not a command name, so `myapp --output o build` runs the handler with `path` set to `build`. A global option, such as `--verbose`, does not do this: `myapp --verbose build` still runs the `build` command. The same goes for a namespace's own `MapRoot` handler: `myapp storage --output o src`.
+
 When using `MapRoot`, the XML doc on the handler method becomes the app-level overview in `--help`:
 
 ```csharp

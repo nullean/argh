@@ -86,7 +86,9 @@ exactly one release label.
 
 The generator uses a single **hierarchical** emit path; flat CLIs (no namespaces, no global options) are handled as the depth-0 degenerate case.
 
-**Diagnostics** `AGH0001`–`AGH0022` are defined at the top of `CliParserGenerator.cs`. Errors halt code generation; warnings allow it to continue.
+**Writing generated code.** Emitters write through `CodeWriter` (`src/Nullean.Argh.Generator/CodeWriter.cs`), not through `sb.AppendLine("\t\t…")` with hand-counted tabs. It owns indentation and braces: `Line` writes a line, and `Block`, `If`, `Else`, `Foreach`, `Switch`, `Try` and the like return a scope that closes its brace when disposed, so the nesting of an emitter mirrors the nesting of the generated code. `CodeWriter.New`, `NewArray` and `ItemList` build multi-line expressions. A shape that repeats, such as a help row or a parse error, gets one helper that every emitter calls.
+
+**Diagnostics** `AGH0002` and up are `DiagnosticDescriptor`s in `CliParserGenerator.Diagnostics.cs`, except `AGH0044`, which sits with the PowerShell code in `CliParserGenerator.PowerShell.cs`. `GetDescriptorById` in the first file maps an id to its descriptor. `AGH0001` is unused and `AGH0035` is retired. Errors halt code generation; warnings allow it to continue.
 
 **Key internal types** (all inside the partial `CliParserGenerator` class):
 - `ParameterModel` — fully symbol-free; one instance per CLI flag/positional/injected param

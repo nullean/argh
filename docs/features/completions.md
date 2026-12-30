@@ -22,7 +22,7 @@ Tab completion for subcommands, namespaces, and flags is included out of the box
 | fish | 3.4+ |
 | PowerShell | 7+, and Windows PowerShell 5.1 |
 
-CI loads the bash, zsh and fish scripts into each of these versions and checks what Tab offers (`tests/completion`).
+CI loads the bash, zsh and fish scripts into each of these versions and checks what Tab offers (`tests/completion`). No CI job loads the PowerShell completer into a PowerShell session. The tests check the registration script that `__completion powershell` prints and the candidates that `__complete powershell` returns, but not what Tab offers in `pwsh` or Windows PowerShell 5.1.
 
 ## Installation
 

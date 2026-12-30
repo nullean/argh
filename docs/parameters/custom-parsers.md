@@ -14,6 +14,17 @@ public class SemVerParser : IArgumentParser<SemVer>
 
 `options` holds the app's [culture and styles](index.md#culture-and-styles). Pass them on when you parse numbers or dates, so your type parses the same way as the built-in ones.
 
+:::{important}
+`IArgumentParser<T>.TryParse` used to be `bool TryParse(string raw, out T value)`. It now takes the options too, so a parser written for an earlier version no longer compiles. Add the parameter between the two, and use it where you parse a number or a date:
+
+```csharp
+// before
+public bool TryParse(string raw, out Port value) { var ok = int.TryParse(raw, out var n); … }
+// after
+public bool TryParse(string raw, ParserOptions options, out Port value) { var ok = int.TryParse(raw, options.NumberStyles, options.Culture, out var n); … }
+```
+:::
+
 ## Using the parser
 
 Annotate the parameter with `[ArgumentParser(typeof(...))]`:

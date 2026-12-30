@@ -32,6 +32,15 @@ public static void Tag([Argument] string target, bool force, [Argument] params s
 // myapp tag main-branch --force tag1 tag2 tag3
 ```
 
+## Boolean arguments
+
+A `bool` or `bool?` `[Argument]` takes a value, not a switch: `myapp run yes` or `myapp run off`. It accepts the same [spellings as a flag value](flags.md#boolean-values), and anything else is an error. Like a `bool` flag, a `bool` argument is never required: when absent it is `false`, or the parameter's default. A `bool?` is `null` when absent.
+
+```csharp
+public static void Run([Argument] bool first, [Argument] bool? second = null) { … }
+// myapp run on 0   → first is true, second is false
+```
+
 ## Help output
 
 Variadic positionals appear as `<files...>` / `[<files...>]` in `--help` and include a `[variadic]` annotation.

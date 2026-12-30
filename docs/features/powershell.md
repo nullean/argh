@@ -34,6 +34,8 @@ A function is named `Invoke-{App}{Namespace}{Command}`. Use `[PowerShellVerb]` t
 public static void List() { … }
 ```
 
+The name must be a verb, a hyphen and a noun of letters and digits, such as `Get-MyappBlob`. Anything else, such as `List`, `Get-` or `Get-App-List`, is a build error (`AGH0044`).
+
 `[Hidden]` commands have no function, and hidden parameters are left out unless they are required. Global and namespace options are parameters of each function that takes them; `$PSDefaultParameterValues` sets one for a whole session.
 
 ## Parameters
