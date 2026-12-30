@@ -11,6 +11,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
+using Nullean.Argh.Help;
 
 namespace Nullean.Argh;
 
@@ -378,7 +379,7 @@ public sealed partial class CliParserGenerator
 				if (root is null)
 					return new MethodDocumentation("", "", "", "", "", ImmutableDictionary<string, string>.Empty, ImmutableDictionary<string, string>.Empty);
 
-				var summary = WhitespaceCollapsePattern.Replace(FlattenBlock(root.Element("summary")).Replace("\r\n", "\n"), " ").Trim();
+				var summary = CollapseToLine(FlattenBlock(root.Element("summary")));
 				var remarks = FlattenBlock(root.Element("remarks")).Replace("\r\n", "\n").Trim();
 				var summaryInner = GetElementInnerXml(root.Element("summary"));
 				var remarksInner = GetElementInnerXml(root.Element("remarks"));
@@ -594,7 +595,7 @@ public sealed partial class CliParserGenerator
 			return input.Substring(0, idx) + newValue + input.Substring(idx + oldValue.Length);
 		}
 
-		/// <summary>First line of <c>&lt;summary&gt;</c> for a type symbol (handles <c>&lt;member&gt;</c>-wrapped XML from Roslyn).</summary>
+		/// <summary><c>&lt;summary&gt;</c> on one line, for a type symbol (handles <c>&lt;member&gt;</c>-wrapped XML from Roslyn).</summary>
 		public static string GetTypeSummaryLine(string? xml)
 		{
 			if (string.IsNullOrWhiteSpace(xml))
@@ -620,7 +621,7 @@ public sealed partial class CliParserGenerator
 
 				if (sum is null)
 					return "";
-				return FlattenBlock(sum).Replace("\r\n", "\n").Trim();
+				return CollapseToLine(FlattenBlock(sum));
 			}
 			catch
 			{
@@ -659,8 +660,10 @@ public sealed partial class CliParserGenerator
 				FlattenNodes(new[] { n }, sb);
 			}
 
-			return sb.ToString().Trim();
+			return CollapseToLine(sb.ToString());
 		}
+
+		private static string CollapseToLine(string text) => WhitespaceCollapsePattern.Replace(text, " ").Trim();
 
 		public static string FlattenBlockPublic(XElement? element) => FlattenBlock(element);
 
@@ -681,12 +684,15 @@ public sealed partial class CliParserGenerator
 				switch (n)
 				{
 					case XText t:
-						sb.Append(t.Value);
+						sb.Append(XmlDocText.AtPosition(sb, t.Value));
 						break;
 					case XElement e when e.Name.LocalName == "para":
-						if (sb.Length > 0)
-							sb.AppendLine();
+						XmlDocText.EnsureLineStart(sb);
 						FlattenNodes(e.Nodes(), sb);
+						XmlDocText.EnsureLineStart(sb);
+						break;
+					case XElement e when e.Name.LocalName == "br":
+						sb.Append('\n');
 						break;
 					case XElement e when e.Name.LocalName == "code":
 						sb.AppendLine();
@@ -698,19 +704,7 @@ public sealed partial class CliParserGenerator
 
 						break;
 					case XElement e when e.Name.LocalName == "list":
-						if (sb.Length > 0)
-							sb.AppendLine();
-						foreach (var item in e.Elements().Where(x => x.Name.LocalName == "item"))
-						{
-							sb.Append("  - ");
-							var desc = item.Element("description");
-							if (desc is not null)
-								FlattenNodes(desc.Nodes(), sb);
-							else
-								FlattenNodes(item.Nodes(), sb);
-							sb.AppendLine();
-						}
-
+						XmlDocText.AppendList(sb, e, FlattenNodes);
 						break;
 					case XElement e when e.Name.LocalName == "c":
 						sb.Append(e.Value.Trim());
@@ -759,26 +753,12 @@ public sealed partial class CliParserGenerator
 			var cref = e.Attribute("cref")?.Value;
 			if (!string.IsNullOrEmpty(cref))
 			{
-				var vis = string.IsNullOrWhiteSpace(e.Value) ? CrefShortNameForListing(cref!) : e.Value.Trim();
+				var vis = string.IsNullOrWhiteSpace(e.Value) ? XmlDocText.CrefShortName(cref!) : e.Value.Trim();
 				sb.Append(vis);
 				return;
 			}
 
 			FlattenNodes(e.Nodes(), sb);
-		}
-
-		private static string CrefShortNameForListing(string cref)
-		{
-			if (string.IsNullOrEmpty(cref))
-				return "";
-			var colon = cref.IndexOf(':');
-			var tail = colon >= 0 ? cref.Substring(colon + 1) : cref;
-			var dot = tail.LastIndexOf('.');
-			var name = dot >= 0 ? tail.Substring(dot + 1) : tail;
-			var paren = name.IndexOf('(');
-			if (paren >= 0)
-				name = name.Substring(0, paren);
-			return name;
 		}
 	}
 }

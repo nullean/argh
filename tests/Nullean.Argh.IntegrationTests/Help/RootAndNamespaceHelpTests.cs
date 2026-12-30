@@ -38,6 +38,7 @@ public class RootAndNamespaceHelpTests
 			  storage         Commands under storage. Nested BlobCommands must be registered
 			                  explicitly via MapNamespace<BlobCommands>.
 			  support         Support commands
+			  xml-docs        Commands whose docs use every tag, over two lines.
 
 			Commands:
 			  archive-files-variadic                        Variadic positional FileInfo

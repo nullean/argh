@@ -39,6 +39,25 @@ public class ArghRuntimeInProcTests
 		}
 	}
 
+	// This project has a documentation file, so its docs come from the compiler; XmlDocTagsTests covers docs read from source.
+	[Test]
+	public async Task Help_renders_every_xml_doc_tag()
+	{
+		var prev = Console.Out;
+		var sw = new StringWriter();
+		try
+		{
+			Console.SetOut(sw);
+			var code = await ArghRuntime.RunAsync(["xml-docs", "tags", "--help"]);
+			code.Should().Be(0);
+			XmlDocExpectedText.Normalize(sw.ToString()).Should().Be(XmlDocExpectedText.Help("Nullean.Argh.Tests"));
+		}
+		finally
+		{
+			Console.SetOut(prev);
+		}
+	}
+
 	[Test]
 	public async Task RunAsync_parses_enum_flags()
 	{

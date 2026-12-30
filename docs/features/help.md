@@ -65,12 +65,21 @@ The root `myapp --help` shows a description in two ways:
 - **`MapRoot`** - when you also want a default handler, put the XML doc on that handler method
 
 :::{dropdown} XML tag rendering
-In **remarks**, the following tags are rendered:
+| Tag | Rendered as |
+|---|---|
+| `<para>`, `<br/>` | A new line |
+| `<list type="number">` | `1.`, `2.` |
+| Other `<list>` types | `-` for each item, and `<listheader>` on a line of its own |
+| `<term>` with `<description>` | `term: description` |
+| `<code>` | Indented lines, kept as written |
+| `<see cref="Type.Member(string)"/>` | `Member` |
+
+Line breaks inside the text of a `<summary>` or `<param>` don't count, but `<remarks>` keeps them. The command listing and option descriptions show everything on one line.
+
+In **remarks**, two tags follow your CLI, and `<example>` gets a section:
 
 - `<paramref name="flag">` → `--flag` (kebab-case long name)
 - `<see cref="OtherHandler"/>` → that command's usage synopsis
-- `<c>text</c>` → literal text
-- `<example>` blocks appear in help output
 :::
 
 ## Cross-assembly DTO types

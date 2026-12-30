@@ -19,6 +19,10 @@
     <ProjectReference Include="..\Nullean.Argh.Tests.AliasHost\Nullean.Argh.Tests.AliasHost.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Nullean.Argh.Tests\Fixtures\XmlDocExpectedText.cs" Link="Help\XmlDocExpectedText.cs" />
+  </ItemGroup>
+
   <Target Name="CopyCliHostToIntegrationTestOutput" AfterTargets="Build">
     <PropertyGroup>
       <_CliHostCfg>$([System.String]::Copy('$(Configuration)').ToLowerInvariant())</_CliHostCfg>

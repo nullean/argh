@@ -14,7 +14,7 @@ public static class XmlDocumentationRenderer
 	/// <param name="writer">Target text writer.</param>
 	/// <param name="lineIndent">Prefix prepended to every output line.</param>
 	/// <param name="elementInnerXml">Raw inner XML of the doc element.</param>
-	/// <param name="isRemarks"><see langword="true"/> when rendering a <c>&lt;remarks&gt;</c> block (preserves line breaks); <see langword="false"/> for inline flow (collapses whitespace).</param>
+	/// <param name="isRemarks"><see langword="true"/> when rendering a <c>&lt;remarks&gt;</c> block (keeps the line breaks of the comment); <see langword="false"/> to break only at paragraphs, <c>&lt;br/&gt;</c>, lists and code.</param>
 	public static void WriteIndentedDoc(TextWriter writer, string lineIndent, string elementInnerXml, bool isRemarks)
 	{
 		if (string.IsNullOrWhiteSpace(elementInnerXml))
@@ -23,17 +23,12 @@ public static class XmlDocumentationRenderer
 		try
 		{
 			var wrapper = XElement.Parse("<x>" + elementInnerXml + "</x>", LoadOptions.PreserveWhitespace);
-			var rendered = RenderNodes(wrapper.Nodes(), isRemarks).Replace("\r\n", "\n");
 			if (!isRemarks)
-			{
-				// Single flow: comment line breaks become insignificant whitespace between tags.
-				rendered = Regex.Replace(rendered, @"\s+", " ").Trim();
-			}
-			else
-			{
-				// Remarks: avoid stacked blank lines from para/list (para behaves like <br/>, not blank paragraphs).
-				rendered = CollapseBlankRuns(rendered).TrimEnd('\n', '\r');
-			}
+				wrapper = XmlDocText.CollapseWhitespace(wrapper);
+			// Avoid stacked blank lines from para/list (para behaves like <br/>, not blank paragraphs).
+			var rendered = CollapseBlankRuns(RenderNodes(wrapper.Nodes(), isRemarks).Replace("\r\n", "\n")).TrimEnd();
+			if (!isRemarks)
+				rendered = rendered.TrimStart('\n');
 
 			WriteRenderedLines(writer, lineIndent, rendered, isRemarks);
 		}
@@ -94,17 +89,19 @@ public static class XmlDocumentationRenderer
 				case XText t:
 					if (string.IsNullOrEmpty(t.Value))
 						break;
-					sb.Append(inRemarks ? CliHelpFormatting.DocRemarksPlainText(t.Value) : CliHelpFormatting.DocSummaryPlainText(t.Value));
+					var text = XmlDocText.AtPosition(sb, t.Value);
+					sb.Append(inRemarks ? CliHelpFormatting.DocRemarksPlainText(text) : CliHelpFormatting.DocSummaryPlainText(text));
 					break;
 				case XElement e when e.Name.LocalName == "para":
-					if (sb.Length > 0)
-						sb.AppendLine();
+					XmlDocText.EnsureLineStart(sb);
 					FlattenNodes(e.Nodes(), sb, inRemarks);
+					XmlDocText.EnsureLineStart(sb);
 					break;
 				case XElement e when e.Name.LocalName == "br":
-					sb.AppendLine();
+					sb.Append('\n');
 					break;
 				case XElement e when e.Name.LocalName == "code":
+					XmlDocText.EnsureLineStart(sb);
 					foreach (var c in e.Nodes())
 					{
 						if (c is not XText tx)
@@ -163,30 +160,14 @@ public static class XmlDocumentationRenderer
 						var cref = e.Attribute("cref")?.Value;
 						if (cref != null && !string.IsNullOrEmpty(cref))
 						{
-							sb.Append(CliHelpFormatting.DocRefCref(CrefShortName(cref), inRemarks));
+							sb.Append(CliHelpFormatting.DocRefCref(XmlDocText.CrefShortName(cref), inRemarks));
 							sb.Append(' ');
 						}
 						FlattenNodes(e.Nodes(), sb, inRemarks);
 						break;
 					}
 				case XElement e when e.Name.LocalName == "list":
-					if (sb.Length > 0)
-						sb.AppendLine();
-					var listType = e.Attribute("type")?.Value;
-					var num = 1;
-					foreach (var item in e.Elements().Where(x => x.Name.LocalName == "item"))
-					{
-						if (listType == "number")
-							sb.Append("  ").Append(num++).Append(". ");
-						else
-							sb.Append("  - ");
-						var desc = item.Element("description");
-						if (desc is not null)
-							FlattenNodes(desc.Nodes(), sb, inRemarks);
-						else
-							FlattenNodes(item.Nodes(), sb, inRemarks);
-						sb.AppendLine();
-					}
+					XmlDocText.AppendList(sb, e, (nodes, item) => FlattenNodes(nodes, item, inRemarks));
 					break;
 				case XElement e when e.Name.LocalName == "example":
 					if (sb.Length > 0 && sb[sb.Length - 1] != '\n')
@@ -245,25 +226,11 @@ public static class XmlDocumentationRenderer
 		var cref = e.Attribute("cref")?.Value;
 		if (cref != null && !string.IsNullOrEmpty(cref))
 		{
-			var vis = string.IsNullOrWhiteSpace(e.Value) ? CrefShortName(cref) : e.Value.Trim();
+			var vis = string.IsNullOrWhiteSpace(e.Value) ? XmlDocText.CrefShortName(cref) : e.Value.Trim();
 			sb.Append(CliHelpFormatting.DocRefCref(vis, inRemarks));
 			return;
 		}
 
 		FlattenNodes(e.Nodes(), sb, inRemarks);
-	}
-
-	private static string CrefShortName(string cref)
-	{
-		if (string.IsNullOrEmpty(cref))
-			return "";
-		var colon = cref.IndexOf(':');
-		var tail = colon >= 0 ? cref.Substring(colon + 1) : cref;
-		var dot = tail.LastIndexOf('.');
-		var name = dot >= 0 ? tail.Substring(dot + 1) : tail;
-		var paren = name.IndexOf('(');
-		if (paren >= 0)
-			name = name.Substring(0, paren);
-		return name;
 	}
 }
