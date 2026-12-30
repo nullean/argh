@@ -163,15 +163,18 @@ public sealed partial class CliParserGenerator
 			? Convert.ToDouble(a, CultureInfo.InvariantCulture).CompareTo(Convert.ToDouble(b, CultureInfo.InvariantCulture))
 			: Convert.ToDecimal(a, CultureInfo.InvariantCulture).CompareTo(Convert.ToDecimal(b, CultureInfo.InvariantCulture));
 
-	/// <summary>The type of a parameter, property or field, without <c>Nullable&lt;T&gt;</c>.</summary>
-	private static ITypeSymbol? BoundType(ISymbol host) =>
-		UnwrapNullable(host switch
+	/// <summary>The type one value of a parameter, property or field binds to: that of an element for a collection, and without <c>Nullable&lt;T&gt;</c>.</summary>
+	private static ITypeSymbol? BoundType(ISymbol host)
+	{
+		var type = host switch
 		{
 			IParameterSymbol p => p.Type,
 			IPropertySymbol p => p.Type,
 			IFieldSymbol f => f.Type,
 			_ => null
-		});
+		};
+		return UnwrapNullable(type is not null && TryUnwrapCollectionType(type, out var element) ? element : type);
+	}
 
 	/// <summary>Attribute constants as C# literals. A number takes the type of <paramref name="host"/>, so 1 on a <c>decimal</c> is 1m.</summary>
 	private static ImmutableArray<string> ConstantLiterals(ImmutableArray<TypedConstant> constants, ISymbol host)

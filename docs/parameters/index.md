@@ -27,7 +27,7 @@ Nullean.Argh supports several parameter binding modes:
 
 Numbers and dates parse with the invariant culture unless you [set another](#culture-and-styles). A `char` takes exactly one character, and a `byte` takes 0 to 255. A bad value exits with code 2 and `Error: invalid <type> for --<flag>: '<raw>'.`
 
-A value type, delegate or array parameter (or a collection element) that is none of these, and has no `[ArgumentParser]`, is a build error (`AGH0041`) instead of being bound as a string.
+A type that is none of these, and has no `[ArgumentParser]`, is a build error (`AGH0041`), for a parameter, a member or a collection element.
 
 ### Culture and styles
 

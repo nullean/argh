@@ -566,10 +566,24 @@ public sealed partial class CliParserGenerator
 
 		ValidateCommandOptionsInjection(context, app);
 		FixOptionsParamsInCommands(app);
+		ReportUnsupportedParameters(context, app);
 		ValidateDuplicateShortOptionLetters(context, app);
 		ValidateUnionFlagsAgainstScopedOptions(context, app);
 
 		return true;
+	}
+
+	/// <summary>Reports the class and interface parameters that aren't of an options type after all.</summary>
+	private static void ReportUnsupportedParameters(DiagnosticSink context, AppEmitModel app)
+	{
+		foreach (var command in app.AllCommands)
+		{
+			foreach (var p in command.Parameters)
+			{
+				if (p.UnsupportedType is { } type)
+					context.ReportDiagnostic(DiagnosticInfo.Create(UnsupportedParameterType, command.HandlerSpanInfo.ToLocation(), p.SymbolName, type));
+			}
+		}
 	}
 
 	/// <summary>Determines if a given AnalyzedInvocation is positionally inside any AIMapNamespace lambda body.</summary>

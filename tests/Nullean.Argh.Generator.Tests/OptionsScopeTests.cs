@@ -1,8 +1,4 @@
-using System.Text;
 using AwesomeAssertions;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Text;
 
 namespace Nullean.Argh.Generator.Tests;
 
@@ -254,55 +250,6 @@ public class OptionsScopeTests
 
 	/// <summary>The handler's <c>Result</c>, or null when the command line was rejected.</summary>
 	/// <param name="register">Also calls the registration methods, which lambdas need. They are process-wide, so don't run such tests in parallel.</param>
-	internal static async Task<string?> RunAsync(string types, string registration, string args, bool register = false)
-	{
-		var source =
-			$$"""
-			using System;
-			using Nullean.Argh;
-			using Nullean.Argh.Builder;
-
-			namespace App
-			{
-				{{types}}
-
-				public static class CliRegistration
-				{
-					public static void Configure(IArghRootBuilder app)
-					{
-						{{registration}}
-					}
-				}
-			}
-			""";
-
-		var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-			.Split(Path.PathSeparator)
-			.Append(typeof(Nullean.Argh.Builder.IArghBuilder).Assembly.Location)
-			.Append(typeof(ArghApp).Assembly.Location)
-			.Distinct()
-			.Select(static p => (MetadataReference)MetadataReference.CreateFromFile(p));
-		var compilation = CSharpCompilation.Create(
-			"App" + Guid.NewGuid().ToString("N"),
-			[CSharpSyntaxTree.ParseText(SourceText.From(source, Encoding.UTF8), path: "App.cs")],
-			references,
-			new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)
-		);
-
-		CSharpGeneratorDriver.Create(new CliParserGenerator()).RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
-		output.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
-
-		using var stream = new MemoryStream();
-		output.Emit(stream).Success.Should().BeTrue();
-		var assembly = System.Reflection.Assembly.Load(stream.ToArray());
-		if (register)
-			assembly.GetType("App.CliRegistration")!.GetMethod("Configure")!.Invoke(null, [new Nullean.Argh.Builder.ArghBuilder()]);
-		var runAsync =
-			assembly
-				.GetTypes()
-				.Single(static t => t.Name.StartsWith("ArghGenerated", StringComparison.Ordinal) && t.GetMethod("RunAsync") is not null)
-				.GetMethod("RunAsync")!;
-		var exitCode = await (Task<int>)runAsync.Invoke(null, [args.Split(' ')])!;
-		return exitCode == 0 ? (string)assembly.GetType("App.Handlers")!.GetField("Result")!.GetValue(null)! : null;
-	}
+	internal static Task<string?> RunAsync(string types, string registration, string args, bool register = false) =>
+		GeneratedApp.RunAsync(types, registration, args.Split(' '), register: register);
 }

@@ -30,7 +30,7 @@ With source generation, all of that shifts to compile time:
 
 - Zero startup cost from CLI plumbing
 - Fully AOT-compatible, no trimmer warnings
-- Diagnostic errors at build time (`AGH0002` to `AGH0054`; `AGH0035` is retired)
+- Diagnostic errors at build time (`AGH0002` to `AGH0055`; `AGH0035` is retired)
 - Generated code is plain C# you can read in your IDE
 
 ## No runtime dependencies

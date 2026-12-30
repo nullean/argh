@@ -3,7 +3,7 @@
 Every type Nullean.Argh binds out of the box, how each is parsed, and the validation that applies to it. The source generator reads your parameter types at build time, so this list is the complete set: a type that is not here needs an [`[ArgumentParser]`](custom-parsers.md).
 
 :::{note}
-A parameter that is a value type, delegate or array with no binding, and has no `[ArgumentParser]`, is a build error (`AGH0041`). A class or interface parameter is not reported, because it may be an options type or a type a string converts to.
+A parameter or member of a type with no binding, and without `[ArgumentParser]`, is a build error (`AGH0041`). A type that a string converts to, such as `object`, takes the text.
 :::
 
 ## Scalars

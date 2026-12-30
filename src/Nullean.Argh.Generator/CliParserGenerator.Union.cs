@@ -44,13 +44,12 @@ public sealed partial class CliParserGenerator
 		{
 			foreach (var c in union.UnionCases)
 				foreach (var prop in c.Properties)
-					rows.Add(
-						UnionCasePropHelpRow(
-							prop.FlagModeName,
-							prop,
-							$"{(prop.IsRequired ? "Required" : "Applies")} when --{union.CliLongName} is {c.CliName}."
-						)
-					);
+					rows.Add(UnionCasePropHelpRow(
+						prop.FlagModeName,
+						prop,
+						$"{(prop.IsRequired ? "Required" : "Applies")} when --{union.CliLongName} is {c.CliName}."
+					) with
+					{ IsHidden = union.IsHidden, IsHiddenInSchema = union.IsHiddenInSchema });
 			return;
 		}
 
@@ -78,13 +77,12 @@ public sealed partial class CliParserGenerator
 			var (prop, cases, requiredBy) = byName[name];
 			var allRequire = requiredBy.Count == cases.Count;
 			var onlySomeRequire = requiredBy.Count > 0 && !allRequire ? $" Required for {OrList(requiredBy)}." : "";
-			rows.Add(
-				UnionCasePropHelpRow(
-					prop.CliName,
-					prop,
-					$"{(allRequire ? "Required" : "Applies")} when <{union.CliLongName}> is {OrList(cases)}.{onlySomeRequire}"
-				)
-			);
+			rows.Add(UnionCasePropHelpRow(
+				prop.CliName,
+				prop,
+				$"{(allRequire ? "Required" : "Applies")} when <{union.CliLongName}> is {OrList(cases)}.{onlySomeRequire}"
+			) with
+			{ IsHidden = union.IsHidden, IsHiddenInSchema = union.IsHiddenInSchema });
 		}
 	}
 
@@ -151,7 +149,7 @@ public sealed partial class CliParserGenerator
 			foreach (var m in enumType.GetMembers())
 			{
 				if (m is IFieldSymbol { HasConstantValue: true } f && Equals(f.ConstantValue, v))
-					return enumFq + "." + f.Name;
+					return enumFq + "." + Identifier(f.Name);
 			}
 			return $"({enumFq})({SymbolDisplay.FormatPrimitive(v, quoteStrings: false, useHexadecimalNumbers: false)})";
 		}
@@ -223,7 +221,7 @@ public sealed partial class CliParserGenerator
 			var location = cmd.HandlerSpanInfo.ToLocation();
 			foreach (var p in cmd.Parameters)
 			{
-				if (p.ScalarKind != CliScalarKind.Union || p.UnionCases.IsDefaultOrEmpty)
+				if (p.ScalarKind != CliScalarKind.Union || p.Kind == ParameterKind.OptionsInjected || p.UnionCases.IsDefaultOrEmpty)
 					continue;
 				var names = new List<string>();
 				if (!p.UnionIsArgument)

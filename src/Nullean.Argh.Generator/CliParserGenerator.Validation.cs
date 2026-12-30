@@ -270,10 +270,10 @@ public sealed partial class CliParserGenerator
 		CliScalarKind scalarKind,
 		string primitiveTypeName,
 		bool isCollection = false,
-		CliScalarKind? filesystemScalarKind = null
+		CliScalarKind? elementScalarKind = null
 	)
 	{
-		var fsKind = filesystemScalarKind ?? scalarKind;
+		var valueKind = elementScalarKind ?? scalarKind;
 		var builder = ImmutableArray.CreateBuilder<ValidationConstraint>();
 		foreach (var attr in AttributesOf(attributeHost))
 		{
@@ -361,14 +361,14 @@ public sealed partial class CliParserGenerator
 					builder.Add(new EmailConstraint());
 					break;
 				case "global::System.ComponentModel.DataAnnotations.UrlAttribute":
-					if (scalarKind == CliScalarKind.Uri)
+					if (valueKind == CliScalarKind.Uri)
 						builder.Add(new UriSchemeConstraint(ImmutableArray.Create("http", "https")));
 					else
 						builder.Add(new UrlConstraint());
 					break;
 				case "global::System.ComponentModel.DataAnnotations.FileExtensionsAttribute":
 					{
-						if (fsKind is not (CliScalarKind.FileInfo or CliScalarKind.Glob))
+						if (valueKind is not (CliScalarKind.FileInfo or CliScalarKind.Glob))
 							break;
 						string? extsStr = null;
 						foreach (var n in attr.NamedArguments)
@@ -380,7 +380,7 @@ public sealed partial class CliParserGenerator
 						break;
 					}
 				case "global::Nullean.Argh.UriSchemeAttribute":
-					if (attr.ConstructorArguments.Length >= 1 && attr.ConstructorArguments[0].Kind == TypedConstantKind.Array)
+					if (valueKind == CliScalarKind.Uri && attr.ConstructorArguments.Length >= 1 && attr.ConstructorArguments[0].Kind == TypedConstantKind.Array)
 					{
 						var schemes = attr
 							.ConstructorArguments[0]
@@ -394,27 +394,27 @@ public sealed partial class CliParserGenerator
 					}
 					break;
 				case "global::Nullean.Argh.ExistingAttribute":
-					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo or CliScalarKind.Glob)
+					if (valueKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo or CliScalarKind.Glob)
 						builder.Add(new ExistingPathConstraint());
 					break;
 				case "global::Nullean.Argh.NonExistingAttribute":
-					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo)
+					if (valueKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo)
 						builder.Add(new NonExistingPathConstraint());
 					break;
 				case "global::Nullean.Argh.RejectSymbolicLinksAttribute":
-					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo or CliScalarKind.Glob)
+					if (valueKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo or CliScalarKind.Glob)
 						builder.Add(new RejectSymbolicLinksConstraint());
 					break;
 				case "global::Nullean.Argh.FilesAttribute":
-					if (fsKind == CliScalarKind.Glob)
+					if (valueKind == CliScalarKind.Glob)
 						builder.Add(new GlobKindConstraint(false));
 					break;
 				case "global::Nullean.Argh.DirectoriesAttribute":
-					if (fsKind == CliScalarKind.Glob)
+					if (valueKind == CliScalarKind.Glob)
 						builder.Add(new GlobKindConstraint(true));
 					break;
 				case "global::Nullean.Argh.AllowEmptyAttribute":
-					if (fsKind == CliScalarKind.Glob)
+					if (valueKind == CliScalarKind.Glob)
 						builder.Add(new GlobAllowEmptyConstraint());
 					break;
 			}
@@ -465,6 +465,9 @@ public sealed partial class CliParserGenerator
 	/// </summary>
 	private static IEnumerable<string> ConstantsAsTyped(ParameterModel p, IEnumerable<string> literals)
 	{
+		var (names, cliNames) = p.ScalarKind == CliScalarKind.Enum
+			? (p.EnumMemberNames, p.EnumMemberCliNames)
+			: (p.ElementEnumMemberNames, p.ElementEnumMemberCliNames);
 		foreach (var literal in literals)
 		{
 			var token = SyntaxFactory.ParseToken(literal);
@@ -474,10 +477,8 @@ public sealed partial class CliParserGenerator
 				continue;
 			}
 
-			var member = p.ScalarKind == CliScalarKind.Enum
-				? p.EnumMemberNames.AsImmutableArray().IndexOf(literal.Substring(literal.LastIndexOf('.') + 1))
-				: -1;
-			yield return member >= 0 ? ResolveEnumMemberCliName(p.EnumMemberCliNames, member, p.EnumMemberNames[member]) : literal;
+			var member = names.IsDefaultOrEmpty ? -1 : names.AsImmutableArray().IndexOf(literal.Substring(literal.LastIndexOf('.') + 1));
+			yield return member >= 0 ? ResolveEnumMemberCliName(cliNames, member, names[member]) : literal;
 		}
 	}
 

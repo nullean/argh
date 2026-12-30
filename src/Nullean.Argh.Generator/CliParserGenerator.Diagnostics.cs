@@ -343,7 +343,7 @@ public sealed partial class CliParserGenerator
 	private static readonly DiagnosticDescriptor UnsupportedParameterType = new(
 		"AGH0041",
 		"Parameter type is not supported",
-		"Parameter '{0}' has type '{1}', which cannot be bound from the command line. Use a supported scalar (string, bool, byte, char, int, long, float, double, decimal, Guid, DateTime, DateTimeOffset, TimeSpan, DateOnly, an enum, FileInfo, DirectoryInfo or Uri), a type that implements IParsable<T>, a collection of one, or add [ArgumentParser].",
+		"Parameter '{0}' has type '{1}', which cannot be bound from the command line. Use a supported scalar (string, bool, byte, char, int, long, float, double, decimal, Guid, DateTime, DateTimeOffset, TimeSpan, DateOnly, an enum, FileInfo, DirectoryInfo or Uri), a type that implements IParsable<T>, a collection of one, or add [ArgumentParser]. A union binds only as a parameter of its own that isn't nullable.",
 		"Argh",
 		DiagnosticSeverity.Error,
 		isEnabledByDefault: true
@@ -443,6 +443,15 @@ public sealed partial class CliParserGenerator
 			_diagnostics is null ? ImmutableArray<PendingDiagnostic>.Empty : _diagnostics.ToImmutableArray();
 	}
 
+	private static readonly DiagnosticDescriptor DuplicateEnumValue = new(
+		"AGH0055",
+		"Enum members have the same command-line value",
+		"Enum '{0}' has more than one member with the command-line value '{1}', which ignores case. Rename one, or give it another name with [EnumValue].",
+		"Argh",
+		DiagnosticSeverity.Error,
+		isEnabledByDefault: true
+	);
+
 	/// <summary>
 	/// Receives the diagnostics found while the app model is built. The emit pass passes <see cref="None"/>: its input has
 	/// no source positions, and the diagnostics output reports the same diagnostics with their locations.
@@ -521,6 +530,7 @@ public sealed partial class CliParserGenerator
 		"AGH0052" => CommandAndNamespaceSameName,
 		"AGH0053" => UnusualName,
 		"AGH0054" => FlagShowsHelp,
+		"AGH0055" => DuplicateEnumValue,
 		_ => throw new ArgumentException($"Unknown diagnostic id: {id}")
 	};
 

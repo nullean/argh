@@ -77,8 +77,47 @@ public sealed partial class CliParserGenerator
 	private static string FlagFuzzyCandidates(IEnumerable<ParameterModel> flags) =>
 		$"var __flagFuzzyCands = {InlineStringArray(flags.Select(static p => p.CliLongName).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(static x => x, StringComparer.OrdinalIgnoreCase))};";
 
-	/// <summary>Adds the options given so far to <c>flags</c>, unless <c>flags</c> has them.</summary>
-	private const string AddGivenOptions = "global::Nullean.Argh.Runtime.ArghOptions.AddGiven(flags, s_givenOptions);";
+	private const string NewFlags = "new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)";
+	private const string NewMultiFlags = "new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)";
+
+	/// <summary>A collection that takes one value each time its flag is given, so its values are in <c>multiFlags</c>.</summary>
+	private static bool IsRepeatedFlag(ParameterModel p) => p.IsCollection && p.CollectionSeparator is null && IsEmittedFlagLike(p.Kind);
+
+	/// <summary>
+	/// Adds the options given so far to <c>flags</c>, unless <c>flags</c> has them. The values of a repeated flag go in front
+	/// of those in <c>multiFlags</c>.
+	/// </summary>
+	private static void EmitAddGivenOptions(CodeWriter w, IEnumerable<ParameterModel> options)
+	{
+		w.Line("global::Nullean.Argh.Runtime.ArghOptions.AddGiven(flags, s_givenOptions);");
+		if (options.Any(IsRepeatedFlag))
+			w.Line("global::Nullean.Argh.Runtime.ArghOptions.AddGiven(multiFlags, s_givenValues);");
+	}
+
+	/// <summary>Declares <c>flags</c>, and <c>multiFlags</c> when a flag can be repeated. Returns the statement that stores a value.</summary>
+	private static Func<string, string> EmitFlagStorage(CodeWriter w, CommandModel cmd)
+	{
+		w.Line($"var flags = {NewFlags};");
+		if (!cmd.Parameters.Any(IsRepeatedFlag))
+			return static value => $"flags[flagName] = {value};";
+
+		w.Line($"var multiFlags = {NewMultiFlags};");
+		EmitIsMultiFlagPredicate(w, cmd);
+		using (w.Block("void SetFlag(string name, string? value)"))
+		{
+			using (w.If("IsMultiFlag(name)"))
+			{
+				w.Line("if (value is null) return;");
+				w.Line("if (!multiFlags.TryGetValue(name, out var list)) { list = new List<string>(); multiFlags[name] = list; }");
+				w.Line("list.Add(value);");
+				w.Line("return;");
+			}
+
+			w.Line("flags[name] = value;");
+		}
+
+		return static value => $"SetFlag(flagName, {value});";
+	}
 
 	/// <summary>
 	/// Reads the options in front of a command or namespace into <c>s_givenOptions</c>, as text. The command binds them with
@@ -125,10 +164,10 @@ public sealed partial class CliParserGenerator
 
 		using (w.Block($"private static bool {methodName}(string[] args, int[] idx, string scope)"))
 		{
-			w.Line("var flags = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
+			var setFlag = EmitFlagStorage(w, syn);
 			EmitBoolSwitchNames(w, syn);
 			EmitCanonFlagNameMethod(w, syn);
-			EmitShortFlagMethods(w, syn, multiFlagsAvailable: false, runHint);
+			EmitShortFlagMethods(w, syn, runHintStatement: runHint);
 			EmitAllowedFlagPredicate(w, members);
 			EmitDefaultHandlerFlagPredicates(w, defaultHandlerFlags, members);
 
@@ -150,7 +189,7 @@ public sealed partial class CliParserGenerator
 						w.Line("var flagName = CanonFlagName(a.Substring(2, eq - 2));");
 						RejectUnknownFlag();
 						w.Line("var flagValue = a.Substring(eq + 1);");
-						w.Line("flags[flagName] = flagValue;");
+						w.Line(setFlag("flagValue"));
 						w.Line("idx[0]++;");
 					}
 
@@ -181,7 +220,7 @@ public sealed partial class CliParserGenerator
 								w.Return("false");
 							}
 
-							w.Line("flags[flagName] = args[idx[0] + 1];");
+							w.Line(setFlag("args[idx[0] + 1]"));
 							w.Line("idx[0] += 2;");
 						}
 					}
@@ -232,8 +271,10 @@ public sealed partial class CliParserGenerator
 
 			if (members.Length > 0)
 			{
-				w.Line(AddGivenOptions);
+				EmitAddGivenOptions(w, members);
 				w.Line("s_givenOptions = flags;");
+				if (members.Any(IsRepeatedFlag))
+					w.Line("s_givenValues = multiFlags;");
 			}
 
 			w.Return("true");
@@ -266,17 +307,31 @@ public sealed partial class CliParserGenerator
 		using (w.Block(instance, ";"))
 		{
 			foreach (var m in rest)
-				w.Line($"{m.SymbolName} = {localPrefix}{m.LocalVarName},");
+				w.Line($"{Identifier(m.SymbolName)} = {localPrefix}{m.LocalVarName},");
 		}
+	}
+
+	/// <summary>
+	/// The instance that the defaults of <paramref name="typeFq"/> are read from. Its constructor and <c>required</c> members
+	/// take the values bound for them, as an initializer or a setter may use them.
+	/// </summary>
+	private static string DefaultInstance(string typeFq, IReadOnlyList<ParameterModel> members, ImmutableArray<string>? ctorParamOrder, string localPrefix = "")
+	{
+		string Value(ParameterModel m) => m.Kind == ParameterKind.Injected ? "default" : localPrefix + m.LocalVarName;
+
+		var ctorNames = ctorParamOrder ?? ImmutableArray<string>.Empty;
+		var arguments = ctorNames.Select(n => Value(members.First(m => string.Equals(m.SymbolName, n, StringComparison.OrdinalIgnoreCase))));
+		var required = members
+			.Where(m => m.HasRequiredModifier && !ctorNames.Contains(m.SymbolName, StringComparer.OrdinalIgnoreCase))
+			.Select(m => $"{Identifier(m.SymbolName)} = {Value(m)}")
+			.ToList();
+		var instance = $"new {typeFq}({string.Join(", ", arguments)})";
+		return required.Count == 0 ? instance : $"{instance} {{ {string.Join(", ", required)} }}";
 	}
 
 	private static void EmitIsMultiFlagPredicate(CodeWriter w, CommandModel cmd)
 	{
-		var names = cmd
-			.Parameters
-			.Where(static p => p is { IsCollection: true, Kind: ParameterKind.Flag } && p.CollectionSeparator is null)
-			.Select(static p => Quote(p.CliLongName))
-			.ToList();
+		var names = cmd.Parameters.Where(IsRepeatedFlag).Select(static p => Quote(p.CliLongName)).ToList();
 		if (names.Count == 0)
 			w.Line("bool IsMultiFlag(string name) => false;");
 		else
@@ -301,17 +356,30 @@ public sealed partial class CliParserGenerator
 		var bound = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var (typeFq, _, _, localVar, flatMembers, bestCtorParamOrder) in chain)
 		{
-			// The defaults of a type from another assembly aren't readable: take them from an instance.
+			// A default that isn't a literal, or is in another assembly, comes from an instance. Its members bind last, as the
+			// instance takes values of the others.
 			var defaults = "__defaults_" + DtoMethodSuffix(typeFq);
-			if (flatMembers.Any(m => m.UsesRuntimeDefault && !bound.Contains(m.LocalVarName)))
-				w.Line($"var {defaults} = new {typeFq}();");
-
-			foreach (var member in flatMembers)
+			var hasDefaults = false;
+			foreach (var member in flatMembers.OrderBy(static m => m.UsesRuntimeDefault))
 			{
 				if (!bound.Add(member.LocalVarName))
 					continue;
+				if (member.UsesRuntimeDefault && !hasDefaults)
+				{
+					w.Line($"var {defaults} = {DefaultInstance(typeFq, flatMembers, bestCtorParamOrder, "__ropt_")};");
+					hasDefaults = true;
+				}
+
 				var m = member with { LocalVarName = ParamTemp(member, "ropt") };
-				w.Line($"{GetCSharpCliType(m)} {m.LocalVarName} = {(m.UsesRuntimeDefault ? $"{defaults}.{m.SymbolName}" : GetCliInitializer(m))};");
+				var runtimeDefault = m.UsesRuntimeDefault ? $"{defaults}.{Identifier(m.SymbolName)}" : null;
+				if (m.IsCollection)
+				{
+					EmitCollectionAccumulator(w, m);
+					EmitBindCollectionParameter(w, m, environmentPrefix, runtimeDefault, failure);
+					continue;
+				}
+
+				w.Line($"{GetCSharpCliType(m)} {m.LocalVarName} = {runtimeDefault ?? GetCliInitializer(m)};");
 				if (m.Kind == ParameterKind.EnvironmentOnly)
 					EmitEnvironmentOnlyBinding(w, m, m.LocalVarName, failure);
 				else if (m.Special != BoolSpecialKind.None)
@@ -328,7 +396,7 @@ public sealed partial class CliParserGenerator
 	private static string EnvironmentValues(ParameterModel p, string envVar) =>
 		$"global::Nullean.Argh.Runtime.ArghEnvironment.ReadValues({Quote(envVar)}, {BoolLiteral(p.EnvTreatEmptyAsUnset)}, {(p.CollectionSeparator is { } separator ? Quote(separator) : "null")})";
 
-	private static void EmitBindCollectionParameter(CodeWriter w, ParameterModel p, string? environmentPrefix, bool multiFlagsAvailable, ParseFailure failure)
+	private static void EmitBindCollectionParameter(CodeWriter w, ParameterModel p, string? environmentPrefix, string? runtimeDefault, ParseFailure failure)
 	{
 		var variable = ComputeEffectiveEnvVarName(p, environmentPrefix);
 		var flagKey = Escape(p.CliLongName);
@@ -381,9 +449,6 @@ public sealed partial class CliParserGenerator
 		}
 		else
 		{
-			if (!multiFlagsAvailable)
-				return;
-
 			var rawList = ParamTemp(p, "rawList");
 			w.If(
 				$"!multiFlags.TryGetValue(\"{flagKey}\", out var {rawList})",
@@ -401,7 +466,8 @@ public sealed partial class CliParserGenerator
 			? $"{acc}.ToArray()"
 			: p.CollectionTargetIsImmutableArray ? $"global::System.Collections.Immutable.ImmutableArray.CreateRange({acc})" : acc;
 		var useNullWhenUnset = !p.IsRequired && p.DeclaredNullableAnnotated;
-		w.Line($"{declType} {p.LocalVarName} = {(useNullWhenUnset ? $"{acc}.Count == 0 ? null : {value}" : value)};");
+		var unset = runtimeDefault ?? (useNullWhenUnset ? "null" : null);
+		w.Line($"{declType} {p.LocalVarName} = {(unset is null ? value : $"{acc}.Count == 0 ? {unset} : {value}")};");
 	}
 
 	/// <summary><c>head;</c>, or <c>head { A = a, … };</c> when there are object-initializer <paramref name="assignments"/>.</summary>
@@ -429,7 +495,7 @@ public sealed partial class CliParserGenerator
 		EmitObjectCreation(
 			w,
 			$"var {varName} = new {typeFq}({ctorArgs})",
-			group.Where(static p => p.AsParametersUseInit).Select(p => $"{p.AsParametersClrName} = {Value(p)}").ToList()
+			group.Where(static p => p.AsParametersUseInit).Select(p => $"{Identifier(p.AsParametersClrName!)} = {Value(p)}").ToList()
 		);
 	}
 
@@ -537,6 +603,20 @@ public sealed partial class CliParserGenerator
 		else if (p.IsCollection)
 			EmitCollectionFilesystemValidation(w, t);
 
+		// The other checks of a collection are for each element.
+		var elementChecks = p.IsCollection && !isGlob
+			? p.Validations.Where(static c => c is not CollectionCountConstraint && !IsCollectionFilesystemConstraint(c)).ToList()
+			: [];
+		if (elementChecks.Count > 0)
+		{
+			var element = ParamTemp(p, "item");
+			using (w.Block($"{(!p.IsRequired && p.DeclaredNullableAnnotated ? $"if ({t.VarName} != null) " : "")}foreach (var {element} in {t.VarName})"))
+			{
+				foreach (var constraint in elementChecks)
+					EmitConstraintCheck(w, t with { P = ForElementParsing(p), VarName = element }, constraint);
+			}
+		}
+
 		foreach (var constraint in p.Validations)
 		{
 			// Glob constraints (kind, empty, match count, per-match filesystem checks) are handled by EmitGlobValidation.
@@ -546,56 +626,57 @@ public sealed partial class CliParserGenerator
 			)
 				continue;
 
-			// Filesystem-path-family constraints on collections are handled per-element above
-			// (varName is the whole list/array, not a single FileInfo/DirectoryInfo instance).
-			if (p.IsCollection && IsCollectionFilesystemConstraint(constraint))
-				continue;
+			if (!p.IsCollection || constraint is CollectionCountConstraint)
+				EmitConstraintCheck(w, t, constraint);
+		}
+	}
 
-			switch (constraint)
-			{
-				case RangeConstraint r:
-					EmitRangeConstraintCheck(w, t, r);
-					break;
-				case TimeSpanRangeConstraint tsr:
-					EmitTimeSpanRangeConstraintCheck(w, t, tsr);
-					break;
-				case CollectionCountConstraint cc:
-					EmitCollectionCountConstraintCheck(w, t, cc);
-					break;
-				case StringLengthConstraint s:
-					EmitStringLengthConstraintCheck(w, t, s);
-					break;
-				case RegexConstraint rx:
-					EmitRegexConstraintCheck(w, t, rx);
-					break;
-				case AllowedValuesConstraint av:
-					EmitAllowedValuesConstraintCheck(w, t, av);
-					break;
-				case DeniedValuesConstraint dv:
-					EmitDeniedValuesConstraintCheck(w, t, dv);
-					break;
-				case EmailConstraint:
-					EmitEmailConstraintCheck(w, t);
-					break;
-				case UrlConstraint:
-					EmitUrlConstraintCheck(w, t);
-					break;
-				case UriSchemeConstraint us:
-					EmitUriSchemeConstraintCheck(w, t, us);
-					break;
-				case RejectSymbolicLinksConstraint:
-					EmitRejectSymbolicLinksConstraintCheck(w, t);
-					break;
-				case ExistingPathConstraint:
-					EmitExistingPathConstraintCheck(w, t);
-					break;
-				case NonExistingPathConstraint:
-					EmitNonExistingPathConstraintCheck(w, t);
-					break;
-				case FileExtensionsConstraint fe:
-					EmitFileExtensionsConstraintCheck(w, t, fe);
-					break;
-			}
+	private static void EmitConstraintCheck(CodeWriter w, ValidationTarget t, ValidationConstraint constraint)
+	{
+		switch (constraint)
+		{
+			case RangeConstraint r:
+				EmitRangeConstraintCheck(w, t, r);
+				break;
+			case TimeSpanRangeConstraint tsr:
+				EmitTimeSpanRangeConstraintCheck(w, t, tsr);
+				break;
+			case CollectionCountConstraint cc:
+				EmitCollectionCountConstraintCheck(w, t, cc);
+				break;
+			case StringLengthConstraint s:
+				EmitStringLengthConstraintCheck(w, t, s);
+				break;
+			case RegexConstraint rx:
+				EmitRegexConstraintCheck(w, t, rx);
+				break;
+			case AllowedValuesConstraint av:
+				EmitAllowedValuesConstraintCheck(w, t, av);
+				break;
+			case DeniedValuesConstraint dv:
+				EmitDeniedValuesConstraintCheck(w, t, dv);
+				break;
+			case EmailConstraint:
+				EmitEmailConstraintCheck(w, t);
+				break;
+			case UrlConstraint:
+				EmitUrlConstraintCheck(w, t);
+				break;
+			case UriSchemeConstraint us:
+				EmitUriSchemeConstraintCheck(w, t, us);
+				break;
+			case RejectSymbolicLinksConstraint:
+				EmitRejectSymbolicLinksConstraintCheck(w, t);
+				break;
+			case ExistingPathConstraint:
+				EmitExistingPathConstraintCheck(w, t);
+				break;
+			case NonExistingPathConstraint:
+				EmitNonExistingPathConstraintCheck(w, t);
+				break;
+			case FileExtensionsConstraint fe:
+				EmitFileExtensionsConstraintCheck(w, t, fe);
+				break;
 		}
 	}
 
