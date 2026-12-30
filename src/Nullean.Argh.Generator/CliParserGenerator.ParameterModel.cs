@@ -1119,7 +1119,7 @@ public sealed partial class CliParserGenerator
 		// ── Union helpers ────────────────────────────────────────────────────────
 
 		/// <summary>True when <paramref name="t"/> is a C# 15 union type (implements IUnion, has [Union] attribute, or matches structural pattern).</summary>
-		private static bool IsUnionSymbol(INamedTypeSymbol t)
+		internal static bool IsUnionSymbol(INamedTypeSymbol t)
 		{
 			// IUnion interface (runtime marker from lowered union keyword)
 			foreach (var iface in t.AllInterfaces)
@@ -1177,11 +1177,9 @@ public sealed partial class CliParserGenerator
 			return b.ToImmutable();
 		}
 
-		/// <summary>Returns all primary-ctor parameters of a union case record that become namespaced flags.</summary>
-		private static ImmutableArray<UnionCasePropInfo> GetUnionCasePropsFromSymbol(INamedTypeSymbol caseType, string caseCli)
+		/// <summary>The constructor generated code calls for a union case: the public one with the most parameters.</summary>
+		internal static IMethodSymbol? FindUnionCaseConstructor(INamedTypeSymbol caseType)
 		{
-			var b = ImmutableArray.CreateBuilder<UnionCasePropInfo>();
-			// Find the primary constructor (highest param count public ctor)
 			IMethodSymbol? primaryCtor = null;
 			foreach (var ctor in caseType.Constructors)
 			{
@@ -1190,7 +1188,14 @@ public sealed partial class CliParserGenerator
 				if (primaryCtor is null || ctor.Parameters.Length > primaryCtor.Parameters.Length)
 					primaryCtor = ctor;
 			}
-			if (primaryCtor is null)
+			return primaryCtor;
+		}
+
+		/// <summary>Returns all primary-ctor parameters of a union case record that become namespaced flags.</summary>
+		private static ImmutableArray<UnionCasePropInfo> GetUnionCasePropsFromSymbol(INamedTypeSymbol caseType, string caseCli)
+		{
+			var b = ImmutableArray.CreateBuilder<UnionCasePropInfo>();
+			if (FindUnionCaseConstructor(caseType) is not { } primaryCtor)
 				return b.ToImmutable();
 			foreach (var param in primaryCtor.Parameters)
 			{

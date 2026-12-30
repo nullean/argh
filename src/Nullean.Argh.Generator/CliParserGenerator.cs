@@ -218,6 +218,8 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 		if (invocations.IsDefaultOrEmpty)
 			return ImmutableArray<DiagnosticInfo>.Empty;
 		var found = ImmutableArray.CreateBuilder<DiagnosticInfo>();
+		foreach (var invocation in invocations)
+			found.AddRange(invocation.SymbolUsages.Select(ToDiagnosticInfo));
 		TryBuildAppEmitModel(new DiagnosticSink(found.Add), invocations, out _);
 		return found.ToImmutable();
 	}
@@ -226,7 +228,7 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 	{
 		AppEmitModel? app = null;
 		var built = !analyzed.IsDefaultOrEmpty && TryBuildAppEmitModel(DiagnosticSink.None, analyzed, out app);
-		return new Cli(app, built, entryAsmName, entryAsmVersion, entrySchemaVersion);
+		return new Cli(app, built, entryAsmName, entryAsmVersion, entrySchemaVersion, GeneratedCodeSuppressionPragma(analyzed));
 	}
 
 	/// <summary>Legacy Execute — kept for reference / fallback; not wired into the pipeline.</summary>

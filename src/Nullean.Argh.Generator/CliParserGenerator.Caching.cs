@@ -27,22 +27,25 @@ public sealed partial class CliParserGenerator
 	/// </summary>
 	private sealed class Cli
 	{
-		public Cli(AppEmitModel? app, bool isComplete, string assemblyName, string version, string schemaVersion)
+		public Cli(AppEmitModel? app, bool isComplete, string assemblyName, string version, string schemaVersion, string warningPragma)
 		{
-			(App, IsComplete, AssemblyName, Version, SchemaVersion) = (app, isComplete, assemblyName, version, schemaVersion);
+			(App, IsComplete, AssemblyName, Version, SchemaVersion, WarningPragma) = (app, isComplete, assemblyName, version, schemaVersion, warningPragma);
 			RootTypeName = GetArghGeneratedRootTypeName(assemblyName);
 			if (app is null || !isComplete)
 				return;
 
 			var hintNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			DtoTargets = CollectDtoBindingTargets(app);
-			BoundTypes = DtoTargets.Select(t => new BoundTypeInput(HintName("Dto_" + DtoMethodSuffix(t.TypeFq)), RootTypeName, t)).ToImmutableArray();
+			BoundTypes = DtoTargets.Select(
+				t => new BoundTypeInput(HintName("Dto_" + DtoMethodSuffix(t.TypeFq)), RootTypeName, WarningPragma, t)
+			).ToImmutableArray();
 			Commands = app
 				.AllCommands
 				.Select(
 					command => new CommandInput(
 						HintName(command.RunMethodName),
 						RootTypeName,
+						WarningPragma,
 						AssemblyName,
 						command,
 						app.GlobalOptionsModel,
@@ -74,6 +77,7 @@ public sealed partial class CliParserGenerator
 		public string Version { get; }
 		public string SchemaVersion { get; }
 		public string RootTypeName { get; }
+		public string WarningPragma { get; }
 		public ImmutableArray<DtoBindingTarget> DtoTargets { get; } = ImmutableArray<DtoBindingTarget>.Empty;
 		public ImmutableArray<CommandInput> Commands { get; } = ImmutableArray<CommandInput>.Empty;
 		public ImmutableArray<BoundTypeInput> BoundTypes { get; } = ImmutableArray<BoundTypeInput>.Empty;
@@ -83,6 +87,7 @@ public sealed partial class CliParserGenerator
 	private sealed record CommandInput(
 		string HintName,
 		string RootTypeName,
+		string WarningPragma,
 		string AssemblyName,
 		CommandModel Command,
 		OptionsTypeModel? GlobalOptions,
@@ -98,7 +103,7 @@ public sealed partial class CliParserGenerator
 	private readonly record struct NamespaceOptions(EquatableArray<string> Path, OptionsTypeModel Model);
 
 	/// <summary>Everything the parser of an options or <c>[AsParameters]</c> type is generated from.</summary>
-	private sealed record BoundTypeInput(string HintName, string RootTypeName, DtoBindingTarget Target);
+	private sealed record BoundTypeInput(string HintName, string RootTypeName, string WarningPragma, DtoBindingTarget Target);
 
 	/// <summary>
 	/// Rewrites the records so they no longer change when code moves: offsets become ranks within their file, which keeps
@@ -157,7 +162,17 @@ public sealed partial class CliParserGenerator
 					},
 				_ => invocation
 			};
-			result.Add(positionFree with { SpanStart = fileRanks[invocation.SpanStart] });
+			result.Add(positionFree with
+			{
+				SpanStart = fileRanks[invocation.SpanStart],
+				// only the ID to suppress ends up in the generated code
+				SymbolUsages = invocation
+					.SymbolUsages
+					.Where(static u => u.GeneratedCodeSuppressionId is not null)
+					.Select(static u => new SymbolUsage("", false, "", "", u.GeneratedCodeSuppressionId, SourceSpanInfo.None))
+					.Distinct()
+					.ToImmutableArray()
+			});
 		}
 
 		return result.MoveToImmutable();
