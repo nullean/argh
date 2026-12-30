@@ -41,6 +41,16 @@ public static void Run([Argument] bool first, [Argument] bool? second = null) { 
 // myapp run on 0   → first is true, second is false
 ```
 
+## Values that start with a dash
+
+Everything after `--` is positional, even `--help`:
+
+```
+myapp rename -- -old-name --new-name
+```
+
+A command still takes only the positionals it declares; any other argument is an error.
+
 ## Help output
 
 Variadic positionals appear as `<files...>` / `[<files...>]` in `--help` and include a `[variadic]` annotation.

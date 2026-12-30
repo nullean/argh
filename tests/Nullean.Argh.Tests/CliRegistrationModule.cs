@@ -218,6 +218,8 @@ internal static class CliRegistrationModule
 		app.Map("union-format-flag", UnionFormatHandlers.FormatFlag);
 		app.Map("union-format-arg", UnionFormatHandlers.FormatArg);
 		app.Map("union-shape", UnionShapeHandlers.Draw);
+		app.Map("union-target", UnionTargetHandlers.PublishFlag);
+		app.Map("union-target-arg", UnionTargetHandlers.PublishArg);
 		app.MapNamespace("numbers", "Numeric defaults and limits.", g =>
 		{
 			g.UseNamespaceOptions<NumberOptions>();

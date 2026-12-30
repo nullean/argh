@@ -24,4 +24,5 @@ internal static class CliHostPaths
 
 	/// <summary>The host for options read only from the environment.</summary>
 	internal const string EnvironmentHostDllFileName = "Nullean.Argh.Tests.EnvironmentHost.dll";
+	internal const string ParsingHostDllFileName = "Nullean.Argh.Tests.ParsingHost.dll";
 }

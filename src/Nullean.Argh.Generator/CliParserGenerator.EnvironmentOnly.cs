@@ -11,7 +11,7 @@ public sealed partial class CliParserGenerator
 {
 	private static bool IsEnvironmentOnly(ISymbol symbol, out string? variable)
 	{
-		foreach (var attribute in symbol.GetAttributes())
+		foreach (var attribute in AttributesOf(symbol))
 		{
 			if (attribute.AttributeClass is not { Name: "EnvAttribute" } type || type.ContainingNamespace?.ToDisplayString() != "Nullean.Argh")
 				continue;
@@ -52,7 +52,7 @@ public sealed partial class CliParserGenerator
 		}
 
 		var text = ParamTemp(p, "text");
-		w.Line($"var {text} = global::Nullean.Argh.Runtime.ArghEnvironment.Read({Quote(p.EnvVarName!)}, {BoolLiteral(p.EnvTreatEmptyAsUnset)});");
+		w.Line($"var {text} = {ReadEnvironment(p, p.EnvVarName!)};");
 		if (p.IsRequired)
 			EmitParseError(w, $"{text} is null", ErrorLine($"Error: missing required environment variable {Escape(p.EnvVarName!)}."), p, failure);
 		EmitParseAndAssign(w, p, text, target, failure);

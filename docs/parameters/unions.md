@@ -28,6 +28,24 @@ myapp convert --format csv
 
 Flags of a case that is not selected are ignored. `--format table --json-pretty` binds `Table` with its defaults.
 
+## Required case flags
+
+A case property is required when it has no default and isn't nullable, like any other parameter. It is only required when its case is selected:
+
+```csharp
+public record class Folder(string Path, string? Label);
+public record class Bucket(string Name);
+
+public union Target(Folder, Bucket);
+```
+
+```
+$ myapp publish --target folder
+Error: missing required flag --folder-path.
+```
+
+Help shows `Required when --target is folder.` on such a flag. A `bool` is never required.
+
 ## Argument mode
 
 With `[Argument]` the case is a positional and case flags use bare names. Two cases can share a flag when the property has the same type in both. The selected case decides which property the flag binds.
@@ -62,7 +80,7 @@ In argument mode a shared flag appears once: `--pretty  Applies when <format> is
 
 ## Errors
 
-An unknown case name, a missing selector, or a case-flag value that does not parse exits with code `2`:
+An unknown case name, a missing selector, a missing required case flag, or a case-flag value that does not parse exits with code `2`:
 
 ```
 Error: invalid value for --format: 'xml'. Expected one of: table, json, csv.

@@ -40,7 +40,7 @@ public sealed partial class CliParserGenerator
 
 	private static (bool HideHelp, bool HideSchema) GetHiddenFlags(ISymbol symbol)
 	{
-		foreach (var ad in symbol.GetAttributes())
+		foreach (var ad in AttributesOf(symbol))
 		{
 			if (ad.AttributeClass?.Name == "HiddenAttribute" && ad.AttributeClass.ContainingNamespace?.ToDisplayString() == "Nullean.Argh")
 			{
@@ -101,7 +101,7 @@ public sealed partial class CliParserGenerator
 
 	private static (string? VarName, bool TreatEmptyAsUnset) GetEnvAttribute(ISymbol symbol)
 	{
-		foreach (var ad in symbol.GetAttributes())
+		foreach (var ad in AttributesOf(symbol))
 		{
 			if (
 				ad.AttributeClass?.Name == "EnvAttribute" && ad.AttributeClass.ContainingNamespace?.ToDisplayString() ==
@@ -123,7 +123,7 @@ public sealed partial class CliParserGenerator
 
 	private static (bool IsDeprecated, string? Message) TryGetObsoleteAttribute(ISymbol symbol)
 	{
-		foreach (var ad in symbol.GetAttributes())
+		foreach (var ad in AttributesOf(symbol))
 		{
 			if (ad.AttributeClass?.Name is "ObsoleteAttribute" or "Obsolete" && (ad.AttributeClass.ContainingNamespace?.ToDisplayString() is "System" or ""))
 			{
@@ -190,7 +190,7 @@ public sealed partial class CliParserGenerator
 
 	private static (bool IsOutput, ImmutableArray<string> ExplicitFormats) TryGetCommandOutputAttribute(ISymbol symbol)
 	{
-		foreach (var ad in symbol.GetAttributes())
+		foreach (var ad in AttributesOf(symbol))
 		{
 			if (ad.AttributeClass?.Name == "CommandOutputAttribute" && ad.AttributeClass.ContainingNamespace?.ToDisplayString() == DocNs)
 			{
@@ -213,7 +213,7 @@ public sealed partial class CliParserGenerator
 
 	private static bool HasConfirmationSkipAttribute(ISymbol symbol)
 	{
-		foreach (var ad in symbol.GetAttributes())
+		foreach (var ad in AttributesOf(symbol))
 		{
 			if (ad.AttributeClass?.Name == "ConfirmationSkipAttribute" && ad.AttributeClass.ContainingNamespace?.ToDisplayString() == DocNs)
 				return true;
@@ -223,7 +223,7 @@ public sealed partial class CliParserGenerator
 
 	private static bool HasDryRunAttribute(ISymbol symbol)
 	{
-		foreach (var ad in symbol.GetAttributes())
+		foreach (var ad in AttributesOf(symbol))
 		{
 			if (ad.AttributeClass?.Name == "DryRunAttribute" && ad.AttributeClass.ContainingNamespace?.ToDisplayString() == DocNs)
 				return true;
@@ -593,7 +593,7 @@ public sealed partial class CliParserGenerator
 
 	private static bool HasArgumentAttribute(IParameterSymbol p)
 	{
-		foreach (var attr in p.GetAttributes())
+		foreach (var attr in AttributesOf(p))
 		{
 			if (attr.AttributeClass?.Name == "ArgumentAttribute")
 				return true;
@@ -667,27 +667,25 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
-	private static string? TryGetCollectionSeparatorFromAttribute(ISymbol symbol)
+	/// <summary>
+	/// The attributes of a parameter or member. A constructor parameter also has those of the property it initializes, so
+	/// <c>[property: Range(1, 5)]</c> on a positional record counts like <c>[Range(1, 5)]</c>, which wins when both are there.
+	/// </summary>
+	private static ImmutableArray<AttributeData> AttributesOf(ISymbol symbol)
 	{
-		var fromSymbol = TryGetCollectionSeparatorFromSymbol(symbol);
-		if (fromSymbol is not null)
-			return fromSymbol;
+		var own = symbol.GetAttributes();
+		if (
+			symbol is not IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } ctor } ||
+			TryFindCtorMirroredProperty(ctor.ContainingType, symbol.Name)?.GetAttributes() is not { IsEmpty: false } mirrored
+		)
+			return own;
 
-		// Positional record members can target [CollectionSyntax] at the synthesized property
-		// ([property: ...]) instead of the constructor parameter ([param: ...]).
-		if (symbol is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } ctor } ctorParam)
-		{
-			var mirroredProperty = TryFindCtorMirroredProperty(ctor.ContainingType, ctorParam.Name);
-			if (mirroredProperty is not null)
-				return TryGetCollectionSeparatorFromSymbol(mirroredProperty);
-		}
-
-		return null;
+		return own.AddRange(mirrored.Where(m => !own.Any(o => SymbolEqualityComparer.Default.Equals(o.AttributeClass, m.AttributeClass))));
 	}
 
-	private static string? TryGetCollectionSeparatorFromSymbol(ISymbol symbol)
+	private static string? TryGetCollectionSeparatorFromAttribute(ISymbol symbol)
 	{
-		foreach (var attr in symbol.GetAttributes())
+		foreach (var attr in AttributesOf(symbol))
 		{
 			if (attr.AttributeClass?.Name != "CollectionSyntaxAttribute")
 				continue;

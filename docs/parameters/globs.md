@@ -61,7 +61,7 @@ A Unix shell expands an unquoted `src/*.cs` before your program starts, so a `Gl
 A file whose name contains a wildcard character, handed over by the shell as a plain token, is read as a pattern. Escape it (`\[`) or quote the pattern if that matters.
 
 :::{note}
-`--` as an end-of-options marker is not supported by Nullean.Argh, so a pattern that starts with `-` cannot be passed as a positional.
+Put a pattern that starts with `-` [after `--`](arguments.md#values-that-start-with-a-dash).
 :::
 
 ## No match is an error

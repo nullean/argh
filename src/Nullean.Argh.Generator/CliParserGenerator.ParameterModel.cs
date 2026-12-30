@@ -207,13 +207,14 @@ public sealed partial class CliParserGenerator
 				filesystemScalarKind: elemSk
 			);
 			var expandProfileElem = TryReadExpandUserProfileBeforeBind(attributeHost, elemSk);
-			// Variadic positionals always allow zero items by C# params convention.
+			// Variadic positionals and params arrays always allow zero items by C# params convention.
 			// Minimum count enforcement is handled via CollectionCountConstraint ([MinLength]).
-			if (isVariadic)
+			if (isVariadic || attributeHost is IParameterSymbol { IsParams: true })
 				required = false;
 			var (isOutputColl, outputFormatsColl) = TryGetCommandOutputAttribute(attributeHost);
 			var (isDeprecatedColl, deprecationMsgColl) = TryGetObsoleteAttribute(attributeHost);
 			var (_colHideHelp, _colHideSchema) = GetHiddenFlags(attributeHost);
+			var (envVar, envTreatEmptyAsUnset) = GetEnvAttribute(attributeHost);
 			return new ParameterModel(
 				symbolName,
 				localVarName,
@@ -263,7 +264,9 @@ public sealed partial class CliParserGenerator
 				IsCommandOutput: isOutputColl,
 				CommandOutputExplicitFormats: outputFormatsColl,
 				IsDeprecated: isDeprecatedColl,
-				DeprecationMessage: deprecationMsgColl
+				DeprecationMessage: deprecationMsgColl,
+				EnvVarName: envVar,
+				EnvTreatEmptyAsUnset: envTreatEmptyAsUnset
 			);
 		}
 
@@ -1285,6 +1288,8 @@ public sealed partial class CliParserGenerator
 						typeName,
 						defLit,
 						flagName,
+						IsRequired: supported && ComputeRequired(param, bs),
+						Validations: supported ? ReadValidationConstraints(param, sk, typeName) : default,
 						EnumTypeFq: sk == CliScalarKind.Enum ? enumFq : null,
 						EnumMemberNames: sk == CliScalarKind.Enum ? enumMembers : default,
 						EnumMemberCliNames: sk == CliScalarKind.Enum ? TryGetEnumCliNames(param.Type) : default,

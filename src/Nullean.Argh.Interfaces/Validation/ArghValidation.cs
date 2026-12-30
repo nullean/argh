@@ -54,11 +54,11 @@ public static class ArghValidation
 	public static bool Validate(object? value, IReadOnlyDictionary<string, string>? memberFlags, out string? firstFlag) =>
 		Validate(value, memberFlags, null, out firstFlag);
 
-	/// <summary>Like the overload without <paramref name="memberVariables"/>, whose members' errors name their environment variable.</summary>
+	/// <summary>Like the overload without <paramref name="memberVariables"/>, whose members' errors use the name given there.</summary>
 	/// <param name="value">The bound object.</param>
 	/// <param name="memberFlags">CLR member name to flag name (without dashes).</param>
 	/// <param name="firstFlag">The flag of the first failure that has one.</param>
-	/// <param name="memberVariables">CLR member name to environment variable, for members read only from the environment.</param>
+	/// <param name="memberVariables">CLR member name to what errors call it, for members without a flag: an environment variable, or an argument such as <c>&lt;file&gt;</c>.</param>
 	public static bool Validate(
 		object? value,
 		IReadOnlyDictionary<string, string>? memberFlags,

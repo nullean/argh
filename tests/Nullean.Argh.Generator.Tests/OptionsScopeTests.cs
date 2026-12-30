@@ -142,11 +142,13 @@ public class OptionsScopeTests
 	private const string Shared =
 		"""
 		public class Options { public int Level { get; set; } = 1; public bool Dry { get; set; } }
+		public class ZoneOptions : Options { public string Zone { get; set; } = "none"; }
 
 		public static class Handlers
 		{
 			public static string Result = "";
 			public static void Run(Options o) => Result = $"{o.Level} {o.Dry}";
+			public static void RunZone(ZoneOptions o) => Result = $"{o.Level} {o.Dry} {o.Zone}";
 		}
 		""";
 
@@ -165,6 +167,28 @@ public class OptionsScopeTests
 			{
 				g.UseNamespaceOptions<Options>();
 				g.MapNamespace("inner", "i", i => { i.UseNamespaceOptions<Options>(); i.Map("run", Handlers.Run); });
+			});
+			""",
+			args
+		)).Should().Be(expected);
+
+	[Test]
+	[Arguments("--dry plain --level 3 run", "3 True")]
+	[Arguments("plain --level 3 inner --dry run", "3 True")]
+	[Arguments("plain --level=3 inner --level 4 run --dry", "4 True")]
+	[Arguments("plain --level x run", null)]
+	[Arguments("plain --bogus run", null)]
+	[Arguments("own --level 3 --zone z inner --zone y --dry run", "3 True y")]
+	public async Task A_namespace_without_options_takes_those_of_the_enclosing_scope(string args, string? expected) =>
+		(await RunAsync(
+			Shared,
+			"""
+			app.UseGlobalOptions<Options>();
+			app.MapNamespace("plain", "p", g => { g.Map("run", Handlers.Run); g.MapNamespace("inner", "i", i => i.Map("run", Handlers.Run)); });
+			app.MapNamespace("own", "o", g =>
+			{
+				g.UseNamespaceOptions<ZoneOptions>();
+				g.MapNamespace("inner", "i", i => i.Map("run", Handlers.RunZone));
 			});
 			""",
 			args
@@ -203,6 +227,11 @@ public class OptionsScopeTests
 	[Arguments("--verbose storage --zone z -o o src", "src o z True")]
 	[Arguments("storage --out o --zone z", ". o z False")]
 	[Arguments("storage --bogus", null)]
+	[Arguments("plain --verbose build", "build")]
+	[Arguments("plain --out o build", null)]
+	[Arguments("defaults --verbose --out o src", "src o  True")]
+	[Arguments("defaults --out o --verbose src", "src o  True")]
+	[Arguments("defaults --verbose build", "build")]
 	public async Task A_default_command_takes_its_flags_in_front_of_its_arguments(string args, string? expected) =>
 		(await RunAsync(
 			Defaults,
@@ -211,6 +240,8 @@ public class OptionsScopeTests
 			app.MapRoot(Handlers.Root);
 			app.Map("build", Handlers.Build);
 			app.MapNamespace("storage", "s", g => { g.UseNamespaceOptions<Storage>(); g.MapRoot(Handlers.List); });
+			app.MapNamespace("plain", "p", g => g.Map("build", Handlers.Build));
+			app.MapNamespace("defaults", "d", g => { g.MapRoot(Handlers.Root); g.Map("build", Handlers.Build); });
 			""",
 			args
 		)).Should().Be(expected);

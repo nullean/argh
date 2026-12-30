@@ -48,6 +48,8 @@ In generated code, options are read in this order: globals → namespace options
 
 Namespace options follow the [same rules](global-options.md#which-value-a-command-sees) as global options: they count wherever they're given, the innermost copy wins, and a bad value or a missing required option is an error of the command, with exit code 2.
 
+A namespace without options of its own takes those of the enclosing scope in the same place: `myapp storage --verbose list`.
+
 ## Required parameter injection
 
 Commands under a namespace are required to declare the namespace options type as a parameter. This is enforced by analyzer **AGH0021**.

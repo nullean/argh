@@ -55,8 +55,8 @@ public class EnvironmentPrefixTests
 	{
 		var generated = Generated("app.UseEnvironmentPrefix(\"MY_APP_\");");
 
-		generated.Should().Contain("GetEnvironmentVariable(\"MY_APP_OUTPUT_DIR\")");
-		generated.Should().Contain("GetEnvironmentVariable(\"EXPLICIT_NAME\")").And.NotContain("MY_APP_TOKEN");
+		generated.Should().Contain("ArghEnvironment.Read(\"MY_APP_OUTPUT_DIR\"");
+		generated.Should().Contain("ArghEnvironment.Read(\"EXPLICIT_NAME\"").And.NotContain("MY_APP_TOKEN");
 	}
 
 	[Test]
