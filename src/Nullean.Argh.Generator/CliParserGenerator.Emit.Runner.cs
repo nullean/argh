@@ -1706,7 +1706,7 @@ public sealed partial class CliParserGenerator
 		if (model is null)
 			yield break;
 
-		foreach (var p in model.Members)
+		foreach (var p in model.FlattenedMembers)
 		{
 			if (p.Kind == ParameterKind.Flag && !p.IsHidden)
 				yield return p;
@@ -1753,9 +1753,9 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
-	/// <summary>As <see cref="GetNamespaceOptions"/>, without the types that add no members of their own.</summary>
+	/// <summary>As <see cref="GetNamespaceOptions"/>, without the types that have no members.</summary>
 	private static IEnumerable<NamespaceOptions> GetCommandNamespaceOptionChain(AppEmitModel app, ImmutableArray<string> routePrefix) =>
-		GetNamespaceOptions(app, routePrefix).Where(static o => o.Model.Members.Length > 0);
+		GetNamespaceOptions(app, routePrefix).Where(static o => o.Model.FlattenedMembers.Length > 0);
 
 	private static bool CommandFlagMatchesScopedKeys(ParameterModel p, HashSet<string> scopedKeys)
 	{
