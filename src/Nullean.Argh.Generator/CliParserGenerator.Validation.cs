@@ -482,7 +482,7 @@ public sealed partial class CliParserGenerator
 
 		if (p.IsCollection && p.ElementScalarKind == CliScalarKind.Enum && !p.ElementEnumMemberNames.IsDefaultOrEmpty)
 		{
-			var label = p.CollectionTargetIsReadOnlySet ? "Combination of:" : "One or more of:";
+			var label = p.CollectionTargetIsSet ? "Combination of:" : "One or more of:";
 			tokens.Add(
 				label + " <" + string.Join("|", p.ElementEnumMemberNames.Select((m, i) => ResolveEnumMemberCliName(p.ElementEnumMemberCliNames, i, m))) + ">"
 			);

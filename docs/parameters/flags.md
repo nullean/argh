@@ -76,7 +76,7 @@ public static Task<int> Deploy(
 
 ## Collections
 
-Collection flags (`T[]`, `List<T>`) accept the flag multiple times by default. Use `[CollectionSyntax]` for comma-separated values instead.
+Collection flags (`T[]`, `List<T>`, and the other [collection types](index.md#supported-types)) accept the flag multiple times by default. Use `[CollectionSyntax]` for comma-separated values instead.
 
 ```csharp
 public static Task<int> Deploy(string[] targets, [CollectionSyntax(Separator = ",")] string[] tags) { … }

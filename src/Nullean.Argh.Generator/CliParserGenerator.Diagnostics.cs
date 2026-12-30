@@ -270,8 +270,8 @@ public sealed partial class CliParserGenerator
 
 	private static readonly DiagnosticDescriptor ReadOnlySetInvalidElementType = new(
 		"AGH0028",
-		"IReadOnlySet<T> element type is not supported",
-		"IReadOnlySet<T> only supports value-type or enum element types; '{0}' is not allowed",
+		"Set element type is not supported",
+		"IReadOnlySet<T>, ISet<T> and HashSet<T> only support value-type or enum element types; '{0}' is not allowed",
 		"Usage",
 		DiagnosticSeverity.Error,
 		isEnabledByDefault: true
@@ -340,6 +340,15 @@ public sealed partial class CliParserGenerator
 		isEnabledByDefault: true
 	);
 
+	private static readonly DiagnosticDescriptor UnsupportedParameterType = new(
+		"AGH0041",
+		"Parameter type is not supported",
+		"Parameter '{0}' has type '{1}', which cannot be bound from the command line. Use a supported scalar (string, bool, byte, char, int, long, float, double, decimal, Guid, DateTime, DateTimeOffset, TimeSpan, DateOnly, an enum, FileInfo, DirectoryInfo or Uri), a collection of one, or add [ArgumentParser].",
+		"Argh",
+		DiagnosticSeverity.Error,
+		isEnabledByDefault: true
+	);
+
 	private sealed class DiagnosticAccumulator
 	{
 		private List<PendingDiagnostic>? _diagnostics;
@@ -389,6 +398,7 @@ public sealed partial class CliParserGenerator
 		"AGH0035" => EnvOnNonNullableBool,
 		"AGH0036" => UnionFlagCollision,
 		"AGH0037" => UnionCasePropTypeNotSupported,
+		"AGH0041" => UnsupportedParameterType,
 		_ => throw new ArgumentException($"Unknown diagnostic id: {id}")
 	};
 

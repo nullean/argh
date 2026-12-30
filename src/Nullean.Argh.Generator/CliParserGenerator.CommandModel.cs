@@ -78,7 +78,7 @@ public sealed partial class CliParserGenerator
 					acc.Add(CollectionPositionalNotSupported, diagnosticLocation);
 				if (p.IsVariadic && !p.CollectionTargetIsArray)
 					acc.Add(VariadicCollectionMustBeArray, diagnosticLocation);
-				if (p.CollectionTargetIsReadOnlySet && !p.ElementIsValueType)
+				if (p.CollectionTargetIsSet && !p.ElementIsValueType)
 					acc.Add(ReadOnlySetInvalidElementType, diagnosticLocation, p.ElementTypeName);
 			}
 			var docs = MergeMethodDocumentationFromTrivia(method, Documentation.ParseMethod(method.GetDocumentationCommentXml(), parseOptions), parseOptions);
@@ -141,7 +141,7 @@ public sealed partial class CliParserGenerator
 					acc.Add(CollectionPositionalNotSupported, diagnosticLocation);
 				if (p.IsVariadic && !p.CollectionTargetIsArray)
 					acc.Add(VariadicCollectionMustBeArray, diagnosticLocation);
-				if (p.CollectionTargetIsReadOnlySet && !p.ElementIsValueType)
+				if (p.CollectionTargetIsSet && !p.ElementIsValueType)
 					acc.Add(ReadOnlySetInvalidElementType, diagnosticLocation, p.ElementTypeName);
 			}
 			var docs = MergeMethodDocumentationFromTrivia(method, Documentation.ParseMethod(method.GetDocumentationCommentXml(), parseOptions), parseOptions);

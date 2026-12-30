@@ -54,7 +54,7 @@ Options:
 
 ## Collection validation
 
-When `[MinLength]` / `[MaxLength]` / `[Length]` is applied to a collection parameter (`T[]`, `List<T>`, etc.), it validates the **number of items**, not string length:
+When `[MinLength]` / `[MaxLength]` / `[Length]` is applied to a collection parameter (`T[]`, `List<T>`, `IEnumerable<T>`, `ImmutableArray<T>`, `HashSet<T>`, etc.), it validates the **number of items**, not string length:
 
 ```csharp
 public static void Process([MaxLength(5)] List<string> files) { … } // max 5 --file flags

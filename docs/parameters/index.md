@@ -17,11 +17,17 @@ Nullean.Argh supports several parameter binding modes:
 
 | Category | Types |
 |----------|-------|
-| Primitives | `string`, `int`, `long`, `double`, `float`, `decimal`, `bool`, `bool?` |
-| System | `enum`, `FileInfo`, `DirectoryInfo`, `Uri` |
-| Collections | `List<T>`, `T[]` |
+| Primitives | `string`, `bool`, `byte`, `char`, `int`, `long`, `float`, `double`, `decimal`, and the nullable form of each |
+| System | `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan`, `DateOnly` (nullable too), `enum`, `FileInfo`, `DirectoryInfo`, `Uri` |
+| Collections | `T[]`, `List<T>`, `IList<T>`, `ICollection<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `IEnumerable<T>`, `ImmutableArray<T>`, `HashSet<T>`, `ISet<T>`, `IReadOnlySet<T>` |
+
+Numbers, `Guid` and the date types parse with the invariant culture. A `char` takes exactly one character, and a `byte` takes 0 to 255. A bad value exits with code 2 and `Error: invalid <type> for --<flag>: '<raw>'.`
+
+A value type, delegate or array parameter (or a collection element) that is none of these, and has no `[ArgumentParser]`, is a build error (`AGH0041`) instead of being bound as a string.
 
 ### Collections
+
+`ImmutableArray<T>` needs a reference to `System.Collections.Immutable`, which is part of the shared framework on current .NET. Set types (`HashSet<T>`, `ISet<T>`, `IReadOnlySet<T>`) reject a repeated value (`Error: duplicate value '1' for --ids.`) and only take value-type or enum elements (`AGH0028`). An optional collection parameter declared nullable (`IList<int>? ids = null`) is `null` when the flag is absent; an optional `ImmutableArray<T>` is the empty array.
 
 Collection flags accept the flag multiple times by default. Use `[CollectionSyntax(Separator=",")]` for comma-separated input instead. For variadic positionals, use `[Argument] T[]` or `[Argument] params T[]`.
 

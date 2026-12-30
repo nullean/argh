@@ -676,7 +676,7 @@ public sealed partial class CliParserGenerator
 		elementType = null!;
 		switch (type)
 		{
-			case IArrayTypeSymbol arr:
+			case IArrayTypeSymbol { IsSZArray: true } arr:
 				elementType = arr.ElementType;
 				return true;
 			case INamedTypeSymbol named:
@@ -684,7 +684,7 @@ public sealed partial class CliParserGenerator
 					var def = named.OriginalDefinition;
 					var fq = def.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 					if (
-						fq is "global::System.Collections.Generic.IEnumerable<T>" or "global::System.Collections.Generic.IReadOnlyList<T>" or "global::System.Collections.Generic.IReadOnlySet<T>" or "global::System.Collections.Generic.List<T>"
+						fq is "global::System.Collections.Generic.IEnumerable<T>" or "global::System.Collections.Generic.IReadOnlyList<T>" or "global::System.Collections.Generic.IReadOnlyCollection<T>" or "global::System.Collections.Generic.IReadOnlySet<T>" or "global::System.Collections.Generic.ICollection<T>" or "global::System.Collections.Generic.IList<T>" or "global::System.Collections.Generic.ISet<T>" or "global::System.Collections.Generic.List<T>" or "global::System.Collections.Generic.HashSet<T>" or "global::System.Collections.Immutable.ImmutableArray<T>"
 					)
 					{
 						if (named.TypeArguments.Length == 1)
