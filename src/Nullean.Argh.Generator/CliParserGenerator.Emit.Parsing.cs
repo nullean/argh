@@ -1,23 +1,67 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Globalization;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Xml.Linq;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Operations;
-using Microsoft.CodeAnalysis.Text;
 
 namespace Nullean.Argh;
 
 public sealed partial class CliParserGenerator
 {
+	private const string UnknownLongOptionError = "Console.Error.WriteLine($\"Error: unknown option '--{flagName}'.\");";
+
+	/// <summary>
+	/// The body of a local <c>FailUnknownLongOption(flagName)</c>: the error, with the closest known flags when any are
+	/// near (each with its help row when there's a <paramref name="flagHelpMethod"/>), then the run hint; it returns <paramref name="result"/>.
+	/// </summary>
+	private static void EmitUnknownLongOptionBody(CodeWriter w, string? flagHelpMethod, string? runHintStatement, string result)
+	{
+		void RunHint()
+		{
+			if (runHintStatement is null)
+				return;
+			w.Line("Console.Error.WriteLine();");
+			w.Line(runHintStatement);
+		}
+
+		w.Line($"var __matches = FuzzyMatch.FindClosest(flagName, __flagFuzzyCands, {FuzzyMaxDistance});");
+		using (w.If("__matches.Count == 0"))
+		{
+			w.Line(UnknownLongOptionError);
+			RunHint();
+			w.Return(result);
+		}
+
+		using (w.If("__matches.Count == 1"))
+		{
+			w.Line("var __m = __matches[0];");
+			w.Line("Console.Error.WriteLine($\"Error: unknown option '--{flagName}'. Did you mean '--{__m}'?\");");
+			if (flagHelpMethod is not null)
+			{
+				w.Line("Console.Error.WriteLine();");
+				w.Line($"{flagHelpMethod}(__m);");
+			}
+
+			RunHint();
+			w.Return(result);
+		}
+
+		w.Line("Console.Error.WriteLine($\"Error: unknown option '--{flagName}'. Did you mean one of these?\");");
+		w.Line("Console.Error.WriteLine();");
+		using (w.Foreach("var __m in __matches"))
+		{
+			if (flagHelpMethod is not null)
+				w.Line($"{flagHelpMethod}(__m);");
+		}
+
+		RunHint();
+		w.Return(result);
+	}
+
+	/// <summary>The fuzzy-match candidates for an unknown long option: each flag's long name once.</summary>
+	private static string FlagFuzzyCandidates(IEnumerable<ParameterModel> flags) =>
+		$"var __flagFuzzyCands = {InlineStringArray(flags.Select(static p => p.CliLongName).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(static x => x, StringComparer.OrdinalIgnoreCase))};";
+
 	private static void EmitOptionsTryParse(
-		StringBuilder sb,
+		CodeWriter w,
 		string methodName,
 		ImmutableArray<ParameterModel> members,
 		string? storeTypeFq = null,
@@ -36,204 +80,151 @@ public sealed partial class CliParserGenerator
 		var maxOptWidth = flagMembers.Count == 0 ? "-h, --help".Length : Math.Max(Math.Min(widthCandidates.Max(), 40), "-h, --help".Length);
 
 		if (flagMembers.Count > 0)
-			EmitOptionsTryParseFlagHelpPrinter(sb, methodName, flagMembers, maxOptWidth);
+			EmitOptionsTryParseFlagHelpPrinter(w, methodName, flagMembers, maxOptWidth);
 
 		var flagHelpMethodName = methodName + "_FlagHelp_ToStdErr";
-		var emitRunHint = !string.IsNullOrEmpty(entryAssemblyName);
-		var runHintFailUnknown = emitRunHint ? $"\t\t\t\t\tConsole.Error.WriteLine(\"Run '{Escape(entryAssemblyName!)} --help' for usage.\");" : null;
-		var runHintMissingLong = emitRunHint ? $"\t\t\t\t\t\t\tConsole.Error.WriteLine(\"Run '{Escape(entryAssemblyName!)} --help' for usage.\");" : null;
+		var runHint = !string.IsNullOrEmpty(entryAssemblyName) ? ErrorLine($"Run '{Escape(entryAssemblyName!)} --help' for usage.") : null;
 
-		sb.AppendLine($"\t\tprivate static bool {methodName}(string[] args, int[] idx)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\tvar flags = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
-		EmitBoolSwitchNames(sb, syn);
-		EmitCanonFlagNameMethod(sb, syn);
-		EmitShortFlagMethods(sb, syn, multiFlagsAvailable: false);
-		EmitAllowedFlagPredicate(sb, members);
-		EmitDeferLeadingRootAliasHelpers(sb, defer, members);
-
-		if (flagMembers.Count > 0)
+		// An unknown long flag stops here when the root alias command takes it; otherwise it's an error.
+		void RejectUnknownFlag()
 		{
-			sb.Append("\t\t\tvar __flagFuzzyCands = new string[] { ");
-			var sortedNames = flagMembers
-				.Select(static p => p.CliLongName)
-				.Distinct(StringComparer.OrdinalIgnoreCase)
-				.OrderBy(static x => x, StringComparer.OrdinalIgnoreCase)
-				.ToList();
-			for (var i = 0; i < sortedNames.Count; i++)
+			using (w.If("!IsAllowedFlag(flagName)"))
 			{
-				if (i > 0)
-					sb.Append(", ");
-				sb.Append('"').Append(Escape(sortedNames[i])).Append('"');
-			}
-
-			sb.AppendLine(" };");
-			sb.AppendLine("\t\t\tbool FailUnknownLongOption(string flagName)");
-			sb.AppendLine("\t\t\t{");
-			sb.AppendLine($"\t\t\t\tvar __matches = FuzzyMatch.FindClosest(flagName, __flagFuzzyCands, {FuzzyMaxDistance});");
-			sb.AppendLine("\t\t\t\tif (__matches.Count == 0)");
-			sb.AppendLine("\t\t\t\t{");
-			sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine($\"Error: unknown option '--{flagName}'.\");");
-			if (runHintFailUnknown is not null)
-			{
-				sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine();");
-				sb.AppendLine(runHintFailUnknown);
-			}
-
-			sb.AppendLine("\t\t\t\t\treturn false;");
-			sb.AppendLine("\t\t\t\t}");
-			sb.AppendLine("\t\t\t\tif (__matches.Count == 1)");
-			sb.AppendLine("\t\t\t\t{");
-			sb.AppendLine("\t\t\t\t\tvar __m = __matches[0];");
-			sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine($\"Error: unknown option '--{flagName}'. Did you mean '--{__m}'?\");");
-			sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine();");
-			sb.AppendLine($"\t\t\t\t\t{flagHelpMethodName}(__m);");
-			if (runHintFailUnknown is not null)
-			{
-				sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine();");
-				sb.AppendLine(runHintFailUnknown);
-			}
-
-			sb.AppendLine("\t\t\t\t\treturn false;");
-			sb.AppendLine("\t\t\t\t}");
-			sb.AppendLine("\t\t\t\tConsole.Error.WriteLine($\"Error: unknown option '--{flagName}'. Did you mean one of these?\");");
-			sb.AppendLine("\t\t\t\tConsole.Error.WriteLine();");
-			sb.AppendLine("\t\t\t\tforeach (var __m in __matches)");
-			sb.AppendLine("\t\t\t\t{");
-			sb.AppendLine($"\t\t\t\t\t{flagHelpMethodName}(__m);");
-			sb.AppendLine("\t\t\t\t}");
-			if (runHintFailUnknown is not null)
-			{
-				sb.AppendLine("\t\t\t\tConsole.Error.WriteLine();");
-				sb.AppendLine(runHintFailUnknown);
-			}
-			sb.AppendLine("\t\t\t\treturn false;");
-			sb.AppendLine("\t\t\t}");
-			sb.AppendLine();
-		}
-
-		sb.AppendLine("\t\t\twhile (idx[0] < args.Length && args[idx[0]].Length > 0 && args[idx[0]][0] == '-')");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tif (args[idx[0]] == \"--help\" || args[idx[0]] == \"-h\" || args[idx[0]] == \"--version\")");
-		sb.AppendLine("\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\tvar a = args[idx[0]];");
-		sb.AppendLine("\t\t\t\tif (a.StartsWith(\"--\", StringComparison.Ordinal))");
-		sb.AppendLine("\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\tvar eq = a.IndexOf('=');");
-		sb.AppendLine("\t\t\t\t\tif (eq >= 0)");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tvar flagName = CanonFlagName(a.Substring(2, eq - 2));");
-		sb.AppendLine("\t\t\t\t\t\tif (!IsAllowedFlag(flagName))");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tif (ShouldDeferLeadingRootAliasCanon(flagName))");
-		sb.AppendLine("\t\t\t\t\t\t\t\tbreak;");
-		if (flagMembers.Count > 0)
-			sb.AppendLine("\t\t\t\t\t\t\t\treturn FailUnknownLongOption(flagName);");
-		else
-		{
-			sb.AppendLine("\t\t\t\t\t\t\tConsole.Error.WriteLine($\"Error: unknown option '--{flagName}'.\");");
-			sb.AppendLine("\t\t\t\t\t\t\treturn false;");
-		}
-
-		sb.AppendLine("\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t\tvar flagValue = a.Substring(eq + 1);");
-		sb.AppendLine("\t\t\t\t\t\tflags[flagName] = flagValue;");
-		sb.AppendLine("\t\t\t\t\t\tidx[0]++;");
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\telse");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tvar flagName = CanonFlagName(a.Substring(2));");
-		sb.AppendLine("\t\t\t\t\t\tif (!IsAllowedFlag(flagName))");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tif (ShouldDeferLeadingRootAliasCanon(flagName))");
-		sb.AppendLine("\t\t\t\t\t\t\t\tbreak;");
-		if (flagMembers.Count > 0)
-			sb.AppendLine("\t\t\t\t\t\t\t\treturn FailUnknownLongOption(flagName);");
-		else
-		{
-			sb.AppendLine("\t\t\t\t\t\t\tConsole.Error.WriteLine($\"Error: unknown option '--{flagName}'.\");");
-			sb.AppendLine("\t\t\t\t\t\t\treturn false;");
-		}
-
-		sb.AppendLine("\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t\tif (IsBoolSwitchName(flagName))");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tflags[flagName] = IsBoolSwitchNoName(flagName) ? null : \"true\";");
-		sb.AppendLine("\t\t\t\t\t\t\tidx[0]++;");
-		sb.AppendLine("\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t\telse");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tif (idx[0] + 1 >= args.Length)");
-		sb.AppendLine("\t\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\t\tConsole.Error.WriteLine($\"Error: missing value for flag --{flagName}.\");");
-		if (flagMembers.Count > 0)
-		{
-			sb.AppendLine("\t\t\t\t\t\t\t\tConsole.Error.WriteLine();");
-			sb.AppendLine($"\t\t\t\t\t\t\t\t{flagHelpMethodName}(flagName);");
-			if (runHintMissingLong is not null)
-			{
-				sb.AppendLine("\t\t\t\t\t\t\t\tConsole.Error.WriteLine();");
-				sb.AppendLine(runHintMissingLong);
+				w.If("ShouldDeferLeadingRootAliasCanon(flagName)", "break;");
+				if (flagMembers.Count > 0)
+					w.Return("FailUnknownLongOption(flagName)");
+				else
+				{
+					w.Line(UnknownLongOptionError);
+					w.Return("false");
+				}
 			}
 		}
 
-		sb.AppendLine("\t\t\t\t\t\t\t\treturn false;");
-		sb.AppendLine("\t\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t\t\tflags[flagName] = args[idx[0] + 1];");
-		sb.AppendLine("\t\t\t\t\t\t\tidx[0] += 2;");
-		sb.AppendLine("\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\tcontinue;");
-		sb.AppendLine("\t\t\t\t}");
-		sb.AppendLine("\t\t\t\tif (a.Length >= 2 && a[0] == '-' && a[1] != '-')");
-		sb.AppendLine("\t\t\t\t{");
-		// Decide before TryApplyShortFlag, which reports an unknown short option itself: a root-alias flag is not unknown.
-		sb.AppendLine("\t\t\t\t\tif (ShouldDeferLeadingShortFlag(a[1])) break;");
-		sb.AppendLine("\t\t\t\t\tvar eqs = a.IndexOf('=');");
-		sb.AppendLine("\t\t\t\t\tif (eqs >= 0)");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tvar shortKey = a.Substring(1, eqs - 1);");
-		sb.AppendLine("\t\t\t\t\t\tif (shortKey.Length != 1)");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tConsole.Error.WriteLine(\"Error: short options must be a single letter (e.g. -e=value).\");");
-		sb.AppendLine("\t\t\t\t\t\t\treturn false;");
-		sb.AppendLine("\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t\tif (!TryApplyShortFlag(shortKey[0], a.Substring(eqs + 1)))");
-		sb.AppendLine("\t\t\t\t\t\t\treturn false;");
-		sb.AppendLine("\t\t\t\t\t\tidx[0]++;");
-		sb.AppendLine("\t\t\t\t\t\tcontinue;");
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\tif (a.Length == 2)");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tvar sc = a[1];");
-		sb.AppendLine("\t\t\t\t\t\tif (IsShortBoolChar(sc))");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tif (!TryApplyShortFlag(sc, \"true\"))");
-		sb.AppendLine("\t\t\t\t\t\t\t\treturn false;");
-		sb.AppendLine("\t\t\t\t\t\t\tidx[0]++;");
-		sb.AppendLine("\t\t\t\t\t\t\tcontinue;");
-		sb.AppendLine("\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t\tif (idx[0] + 1 >= args.Length)");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tConsole.Error.WriteLine($\"Error: missing value for short flag '-{sc}'.\");");
-		sb.AppendLine("\t\t\t\t\t\t\treturn false;");
-		sb.AppendLine("\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t\tif (!TryApplyShortFlag(sc, args[idx[0] + 1]))");
-		sb.AppendLine("\t\t\t\t\t\t\treturn false;");
-		sb.AppendLine("\t\t\t\t\t\tidx[0] += 2;");
-		sb.AppendLine("\t\t\t\t\t\tcontinue;");
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine(\"Error: combined short flags (e.g. -abc) are not supported.\");");
-		sb.AppendLine("\t\t\t\t\treturn false;");
-		sb.AppendLine("\t\t\t\t}");
-		sb.AppendLine("\t\t\t\tConsole.Error.WriteLine($\"Error: unexpected token '{a}'.\");");
-		sb.AppendLine("\t\t\t\treturn false;");
-		sb.AppendLine("\t\t\t}");
-		if (storeTypeFq is not null && storeFieldName is not null && members.Length > 0)
-			EmitOptionsConstructAndStore(sb, storeTypeFq, members, storeFieldName, storeBestCtorParamOrder);
-		sb.AppendLine("\t\t\treturn true;");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
+		using (w.Block($"private static bool {methodName}(string[] args, int[] idx)"))
+		{
+			w.Line("var flags = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
+			EmitBoolSwitchNames(w, syn);
+			EmitCanonFlagNameMethod(w, syn);
+			EmitShortFlagMethods(w, syn, multiFlagsAvailable: false);
+			EmitAllowedFlagPredicate(w, members);
+			EmitDeferLeadingRootAliasHelpers(w, defer, members);
+
+			if (flagMembers.Count > 0)
+			{
+				w.Line(FlagFuzzyCandidates(flagMembers));
+				using (w.Block("bool FailUnknownLongOption(string flagName)"))
+					EmitUnknownLongOptionBody(w, flagHelpMethodName, runHint, "false");
+				w.Line();
+			}
+
+			using (w.While("idx[0] < args.Length && args[idx[0]].Length > 0 && args[idx[0]][0] == '-'"))
+			{
+				w.If("args[idx[0]] == \"--help\" || args[idx[0]] == \"-h\" || args[idx[0]] == \"--version\"", "break;");
+				w.Line("var a = args[idx[0]];");
+				using (w.If("a.StartsWith(\"--\", StringComparison.Ordinal)"))
+				{
+					w.Line("var eq = a.IndexOf('=');");
+					using (w.If("eq >= 0"))
+					{
+						w.Line("var flagName = CanonFlagName(a.Substring(2, eq - 2));");
+						RejectUnknownFlag();
+						w.Line("var flagValue = a.Substring(eq + 1);");
+						w.Line("flags[flagName] = flagValue;");
+						w.Line("idx[0]++;");
+					}
+
+					using (w.Else())
+					{
+						w.Line("var flagName = CanonFlagName(a.Substring(2));");
+						RejectUnknownFlag();
+						using (w.If("IsBoolSwitchName(flagName)"))
+						{
+							w.Line("flags[flagName] = IsBoolSwitchNoName(flagName) ? null : \"true\";");
+							w.Line("idx[0]++;");
+						}
+
+						using (w.Else())
+						{
+							using (w.If("idx[0] + 1 >= args.Length"))
+							{
+								w.Line("Console.Error.WriteLine($\"Error: missing value for flag --{flagName}.\");");
+								if (flagMembers.Count > 0)
+								{
+									w.Line("Console.Error.WriteLine();");
+									w.Line($"{flagHelpMethodName}(flagName);");
+									if (runHint is not null)
+									{
+										w.Line("Console.Error.WriteLine();");
+										w.Line(runHint);
+									}
+								}
+
+								w.Return("false");
+							}
+
+							w.Line("flags[flagName] = args[idx[0] + 1];");
+							w.Line("idx[0] += 2;");
+						}
+					}
+
+					w.Line("continue;");
+				}
+
+				using (w.If("a.Length >= 2 && a[0] == '-' && a[1] != '-'"))
+				{
+					// Decide before TryApplyShortFlag, which reports an unknown short option itself: a root-alias flag is not unknown.
+					w.Line("if (ShouldDeferLeadingShortFlag(a[1])) break;");
+					w.Line("var eqs = a.IndexOf('=');");
+					using (w.If("eqs >= 0"))
+					{
+						w.Line("var shortKey = a.Substring(1, eqs - 1);");
+						using (w.If("shortKey.Length != 1"))
+						{
+							w.Line("Console.Error.WriteLine(\"Error: short options must be a single letter (e.g. -e=value).\");");
+							w.Return("false");
+						}
+
+						w.If("!TryApplyShortFlag(shortKey[0], a.Substring(eqs + 1))", "return false;");
+						w.Line("idx[0]++;");
+						w.Line("continue;");
+					}
+
+					using (w.If("a.Length == 2"))
+					{
+						w.Line("var sc = a[1];");
+						using (w.If("IsShortBoolChar(sc)"))
+						{
+							w.If("!TryApplyShortFlag(sc, \"true\")", "return false;");
+							w.Line("idx[0]++;");
+							w.Line("continue;");
+						}
+
+						using (w.If("idx[0] + 1 >= args.Length"))
+						{
+							w.Line("Console.Error.WriteLine($\"Error: missing value for short flag '-{sc}'.\");");
+							w.Return("false");
+						}
+
+						w.If("!TryApplyShortFlag(sc, args[idx[0] + 1])", "return false;");
+						w.Line("idx[0] += 2;");
+						w.Line("continue;");
+					}
+
+					w.Line("Console.Error.WriteLine(\"Error: combined short flags (e.g. -abc) are not supported.\");");
+					w.Return("false");
+				}
+
+				w.Line("Console.Error.WriteLine($\"Error: unexpected token '{a}'.\");");
+				w.Return("false");
+			}
+
+			if (storeTypeFq is not null && storeFieldName is not null && members.Length > 0)
+				EmitOptionsConstructAndStore(w, storeTypeFq, members, storeFieldName, storeBestCtorParamOrder);
+			w.Return("true");
+		}
+
+		w.Line();
 	}
 
 	/// <summary>
@@ -242,7 +233,7 @@ public sealed partial class CliParserGenerator
 	/// Injected just before <c>return true</c> of the parse method.
 	/// </summary>
 	private static void EmitOptionsConstructAndStore(
-		StringBuilder sb,
+		CodeWriter w,
 		string typeFq,
 		ImmutableArray<ParameterModel> members,
 		string storeFieldName,
@@ -250,12 +241,13 @@ public sealed partial class CliParserGenerator
 	)
 	{
 		var byName = members.ToDictionary(static m => m.SymbolName, StringComparer.OrdinalIgnoreCase);
+		var failure = new ParseFailure("return false");
 
 		// For cross-assembly options types the property initializer syntax is not readable.
 		// Instantiate the type once to capture all C# runtime defaults.
 		var hasRtDefaults = members.Any(static m => m.UsesRuntimeDefault);
 		if (hasRtDefaults)
-			sb.AppendLine($"\t\t\tvar __rt_default = new {typeFq}();");
+			w.Line($"var __rt_default = new {typeFq}();");
 
 		// Extract each member's value from the flags dict.
 		foreach (var m in members)
@@ -263,86 +255,60 @@ public sealed partial class CliParserGenerator
 			if (m.Kind != ParameterKind.Flag)
 				continue;
 			if (m.Special == BoolSpecialKind.Bool)
-				sb.AppendLine($"\t\t\tvar {m.LocalVarName} = flags.ContainsKey(\"{Escape(m.CliLongName)}\");");
+				w.Line($"var {m.LocalVarName} = flags.ContainsKey({Quote(m.CliLongName)});");
 			else if (m.Special == BoolSpecialKind.NullableBool)
 			{
-				sb.AppendLine($"\t\t\tbool? {m.LocalVarName} = null;");
-				sb.AppendLine($"\t\t\tif (flags.TryGetValue(\"{Escape(m.CliLongName)}\", out var {m.LocalVarName}_yv))");
-				sb.AppendLine($"\t\t\t\t{m.LocalVarName} = ParseNullableBool({m.LocalVarName}_yv, true);");
-				sb.AppendLine($"\t\t\tif (flags.TryGetValue(\"no-{Escape(m.CliLongName)}\", out var {m.LocalVarName}_nv))");
-				sb.AppendLine($"\t\t\t\t{m.LocalVarName} = ParseNullableBool({m.LocalVarName}_nv, false);");
+				w.Line($"bool? {m.LocalVarName} = null;");
+				EmitNullableBoolFromFlags(w, m, m.LocalVarName, "_yv", "_nv");
 			}
 			else
 			{
 				// Declare the local variable first (EmitParseAndAssign only assigns, does not declare).
 				// For cross-assembly runtime-default properties, seed from the pre-created instance.
 				var initializer = m.UsesRuntimeDefault && hasRtDefaults ? $"__rt_default.{m.SymbolName}" : GetCliInitializer(m);
-				sb.AppendLine($"\t\t\t{GetCSharpCliType(m)} {m.LocalVarName} = {initializer};");
+				var text = m.LocalVarName + "Text";
+				w.Line($"{GetCSharpCliType(m)} {m.LocalVarName} = {initializer};");
 				var canOmitFlag = !m.IsRequired || m.DefaultValueLiteral is not null;
 				if (canOmitFlag)
 				{
-					sb.AppendLine(
-						$"\t\t\tif (flags.TryGetValue(\"{Escape(m.CliLongName)}\", out var {m.LocalVarName}Text) && {m.LocalVarName}Text is not null)"
-					);
-					sb.AppendLine("\t\t\t{");
-					EmitParseAndAssign(sb, m, m.LocalVarName + "Text", m.LocalVarName, "return false", null);
-					sb.AppendLine("\t\t\t}");
+					using (w.If($"flags.TryGetValue({Quote(m.CliLongName)}, out var {text}) && {text} is not null"))
+						EmitParseAndAssign(w, m, text, m.LocalVarName, failure);
 				}
 				else
 				{
-					sb.AppendLine($"\t\t\tif (!flags.TryGetValue(\"{Escape(m.CliLongName)}\", out var {m.LocalVarName}Text) || {m.LocalVarName}Text is null)");
-					sb.AppendLine("\t\t\t{");
-					sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine($\"Error: missing required flag --{Escape(m.CliLongName)}.\");");
-					sb.AppendLine("\t\t\t\treturn false;");
-					sb.AppendLine("\t\t\t}");
-					EmitParseAndAssign(sb, m, m.LocalVarName + "Text", m.LocalVarName, "return false", null);
+					using (w.If($"!flags.TryGetValue({Quote(m.CliLongName)}, out var {text}) || {text} is null"))
+					{
+						w.Line($"Console.Error.WriteLine($\"Error: missing required flag --{Escape(m.CliLongName)}.\");");
+						w.Return("false");
+					}
+
+					EmitParseAndAssign(w, m, text, m.LocalVarName, failure);
 				}
 			}
 		}
 
 		// Construct using the primary constructor if all members align, otherwise property assignment.
 		if (bestCtorParamOrder is { } ctorOrder && ctorOrder.Length == members.Length)
-		{
-			sb.Append($"\t\t\t{storeFieldName} = new {typeFq}(");
-			for (var i = 0; i < ctorOrder.Length; i++)
-			{
-				if (i > 0)
-					sb.Append(", ");
-				sb.Append(byName[ctorOrder[i]].LocalVarName);
-			}
-
-			sb.AppendLine(");");
-		}
+			w.Line($"{storeFieldName} = new {typeFq}({string.Join(", ", ctorOrder.Select(n => byName[n].LocalVarName))});");
 		else
 		{
-			sb.AppendLine($"\t\t\t{storeFieldName} = new {typeFq}();");
+			w.Line($"{storeFieldName} = new {typeFq}();");
 			foreach (var m in members)
-				sb.AppendLine($"\t\t\t{storeFieldName}.{m.SymbolName} = {m.LocalVarName};");
+				w.Line($"{storeFieldName}.{m.SymbolName} = {m.LocalVarName};");
 		}
 	}
 
-	private static void EmitIsMultiFlagPredicate(StringBuilder sb, CommandModel cmd)
+	private static void EmitIsMultiFlagPredicate(CodeWriter w, CommandModel cmd)
 	{
-		var names = new List<string>();
-		foreach (var p in cmd.Parameters)
-		{
-			if (p is { IsCollection: true, Kind: ParameterKind.Flag } && p.CollectionSeparator is null)
-				names.Add(p.CliLongName);
-		}
-
+		var names = cmd
+			.Parameters
+			.Where(static p => p is { IsCollection: true, Kind: ParameterKind.Flag } && p.CollectionSeparator is null)
+			.Select(static p => Quote(p.CliLongName))
+			.ToList();
 		if (names.Count == 0)
-		{
-			sb.AppendLine("\t\t\tbool IsMultiFlag(string name) => false;");
-			return;
-		}
-
-		sb.AppendLine("\t\t\tbool IsMultiFlag(string name) => name switch");
-		sb.AppendLine("\t\t\t{");
-		foreach (var n in names)
-			sb.AppendLine($"\t\t\t\t\"{Escape(n)}\" => true,");
-
-		sb.AppendLine("\t\t\t\t_ => false");
-		sb.AppendLine("\t\t\t};");
+			w.Line("bool IsMultiFlag(string name) => false;");
+		else
+			EmitSwitchPredicate(w, "bool IsMultiFlag(string name)", "name", names);
 	}
 
 	/// <summary>
@@ -352,7 +318,7 @@ public sealed partial class CliParserGenerator
 	/// either position: <c>myapp --verbose cmd</c> or <c>myapp cmd --verbose</c>.
 	/// </summary>
 	private static void EmitOptionsReconstructLocals(
-		StringBuilder sb,
+		CodeWriter w,
 		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> chain,
 		string? environmentPrefix = null
 	)
@@ -391,314 +357,226 @@ public sealed partial class CliParserGenerator
 					continue;
 				if (m.Special == BoolSpecialKind.Bool)
 				{
-					var boolEnvVar = ComputeEffectiveEnvVarName(m, environmentPrefix);
-					if (boolEnvVar != null)
+					if (ComputeEffectiveEnvVarName(m, environmentPrefix) is { } boolEnvVar)
 					{
-						sb.AppendLine($"\t\t\tvar {tmpName}EnvRaw = global::System.Environment.GetEnvironmentVariable(\"{Escape(boolEnvVar)}\");");
-						sb.AppendLine(
-							$"\t\t\tvar {tmpName} = flags.ContainsKey(\"{Escape(m.CliLongName)}\") || ({tmpName}EnvRaw != null ? ({tmpName}EnvRaw != \"0\" && {tmpName}EnvRaw != \"false\" && {tmpName}EnvRaw.Length > 0) : {fallback});"
+						var raw = tmpName + "EnvRaw";
+						w.Line($"var {raw} = global::System.Environment.GetEnvironmentVariable({Quote(boolEnvVar)});");
+						w.Line(
+							$"var {tmpName} = flags.ContainsKey({Quote(m.CliLongName)}) || ({raw} != null ? ({raw} != \"0\" && {raw} != \"false\" && {raw}.Length > 0) : {fallback});"
 						);
 					}
 					else
-						sb.AppendLine($"\t\t\tvar {tmpName} = flags.ContainsKey(\"{Escape(m.CliLongName)}\") || {fallback};");
+						w.Line($"var {tmpName} = flags.ContainsKey({Quote(m.CliLongName)}) || {fallback};");
 				}
 				else if (m.Special == BoolSpecialKind.NullableBool)
 				{
-					sb.AppendLine($"\t\t\tbool? {tmpName} = {fallback};");
-					sb.AppendLine($"\t\t\tif (flags.TryGetValue(\"{Escape(m.CliLongName)}\", out var {tmpName}_yv))");
-					sb.AppendLine($"\t\t\t\t{tmpName} = ParseNullableBool({tmpName}_yv, true);");
-					sb.AppendLine($"\t\t\tif (flags.TryGetValue(\"no-{Escape(m.CliLongName)}\", out var {tmpName}_nv))");
-					sb.AppendLine($"\t\t\t\t{tmpName} = ParseNullableBool({tmpName}_nv, false);");
+					w.Line($"bool? {tmpName} = {fallback};");
+					EmitNullableBoolFromFlags(w, m, tmpName, "_yv", "_nv");
 				}
 				else
-				{
-					// For value-typed flags: if found in command flags use that; else check env var; else keep static fallback value.
-					sb.AppendLine($"\t\t\tflags.TryGetValue(\"{Escape(m.CliLongName)}\", out var {tmpName}Txt);");
-					var optEnvVar = ComputeEffectiveEnvVarName(m, environmentPrefix);
-					if (optEnvVar != null)
-					{
-						sb.AppendLine($"\t\t\tif ({tmpName}Txt == null)");
-						sb.AppendLine("\t\t\t{");
-						sb.AppendLine($"\t\t\t\tvar {tmpName}EnvVal = global::System.Environment.GetEnvironmentVariable(\"{Escape(optEnvVar)}\");");
-						if (m.EnvTreatEmptyAsUnset)
-							sb.AppendLine($"\t\t\t\t{tmpName}Txt = ({tmpName}EnvVal != null && {tmpName}EnvVal.Length > 0) ? {tmpName}EnvVal : null;");
-						else
-							sb.AppendLine($"\t\t\t\t{tmpName}Txt = {tmpName}EnvVal;");
-						sb.AppendLine("\t\t\t}");
-					}
-					sb.AppendLine($"\t\t\tvar {tmpName} = {fallback};");
-					if (m.ScalarKind == CliScalarKind.Primitive)
-					{
-						// Re-parse from text if present, keeping static value if not.
-						var parseExpr = m.TypeName switch
-						{
-							"int" => $"int.TryParse({tmpName}Txt, out var {tmpName}P) ? {tmpName}P : {tmpName}",
-							"int?" =>
-								$"int.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? (int?){tmpName}P : {tmpName}",
-							"long" => $"long.TryParse({tmpName}Txt, out var {tmpName}P) ? {tmpName}P : {tmpName}",
-							"long?" =>
-								$"long.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? (long?){tmpName}P : {tmpName}",
-							"double" =>
-								$"double.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? {tmpName}P : {tmpName}",
-							"double?" =>
-								$"double.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Float | System.Globalization.NumberStyles.AllowThousands, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? (double?){tmpName}P : {tmpName}",
-							"float" =>
-								$"float.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? {tmpName}P : {tmpName}",
-							"float?" =>
-								$"float.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Float | System.Globalization.NumberStyles.AllowThousands, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? (float?){tmpName}P : {tmpName}",
-							"decimal" =>
-								$"decimal.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? {tmpName}P : {tmpName}",
-							"decimal?" =>
-								$"decimal.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? (decimal?){tmpName}P : {tmpName}",
-							"byte" =>
-								$"byte.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? {tmpName}P : {tmpName}",
-							"byte?" =>
-								$"byte.TryParse({tmpName}Txt, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var {tmpName}P) ? (byte?){tmpName}P : {tmpName}",
-							"char" => $"char.TryParse({tmpName}Txt, out var {tmpName}P) ? {tmpName}P : {tmpName}",
-							"char?" => $"char.TryParse({tmpName}Txt, out var {tmpName}P) ? (char?){tmpName}P : {tmpName}",
-							"Guid" => $"global::System.Guid.TryParse({tmpName}Txt, out var {tmpName}P) ? {tmpName}P : {tmpName}",
-							"Guid?" => $"global::System.Guid.TryParse({tmpName}Txt, out var {tmpName}P) ? (global::System.Guid?){tmpName}P : {tmpName}",
-							"DateTime" =>
-								$"global::System.DateTime.TryParse({tmpName}Txt, System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind | global::System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var {tmpName}P) ? {tmpName}P : {tmpName}",
-							"DateTime?" =>
-								$"global::System.DateTime.TryParse({tmpName}Txt, System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind | global::System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var {tmpName}P) ? (global::System.DateTime?){tmpName}P : {tmpName}",
-							"DateTimeOffset" =>
-								$"global::System.DateTimeOffset.TryParse({tmpName}Txt, System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind | global::System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var {tmpName}P) ? {tmpName}P : {tmpName}",
-							"DateTimeOffset?" =>
-								$"global::System.DateTimeOffset.TryParse({tmpName}Txt, System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind | global::System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var {tmpName}P) ? (global::System.DateTimeOffset?){tmpName}P : {tmpName}",
-							"TimeSpan" => $"global::Nullean.Argh.ArghTimeSpan.TryParse({tmpName}Txt, out var {tmpName}P) ? {tmpName}P : {tmpName}",
-							"TimeSpan?" =>
-								$"global::Nullean.Argh.ArghTimeSpan.TryParse({tmpName}Txt, out var {tmpName}P) ? (global::System.TimeSpan?){tmpName}P : {tmpName}",
-							"DateOnly" =>
-								$"global::System.DateOnly.TryParse({tmpName}Txt, System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.None, out var {tmpName}P) ? {tmpName}P : {tmpName}",
-							"DateOnly?" =>
-								$"global::System.DateOnly.TryParse({tmpName}Txt, System.Globalization.CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.None, out var {tmpName}P) ? (global::System.DateOnly?){tmpName}P : {tmpName}",
-							"string" or "string?" => $"{tmpName}Txt ?? {tmpName}",
-							_ => $"{tmpName}Txt != null ? {tmpName}Txt : {tmpName}"
-						};
-						if (m.TypeName is "string" or "string?")
-							sb.AppendLine($"\t\t\t{tmpName} = {parseExpr};");
-						else
-							sb.AppendLine($"\t\t\tif ({tmpName}Txt != null) {tmpName} = {parseExpr};");
-					}
-					else if (m.ScalarKind == CliScalarKind.Enum && m.EnumTypeFq is not null)
-					{
-						// Re-parse enum from command-trailing flags; null-guard required (TryGetValue out-var is string?).
-						// On invalid value: keep static fallback silently (no user-visible error; leading globals were already validated).
-						var evVar = "__ev_ropt_" + m.LocalVarName;
-						sb.AppendLine($"\t\t\tif ({tmpName}Txt is not null)");
-						sb.AppendLine("\t\t\t{");
-						sb.AppendLine(
-							$"\t\t\t\tif (global::System.Enum.TryParse<{m.EnumTypeFq}>({tmpName}Txt, true, out var {evVar}) && global::System.Enum.IsDefined(typeof({m.EnumTypeFq}), {evVar}))"
-						);
-						sb.AppendLine($"\t\t\t\t\t{tmpName} = {evVar};");
-						sb.AppendLine("\t\t\t}");
-					}
-					else if (m.ScalarKind == CliScalarKind.FileInfo)
-					{
-						sb.AppendLine($"\t\t\tif ({tmpName}Txt is not null)");
-						sb.AppendLine("\t\t\t{");
-						if (m.ExpandUserProfileBeforeBind)
-						{
-							var expanded = "__path_ropt_" + m.LocalVarName;
-							sb.AppendLine($"\t\t\t\tvar {expanded} = global::Nullean.Argh.ArghPath.ExpandUserProfilePath({tmpName}Txt);");
-							sb.AppendLine($"\t\t\t\t{tmpName} = new global::System.IO.FileInfo({expanded});");
-						}
-						else
-							sb.AppendLine($"\t\t\t\t{tmpName} = new global::System.IO.FileInfo({tmpName}Txt);");
-						sb.AppendLine("\t\t\t}");
-					}
-					else if (m.ScalarKind == CliScalarKind.FileSystemInfo)
-					{
-						sb.AppendLine(
-							$"\t\t\tif ({tmpName}Txt is not null) {tmpName} = global::Nullean.Argh.ArghPath.ToFileSystemInfo({tmpName}Txt, {(m.ExpandUserProfileBeforeBind ? "true" : "false")});"
-						);
-					}
-					else if (m.ScalarKind == CliScalarKind.DirectoryInfo)
-					{
-						sb.AppendLine($"\t\t\tif ({tmpName}Txt is not null)");
-						sb.AppendLine("\t\t\t{");
-						if (m.ExpandUserProfileBeforeBind)
-						{
-							var expanded = "__path_ropt_" + m.LocalVarName;
-							sb.AppendLine($"\t\t\t\tvar {expanded} = global::Nullean.Argh.ArghPath.ExpandUserProfilePath({tmpName}Txt);");
-							sb.AppendLine($"\t\t\t\t{tmpName} = new global::System.IO.DirectoryInfo({expanded});");
-						}
-						else
-							sb.AppendLine($"\t\t\t\t{tmpName} = new global::System.IO.DirectoryInfo({tmpName}Txt);");
-						sb.AppendLine("\t\t\t}");
-					}
-					else if (m.ScalarKind == CliScalarKind.Glob)
-					{
-						var globVar = "__glob_ropt_" + m.LocalVarName;
-						sb.AppendLine(
-							$"\t\t\tif ({tmpName}Txt is not null && global::Nullean.Argh.Glob.TryParse({tmpName}Txt, global::Nullean.Argh.GlobKind.{GlobKindLiteral(m)}, out var {globVar}, out _))"
-						);
-						sb.AppendLine($"\t\t\t\t{tmpName} = {globVar};");
-					}
-					else if (m.ScalarKind == CliScalarKind.Uri)
-					{
-						var uriVar = "__uri_ropt_" + m.LocalVarName;
-						sb.AppendLine(
-							$"\t\t\tif ({tmpName}Txt is not null && global::System.Uri.TryCreate({tmpName}Txt, global::System.UriKind.RelativeOrAbsolute, out var {uriVar}))"
-						);
-						sb.AppendLine($"\t\t\t\t{tmpName} = {uriVar};");
-					}
-					else if (m.ScalarKind == CliScalarKind.CustomParser && m.ParserTypeFq is not null)
-					{
-						var parserVar = "__parser_ropt_" + m.LocalVarName;
-						var pvVar = "__pv_ropt_" + m.LocalVarName;
-						sb.AppendLine($"\t\t\tif ({tmpName}Txt is not null)");
-						sb.AppendLine("\t\t\t{");
-						sb.AppendLine($"\t\t\t\tvar {parserVar} = new {m.ParserTypeFq}();");
-						sb.AppendLine($"\t\t\t\tif ({parserVar}.TryParse({tmpName}Txt, out var {pvVar}))");
-						sb.AppendLine($"\t\t\t\t\t{tmpName} = {pvVar};");
-						sb.AppendLine("\t\t\t}");
-					}
-				}
+					EmitReparseOptionsMember(w, m, tmpName, fallback, environmentPrefix);
 			}
 
 			// Construct the local options instance using pre-computed constructor order.
 			if (bestCtorParamOrder is { } ctorOrder && ctorOrder.Length == flatMembers.Length)
-			{
-				sb.Append($"\t\t\tvar {localVar} = new {typeFq}(");
-				for (var i = 0; i < ctorOrder.Length; i++)
-				{
-					if (i > 0)
-						sb.Append(", ");
-					sb.Append("__ropt_" + byName[ctorOrder[i]].LocalVarName);
-				}
-				sb.AppendLine(");");
-			}
+				w.Line($"var {localVar} = new {typeFq}({string.Join(", ", ctorOrder.Select(n => "__ropt_" + byName[n].LocalVarName))});");
 			else
 			{
-				sb.AppendLine($"\t\t\tvar {localVar} = new {typeFq}();");
+				w.Line($"var {localVar} = new {typeFq}();");
 				foreach (var m in flatMembers)
-					sb.AppendLine($"\t\t\t{localVar}.{m.SymbolName} = __ropt_{m.LocalVarName};");
+					w.Line($"{localVar}.{m.SymbolName} = __ropt_{m.LocalVarName};");
 			}
 		}
 	}
 
-	private static void EmitBindCollectionParameter(
-		StringBuilder sb,
-		ParameterModel p,
-		bool multiFlagsAvailable,
-		string failureExit = "return 2",
-		string? helpMethodName = null,
-		string? flagHelpStdErrMethodName = null,
-		string? parseFailureRunHint = null
-	)
+	/// <summary>
+	/// A value-typed options member: its text from the command's flags, else its environment variable, re-parsed over the
+	/// pre-parsed static value. A value that doesn't parse keeps the static value; leading globals were already validated.
+	/// </summary>
+	private static void EmitReparseOptionsMember(CodeWriter w, ParameterModel m, string tmpName, string fallback, string? environmentPrefix)
+	{
+		var text = tmpName + "Txt";
+		w.Line($"flags.TryGetValue({Quote(m.CliLongName)}, out var {text});");
+		if (ComputeEffectiveEnvVarName(m, environmentPrefix) is { } optEnvVar)
+		{
+			using (w.If($"{text} == null"))
+				EmitEnvironmentFallback(w, m, optEnvVar, text, tmpName + "EnvVal");
+		}
+
+		w.Line($"var {tmpName} = {fallback};");
+		if (m.ScalarKind == CliScalarKind.Primitive)
+		{
+			// Re-parse from text if present, keeping static value if not.
+			// int, long, float and double parse differently from their nullable forms here.
+			var outArg = $"out var {tmpName}P";
+			var reparse = m.TypeName switch
+			{
+				"int" or "long" => $"{m.TypeName}.TryParse({text}, {outArg})",
+				"float" or "double" =>
+					$"{m.TypeName}.TryParse({text}, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, {outArg})",
+				_ => ScalarTryParseCall(m.TypeName.TrimEnd('?'), text, outArg, "System.Globalization."),
+			};
+			var cast = m.TypeName.EndsWith("?", StringComparison.Ordinal) ? "(" + GetCSharpCliType(m) + ")" : "";
+			var parseExpr = reparse is not null
+				? $"{reparse} ? {cast}{tmpName}P : {tmpName}"
+				: m.TypeName is "string" or "string?" ? $"{text} ?? {tmpName}" : $"{text} != null ? {text} : {tmpName}";
+			if (m.TypeName is "string" or "string?")
+				w.Line($"{tmpName} = {parseExpr};");
+			else
+				w.Line($"if ({text} != null) {tmpName} = {parseExpr};");
+		}
+		else if (m.ScalarKind == CliScalarKind.Enum && m.EnumTypeFq is not null)
+		{
+			// Re-parse enum from command-trailing flags; null-guard required (TryGetValue out-var is string?).
+			var evVar = "__ev_ropt_" + m.LocalVarName;
+			using (w.If($"{text} is not null"))
+			{
+				w.If(
+					$"global::System.Enum.TryParse<{m.EnumTypeFq}>({text}, true, out var {evVar}) && global::System.Enum.IsDefined(typeof({m.EnumTypeFq}), {evVar})",
+					$"{tmpName} = {evVar};"
+				);
+			}
+		}
+		else if (m.ScalarKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo)
+		{
+			var infoType = m.ScalarKind == CliScalarKind.FileInfo ? "global::System.IO.FileInfo" : "global::System.IO.DirectoryInfo";
+			using (w.If($"{text} is not null"))
+			{
+				if (m.ExpandUserProfileBeforeBind)
+				{
+					var expanded = "__path_ropt_" + m.LocalVarName;
+					w.Line($"var {expanded} = global::Nullean.Argh.ArghPath.ExpandUserProfilePath({text});");
+					w.Line($"{tmpName} = new {infoType}({expanded});");
+				}
+				else
+					w.Line($"{tmpName} = new {infoType}({text});");
+			}
+		}
+		else if (m.ScalarKind == CliScalarKind.FileSystemInfo)
+			w.If($"{text} is not null", $"{tmpName} = {ToFileSystemInfo(m, text)};");
+		else if (m.ScalarKind == CliScalarKind.Glob)
+		{
+			var globVar = "__glob_ropt_" + m.LocalVarName;
+			w.If(
+				$"{text} is not null && global::Nullean.Argh.Glob.TryParse({text}, {GlobKindLiteral(m)}, out var {globVar}, out _)",
+				$"{tmpName} = {globVar};"
+			);
+		}
+		else if (m.ScalarKind == CliScalarKind.Uri)
+		{
+			var uriVar = "__uri_ropt_" + m.LocalVarName;
+			w.If(
+				$"{text} is not null && global::System.Uri.TryCreate({text}, global::System.UriKind.RelativeOrAbsolute, out var {uriVar})",
+				$"{tmpName} = {uriVar};"
+			);
+		}
+		else if (m.ScalarKind == CliScalarKind.CustomParser && m.ParserTypeFq is not null)
+		{
+			var parserVar = "__parser_ropt_" + m.LocalVarName;
+			var pvVar = "__pv_ropt_" + m.LocalVarName;
+			using (w.If($"{text} is not null"))
+			{
+				w.Line($"var {parserVar} = new {m.ParserTypeFq}();");
+				w.If($"{parserVar}.TryParse({text}, out var {pvVar})", $"{tmpName} = {pvVar};");
+			}
+		}
+	}
+
+	private static void EmitBindCollectionParameter(CodeWriter w, ParameterModel p, bool multiFlagsAvailable, ParseFailure failure)
 	{
 		var flagKey = Escape(p.CliLongName);
 		var acc = p.LocalVarName + "_acc";
+		var element = "__ce_" + p.LocalVarName;
 		var elemModel = ForElementParsing(p);
-		if (p.CollectionSeparator is string sep)
-		{
-			sb.AppendLine($"\t\t\tif (!flags.TryGetValue(\"{flagKey}\", out var {p.LocalVarName}Joined))");
-			if (p.IsRequired)
-			{
-				sb.AppendLine("\t\t\t{");
-				sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine($\"Error: missing required flag --{flagKey}.\");");
-				EmitAfterCliParseErrorHelp(sb, p, "\t\t\t\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				sb.AppendLine($"\t\t\t\t{failureExit};");
-				sb.AppendLine("\t\t\t}");
-			}
-			else
-			{
-				sb.AppendLine($"\t\t\t\t{p.LocalVarName}Joined = null;");
-			}
+		var missingRequired = $"Console.Error.WriteLine($\"Error: missing required flag --{flagKey}.\");";
 
-			sb.AppendLine($"\t\t\tif (!string.IsNullOrEmpty({p.LocalVarName}Joined))");
-			sb.AppendLine("\t\t\t{");
-			sb.AppendLine($"\t\t\t\tvar __sep_{p.LocalVarName} = \"{Escape(sep)}\";");
-			sb.AppendLine($"\t\t\t\tforeach (var __part in {p.LocalVarName}Joined.Split(__sep_{p.LocalVarName}, StringSplitOptions.None))");
-			sb.AppendLine("\t\t\t\t{");
-			sb.AppendLine("\t\t\t\t\tif (string.IsNullOrEmpty(__part)) continue;");
-			EmitParseFromString(
-				sb,
-				elemModel,
-				"__part",
-				"__ce_" + p.LocalVarName,
-				indentExtra: "\t\t",
-				outVarKeyword: true,
-				failureExit: failureExit,
-				helpMethodName: helpMethodName,
-				flagHelpStdErrMethodName: flagHelpStdErrMethodName,
-				parseFailureRunHint: parseFailureRunHint
-			);
+		void AddElement()
+		{
+			EmitParseFromString(w, elemModel, p.CollectionSeparator is null ? "__raw" : "__part", element, outVarKeyword: true, failure);
 			if (p.CollectionTargetIsSet)
 			{
-				sb.AppendLine($"\t\t\t\t\tif (!{acc}.Add(__ce_{p.LocalVarName}))");
-				sb.AppendLine("\t\t\t\t\t{");
-				sb.AppendLine($"\t\t\t\t\t\tConsole.Error.WriteLine($\"Error: duplicate value '{{__ce_{p.LocalVarName}}}' for --{flagKey}.\");");
-				sb.AppendLine($"\t\t\t\t\t\t{failureExit};");
-				sb.AppendLine("\t\t\t\t\t}");
+				using (w.If($"!{acc}.Add({element})"))
+				{
+					w.Line($"Console.Error.WriteLine($\"Error: duplicate value '{{{element}}}' for --{flagKey}.\");");
+					w.Line(failure.Exit + ";");
+				}
 			}
 			else
+				w.Line($"{acc}.Add({element});");
+		}
+
+		if (p.CollectionSeparator is string sep)
+		{
+			var joined = p.LocalVarName + "Joined";
+			var missing = $"!flags.TryGetValue(\"{flagKey}\", out var {joined})";
+			if (p.IsRequired)
+				EmitParseError(w, missing, missingRequired, p, failure);
+			else
+				w.If(missing, $"{joined} = null;");
+
+			using (w.If($"!string.IsNullOrEmpty({joined})"))
 			{
-				sb.AppendLine($"\t\t\t\t\t{acc}.Add(__ce_{p.LocalVarName});");
+				var sepLocal = "__sep_" + p.LocalVarName;
+				w.Line($"var {sepLocal} = {Quote(sep)};");
+				using (w.Foreach($"var __part in {joined}.Split({sepLocal}, StringSplitOptions.None)"))
+				{
+					w.Line("if (string.IsNullOrEmpty(__part)) continue;");
+					AddElement();
+				}
 			}
-			sb.AppendLine("\t\t\t\t}");
-			sb.AppendLine("\t\t\t}");
 		}
 		else
 		{
 			if (!multiFlagsAvailable)
 				return;
 
-			sb.AppendLine($"\t\t\tif (!multiFlags.TryGetValue(\"{flagKey}\", out var __rawList_{p.LocalVarName}))");
-			sb.AppendLine($"\t\t\t\t__rawList_{p.LocalVarName} = new List<string>();");
-			sb.AppendLine($"\t\t\tforeach (var __raw in __rawList_{p.LocalVarName})");
-			sb.AppendLine("\t\t\t{");
-			EmitParseFromString(
-				sb,
-				elemModel,
-				"__raw",
-				"__ce_" + p.LocalVarName,
-				indentExtra: "\t",
-				outVarKeyword: true,
-				failureExit: failureExit,
-				helpMethodName: helpMethodName,
-				flagHelpStdErrMethodName: flagHelpStdErrMethodName,
-				parseFailureRunHint: parseFailureRunHint
-			);
-			if (p.CollectionTargetIsSet)
-			{
-				sb.AppendLine($"\t\t\t\tif (!{acc}.Add(__ce_{p.LocalVarName}))");
-				sb.AppendLine("\t\t\t\t{");
-				sb.AppendLine($"\t\t\t\t\tConsole.Error.WriteLine($\"Error: duplicate value '{{__ce_{p.LocalVarName}}}' for --{flagKey}.\");");
-				sb.AppendLine($"\t\t\t\t\t{failureExit};");
-				sb.AppendLine("\t\t\t\t}");
-			}
-			else
-			{
-				sb.AppendLine($"\t\t\t\t{acc}.Add(__ce_{p.LocalVarName});");
-			}
-			sb.AppendLine("\t\t\t}");
+			var rawList = "__rawList_" + p.LocalVarName;
+			w.If($"!multiFlags.TryGetValue(\"{flagKey}\", out var {rawList})", $"{rawList} = new List<string>();");
+			using (w.Foreach($"var __raw in {rawList}"))
+				AddElement();
 			if (p.IsRequired)
-			{
-				sb.AppendLine($"\t\t\tif ({acc}.Count == 0)");
-				sb.AppendLine("\t\t\t{");
-				sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine($\"Error: missing required flag --{flagKey}.\");");
-				EmitAfterCliParseErrorHelp(sb, p, "\t\t\t\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				sb.AppendLine($"\t\t\t\t{failureExit};");
-				sb.AppendLine("\t\t\t}");
-			}
+				EmitParseError(w, $"{acc}.Count == 0", missingRequired, p, failure);
 		}
 
 		var declType = p.FullDeclaredTypeFq ?? "object";
-		var useNullWhenUnset = !p.IsRequired && p.DeclaredNullableAnnotated;
 		// ImmutableArray<T> is a struct: a nullable one is Nullable<>, which is not a recognised shape, so it never takes the null path.
-		var built = p.CollectionTargetIsArray
+		var value = p.CollectionTargetIsArray
 			? $"{acc}.ToArray()"
 			: p.CollectionTargetIsImmutableArray ? $"global::System.Collections.Immutable.ImmutableArray.CreateRange({acc})" : acc;
-		if (useNullWhenUnset)
-			sb.AppendLine($"\t\t\t{declType} {p.LocalVarName} = {acc}.Count == 0 ? null : {built};");
-		else
-			sb.AppendLine($"\t\t\t{declType} {p.LocalVarName} = {built};");
+		var useNullWhenUnset = !p.IsRequired && p.DeclaredNullableAnnotated;
+		w.Line($"{declType} {p.LocalVarName} = {(useNullWhenUnset ? $"{acc}.Count == 0 ? null : {value}" : value)};");
 	}
 
-	private static void EmitAsParametersConstruction(StringBuilder sb, CommandModel cmd)
+	/// <summary><c>head;</c>, or <c>head { A = a, … };</c> when there are object-initializer <paramref name="assignments"/>.</summary>
+	private static void EmitObjectCreation(CodeWriter w, string head, IReadOnlyList<string> assignments)
+	{
+		if (assignments.Count == 0)
+		{
+			w.Line(head + ";");
+			return;
+		}
+
+		using (w.Block(head, ";"))
+		{
+			foreach (var assignment in assignments)
+				w.Line(assignment + ",");
+		}
+	}
+
+	/// <summary>Builds an <c>[AsParameters]</c> object: constructor arguments, then init-only members.</summary>
+	private static void EmitAsParametersCreation(CodeWriter w, string varName, string typeFq, IReadOnlyList<ParameterModel> group, string injectedValue)
+	{
+		string Value(ParameterModel p) => p.Kind == ParameterKind.Injected ? injectedValue : p.LocalVarName;
+
+		var ctorArgs = string.Join(", ", group.Where(static p => !p.AsParametersUseInit).Select(Value));
+		EmitObjectCreation(
+			w,
+			$"var {varName} = new {typeFq}({ctorArgs})",
+			group.Where(static p => p.AsParametersUseInit).Select(p => $"{p.AsParametersClrName} = {Value(p)}").ToList()
+		);
+	}
+
+	private static void EmitAsParametersConstruction(CodeWriter w, CommandModel cmd)
 	{
 		if (cmd.HandlerParamTypes.IsDefaultOrEmpty)
 			return;
@@ -716,671 +594,360 @@ public sealed partial class CliParserGenerator
 			if (typeFq is null)
 				continue;
 
-			var varName = AsParametersConstructedVarName(mp.Name);
-			var ctor = group.Where(p => !p.AsParametersUseInit).ToArray();
-			var init = group.Where(p => p.AsParametersUseInit).ToArray();
-			sb.Append($"\t\t\tvar {varName} = new {typeFq}(");
-			for (var i = 0; i < ctor.Length; i++)
-			{
-				if (i > 0)
-					sb.Append(", ");
-				sb.Append(ctor[i].Kind == ParameterKind.Injected ? "ct" : ctor[i].LocalVarName);
-			}
-
-			sb.Append(")");
-			if (init.Length > 0)
-			{
-				sb.AppendLine();
-				sb.AppendLine("\t\t\t{");
-				foreach (var ip in init)
-				{
-					var rhs = ip.Kind == ParameterKind.Injected ? "ct" : ip.LocalVarName;
-					sb.AppendLine($"\t\t\t\t{ip.AsParametersClrName} = {rhs},");
-				}
-
-				sb.AppendLine("\t\t\t};");
-			}
-			else
-			{
-				sb.AppendLine(";");
-			}
+			EmitAsParametersCreation(w, AsParametersConstructedVarName(mp.Name), typeFq, group, "ct");
 		}
 	}
 
-	private static void EmitAsParametersConstructionForDto(StringBuilder sb, CommandModel cmd)
+	private static void EmitAsParametersConstructionForDto(CodeWriter w, CommandModel cmd)
 	{
 		var group = cmd.Parameters.Where(static p => p.AsParametersOwnerParamName is not null).OrderBy(static p => p.AsParametersMemberOrder).ToArray();
-		if (group.Length == 0)
+		if (group.Length == 0 || group[0].AsParametersTypeFq is not { } typeFq)
 		{
-			sb.AppendLine("\t\t\treturn false;");
+			w.Return("false");
 			return;
 		}
 
-		var typeFq = group[0].AsParametersTypeFq;
-		if (typeFq is null)
-		{
-			sb.AppendLine("\t\t\treturn false;");
-			return;
-		}
-
-		var ctor = group.Where(static p => !p.AsParametersUseInit).ToArray();
-		var init = group.Where(static p => p.AsParametersUseInit).ToArray();
-		sb.Append("\t\t\tvar __dto = new ").Append(typeFq).Append("(");
-		for (var i = 0; i < ctor.Length; i++)
-		{
-			if (i > 0)
-				sb.Append(", ");
-			sb.Append(ctor[i].Kind == ParameterKind.Injected ? "default(global::System.Threading.CancellationToken)" : ctor[i].LocalVarName);
-		}
-
-		sb.Append(")");
-		if (init.Length > 0)
-		{
-			sb.AppendLine();
-			sb.AppendLine("\t\t\t{");
-			foreach (var ip in init)
-			{
-				var rhs = ip.Kind == ParameterKind.Injected ? "default(global::System.Threading.CancellationToken)" : ip.LocalVarName;
-				sb.AppendLine($"\t\t\t\t{ip.AsParametersClrName} = {rhs},");
-			}
-
-			sb.AppendLine("\t\t\t};");
-		}
-		else
-		{
-			sb.AppendLine(";");
-		}
-
-		sb.AppendLine("\t\t\tvalue = __dto;");
-		EmitDtoRegisteredValidationAndReturn(sb, group.Select(static p => (p.AsParametersClrName ?? p.SymbolName, p.CliLongName)).ToList());
+		EmitAsParametersCreation(w, "__dto", typeFq, group, "default(global::System.Threading.CancellationToken)");
+		w.Line("value = __dto;");
+		EmitDtoRegisteredValidationAndReturn(w, group.Select(static p => (p.AsParametersClrName ?? p.SymbolName, p.CliLongName)).ToList());
 	}
 
 	/// <summary>Ends a DTO try-parse: runs the registered validator over <c>value</c> (errors already printed, like the built-in checks) and returns false when it fails.</summary>
-	private static void EmitDtoRegisteredValidationAndReturn(StringBuilder sb, List<(string Member, string Flag)> flags)
+	private static void EmitDtoRegisteredValidationAndReturn(CodeWriter w, List<(string Member, string Flag)> flags)
 	{
-		sb.AppendLine(
-			$"\t\t\tif (global::Nullean.Argh.Validation.ArghValidation.HasValidators && !global::Nullean.Argh.Validation.ArghValidation.Validate(value, {MemberFlagsLiteral(flags)}, out _))"
-		);
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tvalue = null;");
-		sb.AppendLine("\t\t\t\treturn false;");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine();
-		sb.AppendLine("\t\t\treturn true;");
+		using (w.If(
+			$"global::Nullean.Argh.Validation.ArghValidation.HasValidators && !global::Nullean.Argh.Validation.ArghValidation.Validate(value, {MemberFlagsLiteral(flags)}, out _)"
+		))
+		{
+			w.Line("value = null;");
+			w.Return("false");
+		}
+
+		w.Line();
+		w.Return("true");
 	}
 
 	private static void EmitOptionsDtoConstructionAndReturn(
-		StringBuilder sb,
+		CodeWriter w,
 		string typeFq,
 		ImmutableArray<ParameterModel> members,
 		ImmutableArray<string>? bestCtorParamOrder
 	)
 	{
 		var byName = members.ToDictionary(static m => m.SymbolName, StringComparer.OrdinalIgnoreCase);
-
 		if (bestCtorParamOrder is { } ctorOrder && ctorOrder.Length > 0 && ctorOrder.Length == members.Length)
+			w.Line($"value = new {typeFq}({string.Join(", ", ctorOrder.Select(n => byName[n].LocalVarName))});");
+		else
 		{
-			sb.Append("\t\t\tvalue = new ").Append(typeFq).Append("(");
-			for (var i = 0; i < ctorOrder.Length; i++)
-			{
-				if (i > 0)
-					sb.Append(", ");
-				sb.Append(byName[ctorOrder[i]].LocalVarName);
-			}
+			w.Line($"var __dto = new {typeFq}();");
+			foreach (var m in members)
+				w.Line($"__dto.{m.SymbolName} = {m.LocalVarName};");
 
-			sb.AppendLine(");");
-			EmitDtoRegisteredValidationAndReturn(sb, members.Select(static m => (m.SymbolName, m.CliLongName)).ToList());
-			return;
+			w.Line("value = __dto;");
 		}
 
-		sb.AppendLine($"\t\t\tvar __dto = new {typeFq}();");
-		foreach (var m in members)
-			sb.AppendLine($"\t\t\t__dto.{m.SymbolName} = {m.LocalVarName};");
-
-		sb.AppendLine("\t\t\tvalue = __dto;");
-		EmitDtoRegisteredValidationAndReturn(sb, members.Select(static m => (m.SymbolName, m.CliLongName)).ToList());
+		EmitDtoRegisteredValidationAndReturn(w, members.Select(static m => (m.SymbolName, m.CliLongName)).ToList());
 	}
 
 	private static string AsParametersConstructedVarName(string methodParameterName) => "__as_" + Naming.SanitizeIdentifier(methodParameterName);
 
-	private static void EmitValidationChecks(
-		StringBuilder sb,
-		CommandModel cmd,
-		string failureExit,
-		string? entryAssemblyName,
-		string? flagHelpStdErrMethodName = null
-	)
+	private static void EmitValidationChecks(CodeWriter w, CommandModel cmd, ParseFailure failure)
 	{
 		foreach (var p in cmd.Parameters)
 		{
-			if (p.Kind == ParameterKind.Injected || p.Kind == ParameterKind.OptionsInjected)
+			if (p.Kind != ParameterKind.Injected && p.Kind != ParameterKind.OptionsInjected)
+				EmitParameterValidation(w, new ValidationTarget(p, p.LocalVarName, failure.Exit, failure.FlagHelpMethod, failure.RunHint));
+		}
+	}
+
+	private static void EmitParameterValidation(CodeWriter w, ValidationTarget t)
+	{
+		var p = t.P;
+		var isGlob = IsGlobParameter(p);
+		if (p.Validations.IsDefaultOrEmpty && !isGlob)
+			return;
+
+		if (isGlob)
+			EmitGlobValidation(w, t);
+		else if (p.IsCollection)
+			EmitCollectionFilesystemValidation(w, t);
+
+		foreach (var constraint in p.Validations)
+		{
+			// Glob constraints (kind, empty, match count, per-match filesystem checks) are handled by EmitGlobValidation.
+			if (
+				isGlob &&
+				(IsCollectionFilesystemConstraint(constraint) || constraint is GlobKindConstraint or GlobAllowEmptyConstraint or GlobMatchCountConstraint)
+			)
 				continue;
-			var isGlob = IsGlobParameter(p);
-			if (p.Validations.IsDefaultOrEmpty && !isGlob)
+
+			// Filesystem-path-family constraints on collections are handled per-element above
+			// (varName is the whole list/array, not a single FileInfo/DirectoryInfo instance).
+			if (p.IsCollection && IsCollectionFilesystemConstraint(constraint))
 				continue;
 
-			var cliName = p.CliLongName;
-			var varName = p.LocalVarName;
-
-			// Build the run-hint line (baked in as a string literal)
-			string? runHint = null;
-			if (entryAssemblyName is not null && !string.IsNullOrEmpty(cmd.CommandName))
+			switch (constraint)
 			{
-				var route = cmd.RoutePrefix.IsDefaultOrEmpty ? "" : string.Join(" ", cmd.RoutePrefix) + " ";
-				runHint = $"Run '{Escape(entryAssemblyName)} {Escape(route)}{Escape(cmd.CommandName)} --help' for usage.";
-			}
-
-			if (isGlob)
-				EmitGlobValidation(sb, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-			else if (p.IsCollection)
-				EmitCollectionFilesystemValidation(sb, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-
-			foreach (var constraint in p.Validations)
-			{
-				// Glob constraints (kind, empty, match count, per-match filesystem checks) are handled by EmitGlobValidation.
-				if (
-					isGlob &&
-					(IsCollectionFilesystemConstraint(constraint) || constraint is GlobKindConstraint or GlobAllowEmptyConstraint or GlobMatchCountConstraint)
-				)
-					continue;
-
-				// Filesystem-path-family constraints on collections are handled per-element above
-				// (varName is the whole list/array, not a single FileInfo/DirectoryInfo instance).
-				if (p.IsCollection && IsCollectionFilesystemConstraint(constraint))
-					continue;
-
-				switch (constraint)
-				{
-					case RangeConstraint r:
-						EmitRangeConstraintCheck(sb, r, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case TimeSpanRangeConstraint tsr:
-						EmitTimeSpanRangeConstraintCheck(sb, tsr, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case CollectionCountConstraint cc:
-						EmitCollectionCountConstraintCheck(sb, cc, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case StringLengthConstraint s:
-						EmitStringLengthConstraintCheck(sb, s, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case RegexConstraint rx:
-						EmitRegexConstraintCheck(sb, rx, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case AllowedValuesConstraint av:
-						EmitAllowedValuesConstraintCheck(sb, av, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case DeniedValuesConstraint dv:
-						EmitDeniedValuesConstraintCheck(sb, dv, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case EmailConstraint:
-						EmitEmailConstraintCheck(sb, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case UrlConstraint:
-						EmitUrlConstraintCheck(sb, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case UriSchemeConstraint us:
-						EmitUriSchemeConstraintCheck(sb, us, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case RejectSymbolicLinksConstraint:
-						EmitRejectSymbolicLinksConstraintCheck(sb, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case ExistingPathConstraint:
-						EmitExistingPathConstraintCheck(sb, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case NonExistingPathConstraint:
-						EmitNonExistingPathConstraintCheck(sb, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-					case FileExtensionsConstraint fe:
-						EmitFileExtensionsConstraintCheck(sb, fe, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
-						break;
-				}
+				case RangeConstraint r:
+					EmitRangeConstraintCheck(w, t, r);
+					break;
+				case TimeSpanRangeConstraint tsr:
+					EmitTimeSpanRangeConstraintCheck(w, t, tsr);
+					break;
+				case CollectionCountConstraint cc:
+					EmitCollectionCountConstraintCheck(w, t, cc);
+					break;
+				case StringLengthConstraint s:
+					EmitStringLengthConstraintCheck(w, t, s);
+					break;
+				case RegexConstraint rx:
+					EmitRegexConstraintCheck(w, t, rx);
+					break;
+				case AllowedValuesConstraint av:
+					EmitAllowedValuesConstraintCheck(w, t, av);
+					break;
+				case DeniedValuesConstraint dv:
+					EmitDeniedValuesConstraintCheck(w, t, dv);
+					break;
+				case EmailConstraint:
+					EmitEmailConstraintCheck(w, t);
+					break;
+				case UrlConstraint:
+					EmitUrlConstraintCheck(w, t);
+					break;
+				case UriSchemeConstraint us:
+					EmitUriSchemeConstraintCheck(w, t, us);
+					break;
+				case RejectSymbolicLinksConstraint:
+					EmitRejectSymbolicLinksConstraintCheck(w, t);
+					break;
+				case ExistingPathConstraint:
+					EmitExistingPathConstraintCheck(w, t);
+					break;
+				case NonExistingPathConstraint:
+					EmitNonExistingPathConstraintCheck(w, t);
+					break;
+				case FileExtensionsConstraint fe:
+					EmitFileExtensionsConstraintCheck(w, t, fe);
+					break;
 			}
 		}
 	}
 
-	private static void EmitRangeConstraintCheck(
-		StringBuilder sb,
-		RangeConstraint r,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
+	/// <summary><c>Console.Error.WriteLine("Error: --name: <paramref name="message"/>");</c>, the message already escaped.</summary>
+	private static string FlagErrorLine(ValidationTarget t, string message) => ErrorLine($"Error: --{Escape(t.CliName)}: {message}");
+
+	/// <summary>
+	/// Whether a check reads a value that may be unset: a nullable value type is read through <c>.Value</c> after a
+	/// <c>.HasValue</c> guard, and an unset value passes.
+	/// </summary>
+	private static bool IsNullableValueTypeCheck(ParameterModel p) =>
+		!p.IsRequired && p.Special == BoolSpecialKind.None && p.ScalarKind == CliScalarKind.Primitive && p.TypeName.EndsWith("?", StringComparison.Ordinal);
+
+	/// <summary>Rejects a value below <paramref name="min"/> or above <paramref name="max"/>.</summary>
+	private static void EmitOutsideRangeCheck(CodeWriter w, ValidationTarget t, string min, string max, string errorStatement)
 	{
-		var isNullable = !p.IsRequired;
-		var isNullableValueType = isNullable && p.Special == BoolSpecialKind.None && p.ScalarKind == CliScalarKind.Primitive && p.TypeName !=
-			"string" && p.TypeName.EndsWith("?", StringComparison.Ordinal);
-		var guard = isNullableValueType ? $"{varName}.HasValue && (" : "";
-		var closeGuard = isNullableValueType ? ")" : "";
-		var access = isNullableValueType ? $"{varName}.Value" : varName;
-		sb.AppendLine($"\t\t\tif ({guard}{access} < {r.MinLiteral} || {access} > {r.MaxLiteral}{closeGuard})");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine(
-			$"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: value must be between {Escape(r.MinLiteral.Trim('"'))} and {Escape(r.MaxLiteral.Trim('"'))}.\");"
-		);
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
+		var condition = IsNullableValueTypeCheck(t.P)
+			? $"{t.VarName}.HasValue && ({t.VarName}.Value < {min} || {t.VarName}.Value > {max})"
+			: $"{t.VarName} < {min} || {t.VarName} > {max}";
+		EmitValidationFailure(w, t, condition, errorStatement);
 	}
 
-	private static void EmitTimeSpanRangeConstraintCheck(
-		StringBuilder sb,
-		TimeSpanRangeConstraint tsr,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
+	private static string RangeError(ValidationTarget t, string minLiteral, string maxLiteral) =>
+		FlagErrorLine(t, $"value must be between {Escape(minLiteral.Trim('"'))} and {Escape(maxLiteral.Trim('"'))}.");
+
+	/// <summary>
+	/// For a reference type: <c>value != null &amp;&amp; </c> when it may be unset, and how the check reads it. <paramref name="bangRequired"/>
+	/// puts <c>!</c> on a required value (a string, so the condition adds no null path the compiler would flag at the
+	/// handler call); otherwise the <c>!</c> goes on an optional value, which the guard has already checked.
+	/// </summary>
+	private static (string NullGuard, string Access) ReferenceCheckAccess(ValidationTarget t, bool bangRequired) =>
+		t.P.IsRequired ? ("", bangRequired ? t.VarName + "!" : t.VarName) : ($"{t.VarName} != null && ", bangRequired ? t.VarName : t.VarName + "!");
+
+	private static void EmitRangeConstraintCheck(CodeWriter w, ValidationTarget t, RangeConstraint r) =>
+		EmitOutsideRangeCheck(w, t, r.MinLiteral, r.MaxLiteral, RangeError(t, r.MinLiteral, r.MaxLiteral));
+
+	private static void EmitTimeSpanRangeConstraintCheck(CodeWriter w, ValidationTarget t, TimeSpanRangeConstraint tsr)
 	{
-		var isNullable = !p.IsRequired;
-		var isNullableValueType = isNullable && p.Special == BoolSpecialKind.None && p.ScalarKind == CliScalarKind.Primitive && p.TypeName !=
-			"string" && p.TypeName.EndsWith("?", StringComparison.Ordinal);
-		var tsMin = "__tsRangeMin_" + varName;
-		var tsMax = "__tsRangeMax_" + varName;
-		sb.AppendLine(
-			$"\t\t\tif (!global::Nullean.Argh.ArghTimeSpan.TryParse({tsr.MinLiteral}, out var {tsMin}) || !global::Nullean.Argh.ArghTimeSpan.TryParse({tsr.MaxLiteral}, out var {tsMax}))"
+		var tsMin = "__tsRangeMin_" + t.VarName;
+		var tsMax = "__tsRangeMax_" + t.VarName;
+		EmitValidationFailure(
+			w,
+			t,
+			$"!global::Nullean.Argh.ArghTimeSpan.TryParse({tsr.MinLiteral}, out var {tsMin}) || !global::Nullean.Argh.ArghTimeSpan.TryParse({tsr.MaxLiteral}, out var {tsMax})",
+			FlagErrorLine(t, "invalid TimeSpanRange bounds.")
 		);
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: invalid TimeSpanRange bounds.\");");
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
-		var guard = isNullableValueType ? $"{varName}.HasValue && (" : "";
-		var closeGuard = isNullableValueType ? ")" : "";
-		var access = isNullableValueType ? $"{varName}.Value" : varName;
-		sb.AppendLine($"\t\t\tif ({guard}{access} < {tsMin} || {access} > {tsMax}{closeGuard})");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine(
-			$"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: value must be between {Escape(tsr.MinLiteral.Trim('"'))} and {Escape(tsr.MaxLiteral.Trim('"'))}.\");"
-		);
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
+		EmitOutsideRangeCheck(w, t, tsMin, tsMax, RangeError(t, tsr.MinLiteral, tsr.MaxLiteral));
 	}
 
-	private static void EmitCollectionCountConstraintCheck(
-		StringBuilder sb,
-		CollectionCountConstraint cc,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
+	/// <summary>The condition and message for a minimum and/or maximum on a length or count.</summary>
+	private static (string Condition, string Message) LengthLimit(string length, int? min, int? max, string? guard, string units)
 	{
+		if (min.HasValue && max.HasValue)
+			return (guard is null
+				? $"{length} < {min} || {length} > {max}"
+				: $"{guard}({length} < {min} || {length} > {max})", $"between {min} and {max}{units}.");
+		if (min.HasValue)
+			return ($"{guard}{length} < {min}", $"at least {min}{units}.");
+		return ($"{guard}{length} > {max}", $"at most {max}{units}.");
+	}
+
+	private static void EmitCollectionCountConstraintCheck(CodeWriter w, ValidationTarget t, CollectionCountConstraint cc)
+	{
+		var p = t.P;
 		// IEnumerable<T> has no Count member; the value is a List<T> built by the parser, but Enumerable.Count is the honest way to ask.
 		var lenExpr = p.CollectionTargetIsArray || p.CollectionTargetIsImmutableArray
-			? $"{varName}.Length"
-			: p.CollectionTargetIsEnumerable ? $"global::System.Linq.Enumerable.Count({varName})" : $"{varName}.Count";
-		var nullGuard = !p.IsRequired && p.DeclaredNullableAnnotated ? $"{varName} != null && " : "";
-		string ccCond;
-		string ccMsg;
-		if (cc.Min.HasValue && cc.Max.HasValue)
-		{
-			ccCond = $"{nullGuard}({lenExpr} < {cc.Min} || {lenExpr} > {cc.Max})";
-			ccMsg = $"must have between {cc.Min} and {cc.Max} items.";
-		}
-		else if (cc.Min.HasValue)
-		{
-			ccCond = $"{nullGuard}{lenExpr} < {cc.Min}";
-			ccMsg = $"must have at least {cc.Min} items.";
-		}
-		else
-		{
-			ccCond = $"{nullGuard}{lenExpr} > {cc.Max}";
-			ccMsg = $"must have at most {cc.Max} items.";
-		}
-		var ccPrefix = p.Kind == ParameterKind.Positional ? $"<{Escape(cliName)}>" : $"--{Escape(cliName)}";
-		sb.AppendLine($"\t\t\tif ({ccCond})");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: {ccPrefix}: {Escape(ccMsg)}\");");
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
+			? $"{t.VarName}.Length"
+			: p.CollectionTargetIsEnumerable ? $"global::System.Linq.Enumerable.Count({t.VarName})" : $"{t.VarName}.Count";
+		var nullGuard = !p.IsRequired && p.DeclaredNullableAnnotated ? $"{t.VarName} != null && " : "";
+		var (condition, limit) = LengthLimit(lenExpr, cc.Min, cc.Max, nullGuard, " items");
+		var prefix = p.Kind == ParameterKind.Positional ? $"<{Escape(t.CliName)}>" : $"--{Escape(t.CliName)}";
+		EmitValidationFailure(w, t, condition, ErrorLine($"Error: {prefix}: {Escape("must have " + limit)}"));
 	}
 
-	private static void EmitStringLengthConstraintCheck(
-		StringBuilder sb,
-		StringLengthConstraint s,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
+	private static void EmitStringLengthConstraintCheck(CodeWriter w, ValidationTarget t, StringLengthConstraint s)
 	{
-		var isNullable = !p.IsRequired;
 		// For required non-nullable strings: access with ! to avoid introducing a null-path
 		// in the condition (which would cause CS8604 at the handler call site).
 		// For optional strings: wrap with a null guard.
-		var sv = isNullable ? varName : varName + "!";
-		var nullPrefix = isNullable ? $"{varName} != null && " : "";
-		string cond;
-		string msg;
-		if (s.Min.HasValue && s.Max.HasValue)
-		{
-			cond = $"{nullPrefix}({sv}.Length < {s.Min} || {sv}.Length > {s.Max})";
-			msg = $"value must be between {s.Min} and {s.Max} characters.";
-		}
-		else if (s.Min.HasValue)
-		{
-			cond = $"{nullPrefix}{sv}.Length < {s.Min}";
-			msg = $"value must be at least {s.Min} characters.";
-		}
-		else
-		{
-			cond = $"{nullPrefix}{sv}.Length > {s.Max}";
-			msg = $"value must be at most {s.Max} characters.";
-		}
-		sb.AppendLine($"\t\t\tif ({cond})");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: {Escape(msg)}\");");
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
+		var (nullGuard, sv) = ReferenceCheckAccess(t, bangRequired: true);
+		var (condition, limit) = LengthLimit($"{sv}.Length", s.Min, s.Max, nullGuard, " characters");
+		EmitValidationFailure(w, t, condition, FlagErrorLine(t, Escape("value must be " + limit)));
 	}
 
-	private static void EmitRegexConstraintCheck(
-		StringBuilder sb,
-		RegexConstraint rx,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
+	private static void EmitRegexConstraintCheck(CodeWriter w, ValidationTarget t, RegexConstraint rx)
 	{
-		var isNullable = !p.IsRequired;
-		var rv = isNullable ? varName : varName + "!";
-		var cond = isNullable
-			? $"{varName} != null && !global::System.Text.RegularExpressions.Regex.IsMatch({rv}, @\"{EscapeVerbatimString(rx.Pattern)}\")"
-			: $"!global::System.Text.RegularExpressions.Regex.IsMatch({rv}, @\"{EscapeVerbatimString(rx.Pattern)}\")";
-		sb.AppendLine($"\t\t\tif ({cond})");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: value does not match required pattern {Escape(rx.Pattern)}.\");");
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
-	}
-
-	private static void EmitAllowedValuesConstraintCheck(
-		StringBuilder sb,
-		AllowedValuesConstraint av,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
-	{
-		var isNullable = !p.IsRequired;
-		var isNullableValueType = isNullable && p.Special == BoolSpecialKind.None && p.ScalarKind == CliScalarKind.Primitive && p.TypeName !=
-			"string" && p.TypeName.EndsWith("?", StringComparison.Ordinal);
-		var isStringType = p.TypeName == "string";
-		string cond;
-		if (isStringType)
-		{
-			var avv = isNullable ? varName : varName + "!";
-			var checks = av.Values.Select(v => $"!string.Equals({avv}, {v}, global::System.StringComparison.Ordinal)").ToList();
-			var nullGuard = isNullable ? $"{varName} != null && " : "";
-			cond = $"{nullGuard}({string.Join(" && ", checks)})";
-		}
-		else
-		{
-			var checks = av.Values.Select(v => $"{varName} != {v}").ToList();
-			var nullGuard = isNullableValueType ? $"{varName}.HasValue && " : "";
-			var access = isNullableValueType ? $"{varName}.Value" : varName;
-			cond = $"{nullGuard}({string.Join(" && ", checks.Select(c => c.Replace(varName, access)))})";
-		}
-		var displayVals = string.Join(", ", av.Values.Select(v => v.Trim('"')));
-		sb.AppendLine($"\t\t\tif ({cond})");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: value must be one of: {Escape(displayVals)}.\");");
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
-	}
-
-	private static void EmitDeniedValuesConstraintCheck(
-		StringBuilder sb,
-		DeniedValuesConstraint dv,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
-	{
-		var isNullable = !p.IsRequired;
-		var isNullableValueType = isNullable && p.Special == BoolSpecialKind.None && p.ScalarKind == CliScalarKind.Primitive && p.TypeName !=
-			"string" && p.TypeName.EndsWith("?", StringComparison.Ordinal);
-		var isStringType = p.TypeName == "string";
-		string cond;
-		if (isStringType)
-		{
-			var dvv = isNullable ? varName : varName + "!";
-			var checks = dv.Values.Select(v => $"string.Equals({dvv}, {v}, global::System.StringComparison.Ordinal)").ToList();
-			var nullGuard = isNullable ? $"{varName} != null && " : "";
-			cond = $"{nullGuard}({string.Join(" || ", checks)})";
-		}
-		else
-		{
-			var checks = dv.Values.Select(v => $"{varName} == {v}").ToList();
-			var nullGuard = isNullableValueType ? $"{varName}.HasValue && " : "";
-			var access = isNullableValueType ? $"{varName}.Value" : varName;
-			cond = $"{nullGuard}({string.Join(" || ", checks.Select(c => c.Replace(varName, access)))})";
-		}
-		var displayVals = string.Join(", ", dv.Values.Select(v => v.Trim('"')));
-		sb.AppendLine($"\t\t\tif ({cond})");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: value must not be: {Escape(displayVals)}.\");");
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
-	}
-
-	private static void EmitEmailConstraintCheck(
-		StringBuilder sb,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
-	{
-		var isNullable = !p.IsRequired;
-		// Simple email check: at least one char, @, at least one char (DataAnnotations-compatible)
-		var ev = isNullable ? varName : varName + "!";
-		var cond = isNullable
-			? $"{varName} != null && ({ev}.IndexOf('@') < 1 || {ev}.IndexOf('@') == {ev}.Length - 1)"
-			: $"({ev}.IndexOf('@') < 1 || {ev}.IndexOf('@') == {ev}.Length - 1)";
-		sb.AppendLine($"\t\t\tif ({cond})");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: value is not a valid email address.\");");
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
-	}
-
-	private static void EmitUrlConstraintCheck(
-		StringBuilder sb,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
-	{
-		var isNullable = !p.IsRequired;
-		// Validates absolute URL with http, https, or ftp scheme
-		sb.AppendLine($"\t\t\tif ({(isNullable ? $"{varName} != null && " : "")}!");
-		sb.AppendLine($"\t\t\t\t(global::System.Uri.TryCreate({varName}, global::System.UriKind.Absolute, out var __urlCheck_{varName}) &&");
-		sb.AppendLine(
-			$"\t\t\t\t (__urlCheck_{varName}.Scheme == \"http\" || __urlCheck_{varName}.Scheme == \"https\" || __urlCheck_{varName}.Scheme == \"ftp\")))"
+		var (nullGuard, rv) = ReferenceCheckAccess(t, bangRequired: true);
+		EmitValidationFailure(
+			w,
+			t,
+			$"{nullGuard}!global::System.Text.RegularExpressions.Regex.IsMatch({rv}, @\"{EscapeVerbatimString(rx.Pattern)}\")",
+			FlagErrorLine(t, $"value does not match required pattern {Escape(rx.Pattern)}.")
 		);
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: value is not a valid URL.\");");
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
 	}
 
-	private static void EmitUriSchemeConstraintCheck(
-		StringBuilder sb,
-		UriSchemeConstraint us,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
+	/// <summary>
+	/// The condition that <paramref name="t"/>'s value is (or, with <paramref name="negate"/>, isn't) one of
+	/// <paramref name="values"/>: ordinal for strings, <c>==</c> or <c>!=</c> otherwise.
+	/// </summary>
+	private static string MembershipCondition(ValidationTarget t, IEnumerable<string> values, bool negate)
 	{
-		var isNullable = !p.IsRequired;
+		var join = negate ? " && " : " || ";
+		if (t.P.TypeName == "string")
+		{
+			var (nullGuard, access) = ReferenceCheckAccess(t, bangRequired: true);
+			return $"{nullGuard}({string.Join(join, values.Select(v => $"{(negate ? "!" : "")}string.Equals({access}, {v}, global::System.StringComparison.Ordinal)"))})";
+		}
+
+		var isNullableValueType = IsNullableValueTypeCheck(t.P);
+		var guard = isNullableValueType ? $"{t.VarName}.HasValue && " : "";
+		var valueAccess = isNullableValueType ? $"{t.VarName}.Value" : t.VarName;
+		return $"{guard}({string.Join(join, values.Select(v => $"{valueAccess} {(negate ? "!=" : "==")} {v}"))})";
+	}
+
+	private static void EmitAllowedValuesConstraintCheck(CodeWriter w, ValidationTarget t, AllowedValuesConstraint av) =>
+		EmitValidationFailure(w, t, MembershipCondition(t, av.Values, negate: true), FlagErrorLine(t, $"value must be one of: {MembershipDisplay(av.Values)}."));
+
+	private static string MembershipDisplay(IEnumerable<string> values) => Escape(string.Join(", ", values.Select(static v => v.Trim('"'))));
+
+	private static void EmitDeniedValuesConstraintCheck(CodeWriter w, ValidationTarget t, DeniedValuesConstraint dv) =>
+		EmitValidationFailure(w, t, MembershipCondition(t, dv.Values, negate: false), FlagErrorLine(t, $"value must not be: {MembershipDisplay(dv.Values)}."));
+
+	private static void EmitEmailConstraintCheck(CodeWriter w, ValidationTarget t)
+	{
+		// Simple email check: at least one char, @, at least one char (DataAnnotations-compatible)
+		var (nullGuard, ev) = ReferenceCheckAccess(t, bangRequired: true);
+		EmitValidationFailure(
+			w,
+			t,
+			$"{nullGuard}({ev}.IndexOf('@') < 1 || {ev}.IndexOf('@') == {ev}.Length - 1)",
+			FlagErrorLine(t, "value is not a valid email address.")
+		);
+	}
+
+	private static void EmitUrlConstraintCheck(CodeWriter w, ValidationTarget t)
+	{
+		// Validates absolute URL with http, https, or ftp scheme
+		var v = t.VarName;
+		var nullGuard = t.P.IsRequired ? "" : $"{v} != null && ";
+		var check = CodeWriter.IndentLines(
+			$"(global::System.Uri.TryCreate({v}, global::System.UriKind.Absolute, out var __urlCheck_{v}) &&\n" +
+				$" (__urlCheck_{v}.Scheme == \"http\" || __urlCheck_{v}.Scheme == \"https\" || __urlCheck_{v}.Scheme == \"ftp\"))"
+		);
+		EmitValidationFailure(w, t, $"{nullGuard}!\n{check}", FlagErrorLine(t, "value is not a valid URL."));
+	}
+
+	private static void EmitUriSchemeConstraintCheck(CodeWriter w, ValidationTarget t, UriSchemeConstraint us)
+	{
 		// varName is a Uri? or Uri instance (already parsed)
-		var access = isNullable ? $"{varName}!" : varName;
-		var schemeChecks = us.Schemes.Select(s => $"{access}.Scheme == \"{Escape(s)}\"").ToList();
-		var nullGuard = isNullable ? $"{varName} != null && " : "";
-		var displaySchemes = string.Join(", ", us.Schemes);
-		sb.AppendLine($"\t\t\tif ({nullGuard}(!{access}.IsAbsoluteUri || !({string.Join(" || ", schemeChecks)})))");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: URI scheme must be one of: {Escape(displaySchemes)}.\");");
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
+		var (nullGuard, access) = ReferenceCheckAccess(t, bangRequired: false);
+		var schemeChecks = us.Schemes.Select(s => $"{access}.Scheme == {Quote(s)}");
+		EmitValidationFailure(
+			w,
+			t,
+			$"{nullGuard}(!{access}.IsAbsoluteUri || !({string.Join(" || ", schemeChecks)}))",
+			FlagErrorLine(t, $"URI scheme must be one of: {Escape(string.Join(", ", us.Schemes))}.")
+		);
 	}
 
-	private static void EmitRejectSymbolicLinksConstraintCheck(
-		StringBuilder sb,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
+	private static void EmitRejectSymbolicLinksConstraintCheck(CodeWriter w, ValidationTarget t)
 	{
-		var isNullable = !p.IsRequired;
-		var access = isNullable ? $"{varName}!" : varName;
-		var nullGuard = isNullable ? $"{varName} != null && " : "";
-		sb.AppendLine($"\t\t\tif ({nullGuard}global::Nullean.Argh.ArghIO.PathIsSymbolicOrReparsePoint({access}.FullName))");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: path must not be a symbolic link or reparse point.\");");
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
+		var (nullGuard, access) = ReferenceCheckAccess(t, bangRequired: false);
+		EmitValidationFailure(
+			w,
+			t,
+			$"{nullGuard}global::Nullean.Argh.ArghIO.PathIsSymbolicOrReparsePoint({access}.FullName)",
+			FlagErrorLine(t, "path must not be a symbolic link or reparse point.")
+		);
 	}
 
-	private static void EmitExistingPathConstraintCheck(
-		StringBuilder sb,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
+	/// <summary>The condition that an existing path of <paramref name="kind"/> isn't there, and what to say about it.</summary>
+	private static (string Condition, string Message) PathMissing(CliScalarKind? kind, string info) => kind switch
 	{
-		var isNullable = !p.IsRequired;
-		var access = isNullable ? $"{varName}!" : varName;
-		var nullGuard = isNullable ? $"{varName} != null && " : "";
-		if (p.ScalarKind == CliScalarKind.FileSystemInfo)
-		{
-			sb.AppendLine(
-				$"\t\t\tif ({nullGuard}!(global::System.IO.File.Exists({access}.FullName) || global::System.IO.Directory.Exists({access}.FullName)))"
-			);
-			sb.AppendLine("\t\t\t{");
-			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: path does not exist.\");");
-			EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-			sb.AppendLine($"\t\t\t\t{failureExit};");
-			sb.AppendLine("\t\t\t}");
-		}
-		else if (p.ScalarKind == CliScalarKind.FileInfo)
-		{
-			sb.AppendLine($"\t\t\tif ({nullGuard}!global::System.IO.File.Exists({access}.FullName))");
-			sb.AppendLine("\t\t\t{");
-			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: file does not exist.\");");
-			EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-			sb.AppendLine($"\t\t\t\t{failureExit};");
-			sb.AppendLine("\t\t\t}");
-		}
-		else
-		{
-			sb.AppendLine($"\t\t\tif ({nullGuard}!global::System.IO.Directory.Exists({access}.FullName))");
-			sb.AppendLine("\t\t\t{");
-			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: directory does not exist.\");");
-			EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-			sb.AppendLine($"\t\t\t\t{failureExit};");
-			sb.AppendLine("\t\t\t}");
-		}
+		CliScalarKind.FileSystemInfo =>
+			($"!(global::System.IO.File.Exists({info}.FullName) || global::System.IO.Directory.Exists({info}.FullName))", "path does not exist."),
+		CliScalarKind.DirectoryInfo => ($"!global::System.IO.Directory.Exists({info}.FullName)", "directory does not exist."),
+		_ => ($"!global::System.IO.File.Exists({info}.FullName)", "file does not exist.")
+	};
+
+	private static void EmitExistingPathConstraintCheck(CodeWriter w, ValidationTarget t)
+	{
+		var (nullGuard, access) = ReferenceCheckAccess(t, bangRequired: false);
+		var (missing, message) = PathMissing(t.P.ScalarKind, access);
+		EmitValidationFailure(w, t, nullGuard + missing, FlagErrorLine(t, message));
 	}
 
-	private static void EmitNonExistingPathConstraintCheck(
-		StringBuilder sb,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
+	private static void EmitNonExistingPathConstraintCheck(CodeWriter w, ValidationTarget t)
 	{
-		var isNullable = !p.IsRequired;
-		var access = isNullable ? $"{varName}!" : varName;
-		var nullGuard = isNullable ? $"{varName} != null && " : "";
-		sb.AppendLine($"\t\t\tif ({nullGuard}(global::System.IO.File.Exists({access}.FullName) || global::System.IO.Directory.Exists({access}.FullName)))");
-		sb.AppendLine("\t\t\t{");
-		if (p.ScalarKind == CliScalarKind.FileInfo)
-			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: path already exists or is occupied by a directory.\");");
-		else if (p.ScalarKind == CliScalarKind.FileSystemInfo)
-			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: path already exists.\");");
-		else
-			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: path already exists.\");");
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
+		var (nullGuard, access) = ReferenceCheckAccess(t, bangRequired: false);
+		EmitValidationFailure(
+			w,
+			t,
+			$"{nullGuard}(global::System.IO.File.Exists({access}.FullName) || global::System.IO.Directory.Exists({access}.FullName))",
+			FlagErrorLine(t, t.P.ScalarKind == CliScalarKind.FileInfo ? "path already exists or is occupied by a directory." : "path already exists.")
+		);
 	}
 
-	private static void EmitFileExtensionsConstraintCheck(
-		StringBuilder sb,
-		FileExtensionsConstraint fe,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
-	{
-		var isNullable = !p.IsRequired;
-		// varName is a FileInfo? or FileInfo instance
-		var access = isNullable ? $"{varName}!" : varName;
-		var extChecks = fe
-			.Extensions
-			.Select(
+	/// <summary>The condition that a file's extension is none of <paramref name="extensions"/>, ignoring case.</summary>
+	private static string FileExtensionMismatch(string fileExpr, IEnumerable<string> extensions) =>
+		string.Join(
+			" && ",
+			extensions.Select(
 				ext =>
-					$"!string.Equals(global::System.IO.Path.GetExtension({access}.Name).TrimStart('.'), \"{Escape(ext)}\", global::System.StringComparison.OrdinalIgnoreCase)"
+					$"!string.Equals(global::System.IO.Path.GetExtension({fileExpr}.Name).TrimStart('.'), {Quote(ext)}, global::System.StringComparison.OrdinalIgnoreCase)"
 			)
-			.ToList();
-		var nullGuard = isNullable ? $"{varName} != null && " : "";
-		var displayExts = string.Join(", ", fe.Extensions);
-		sb.AppendLine($"\t\t\tif ({nullGuard}({string.Join(" && ", extChecks)}))");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: --{Escape(cliName)}: extension must be one of: {Escape(displayExts)}.\");");
-		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t}");
+		);
+
+	private static void EmitFileExtensionsConstraintCheck(CodeWriter w, ValidationTarget t, FileExtensionsConstraint fe)
+	{
+		// varName is a FileInfo? or FileInfo instance
+		var (nullGuard, access) = ReferenceCheckAccess(t, bangRequired: false);
+		EmitValidationFailure(
+			w,
+			t,
+			$"{nullGuard}({FileExtensionMismatch(access, fe.Extensions)})",
+			FlagErrorLine(t, $"extension must be one of: {Escape(string.Join(", ", fe.Extensions))}.")
+		);
 	}
 
 	private static bool IsGlobParameter(ParameterModel p) =>
@@ -1391,137 +958,106 @@ public sealed partial class CliParserGenerator
 	/// <c>[AllowEmpty]</c>, and applies the filesystem attributes and the match count to every match. Like the collection
 	/// filesystem validation, all failures are collected and printed together before exiting once.
 	/// </summary>
-	private static void EmitGlobValidation(
-		StringBuilder sb,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
+	private static void EmitGlobValidation(CodeWriter w, ValidationTarget t)
 	{
+		var p = t.P;
 		var local = Naming.SanitizeIdentifier(p.LocalVarName);
 		var failuresVar = "__gf_" + local;
 		var msgVar = "__gmsg_" + local;
 		var globVar = "__gg_" + local;
 		var matchesVar = "__gm_" + local;
 		var itemVar = "__gx_" + local;
-		var argToken = p.Kind == ParameterKind.Positional ? $"<{Escape(cliName)}>" : $"--{Escape(cliName)}";
+		var argToken = p.Kind == ParameterKind.Positional ? $"<{Escape(t.CliName)}>" : $"--{Escape(t.CliName)}";
 		var allowEmpty = p.Validations.Any(static c => c is GlobAllowEmptyConstraint);
 		// [MinLength] and [MaxLength] arrive as separate constraints; fold them into one range.
 		var countConstraints = p.Validations.OfType<GlobMatchCountConstraint>().ToList();
-		var count = countConstraints.Count == 0
-			? null
-			: new GlobMatchCountConstraint(
-				countConstraints.Where(static c => c.Min.HasValue).Select(static c => c.Min).DefaultIfEmpty(null).Max(),
-				countConstraints.Where(static c => c.Max.HasValue).Select(static c => c.Max).DefaultIfEmpty(null).Min()
-			);
+		var min = countConstraints.Max(static c => c.Min);
+		var max = countConstraints.Min(static c => c.Max);
 		var fsConstraints = p.Validations.Where(IsCollectionFilesystemConstraint).ToList();
-		const string outer = "\t\t\t";
 
-		sb.AppendLine($"{outer}var {failuresVar} = new List<string>();");
+		string AddFailure(string message) => $"{failuresVar}.Add({itemVar}.FullName + \": {message}\");";
 
-		string bodyIndent;
-		if (p.IsCollection)
+		void CheckMatch()
 		{
-			var guard = !p.IsRequired && p.DeclaredNullableAnnotated ? $"if ({varName} != null) " : "";
-			sb.AppendLine($"{outer}{guard}foreach (var {globVar} in {varName})");
-			sb.AppendLine($"{outer}{{");
-			bodyIndent = outer + "\t";
-		}
-		else
-		{
-			if (p.IsRequired)
-				sb.AppendLine($"{outer}{{");
-			else
-			{
-				sb.AppendLine($"{outer}if ({varName} != null)");
-				sb.AppendLine($"{outer}{{");
-			}
-
-			sb.AppendLine($"{outer}\tvar {globVar} = {varName}{(p.IsRequired ? "" : "!")};");
-			bodyIndent = outer + "\t";
-		}
-
-		sb.AppendLine($"{bodyIndent}var {matchesVar} = {globVar}.Matches;");
-		if (allowEmpty)
-			sb.AppendLine($"{bodyIndent}if ({matchesVar}.Count > 0)");
-		else
-		{
-			sb.AppendLine($"{bodyIndent}if ({matchesVar}.Count == 0)");
-			sb.AppendLine($"{bodyIndent}\t{failuresVar}.Add({globVar}.DescribeNoMatch());");
-			sb.AppendLine($"{bodyIndent}else");
-		}
-
-		sb.AppendLine($"{bodyIndent}{{");
-		var inner = bodyIndent + "\t";
-		if (count is not null && !p.IsCollection)
-		{
-			var wording = count.Min.HasValue && count.Max.HasValue
-				? $"between {count.Min} and {count.Max}"
-				: count.Min.HasValue ? $"at least {count.Min}" : $"at most {count.Max}";
-			var cond = count.Min.HasValue && count.Max.HasValue
-				? $"{matchesVar}.Count < {count.Min} || {matchesVar}.Count > {count.Max}"
-				: count.Min.HasValue ? $"{matchesVar}.Count < {count.Min}" : $"{matchesVar}.Count > {count.Max}";
-			sb.AppendLine($"{inner}if ({cond})");
-			sb.AppendLine(
-				$"{inner}\t{failuresVar}.Add(\"pattern '\" + {globVar}.Pattern + \"' produced \" + {matchesVar}.Count + \" match(es), expected {wording}.\");"
-			);
-		}
-
-		if (fsConstraints.Count > 0)
-		{
-			sb.AppendLine($"{inner}foreach (var {itemVar} in {matchesVar})");
-			sb.AppendLine($"{inner}{{");
-			var itemIndent = inner + "\t";
 			foreach (var c in fsConstraints)
 			{
 				switch (c)
 				{
 					case RejectSymbolicLinksConstraint:
-						sb.AppendLine($"{itemIndent}if (global::Nullean.Argh.ArghIO.PathIsSymbolicOrReparsePoint({itemVar}.FullName))");
-						sb.AppendLine($"{itemIndent}{{");
-						sb.AppendLine($"{itemIndent}\t{failuresVar}.Add({itemVar}.FullName + \": path must not be a symbolic link or reparse point.\");");
-						sb.AppendLine($"{itemIndent}\tcontinue;");
-						sb.AppendLine($"{itemIndent}}}");
+						using (w.If($"global::Nullean.Argh.ArghIO.PathIsSymbolicOrReparsePoint({itemVar}.FullName)"))
+						{
+							w.Line(AddFailure("path must not be a symbolic link or reparse point."));
+							w.Line("continue;");
+						}
+
 						break;
 					case ExistingPathConstraint:
-						sb.AppendLine($"{itemIndent}{itemVar}.Refresh();");
-						sb.AppendLine($"{itemIndent}if (!{itemVar}.Exists)");
-						sb.AppendLine($"{itemIndent}\t{failuresVar}.Add({itemVar}.FullName + \": path does not exist.\");");
+						w.Line($"{itemVar}.Refresh();");
+						w.If($"!{itemVar}.Exists", AddFailure("path does not exist."));
 						break;
 					case FileExtensionsConstraint fe:
-						{
-							var extChecks = fe
-								.Extensions
-								.Select(
-									ext =>
-										$"!string.Equals(global::System.IO.Path.GetExtension({itemVar}.Name).TrimStart('.'), \"{Escape(ext)}\", global::System.StringComparison.OrdinalIgnoreCase)"
-								)
-								.ToList();
-							sb.AppendLine($"{itemIndent}if ({string.Join(" && ", extChecks)})");
-							sb.AppendLine(
-								$"{itemIndent}\t{failuresVar}.Add({itemVar}.FullName + \": extension must be one of: {Escape(string.Join(", ", fe.Extensions))}.\");"
-							);
-							break;
-						}
+						w.If(
+							FileExtensionMismatch(itemVar, fe.Extensions),
+							AddFailure($"extension must be one of: {Escape(string.Join(", ", fe.Extensions))}.")
+						);
+						break;
 				}
 			}
-
-			sb.AppendLine($"{inner}}}");
 		}
 
-		sb.AppendLine($"{bodyIndent}}}");
-		sb.AppendLine($"{outer}}}");
+		void CheckGlob()
+		{
+			w.Line($"var {matchesVar} = {globVar}.Matches;");
+			if (!allowEmpty)
+				w.If($"{matchesVar}.Count == 0", $"{failuresVar}.Add({globVar}.DescribeNoMatch());");
 
-		sb.AppendLine($"{outer}if ({failuresVar}.Count > 0)");
-		sb.AppendLine($"{outer}{{");
-		sb.AppendLine($"{outer}\tforeach (var {msgVar} in {failuresVar})");
-		sb.AppendLine($"{outer}\t\tConsole.Error.WriteLine(\"Error: {argToken}: \" + {msgVar});");
-		EmitValidationErrorFooter(sb, p, cliName, outer + "\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"{outer}\t{failureExit};");
-		sb.AppendLine($"{outer}}}");
+			using (allowEmpty ? w.If($"{matchesVar}.Count > 0") : w.Else())
+			{
+				if ((min.HasValue || max.HasValue) && !p.IsCollection)
+				{
+					var (condition, limit) = LengthLimit($"{matchesVar}.Count", min, max, null, "");
+					w.If(
+						condition,
+						$"{failuresVar}.Add(\"pattern '\" + {globVar}.Pattern + \"' produced \" + {matchesVar}.Count + \" match(es), expected {limit}\");"
+					);
+				}
+
+				if (fsConstraints.Count > 0)
+				{
+					using (w.Foreach($"var {itemVar} in {matchesVar}"))
+						CheckMatch();
+				}
+			}
+		}
+
+		w.Line($"var {failuresVar} = new List<string>();");
+		if (p.IsCollection)
+		{
+			var guard = !p.IsRequired && p.DeclaredNullableAnnotated ? $"if ({t.VarName} != null) " : "";
+			using (w.Block($"{guard}foreach (var {globVar} in {t.VarName})"))
+				CheckGlob();
+		}
+		else
+		{
+			using (p.IsRequired ? w.Block() : w.If($"{t.VarName} != null"))
+			{
+				w.Line($"var {globVar} = {t.VarName}{(p.IsRequired ? "" : "!")};");
+				CheckGlob();
+			}
+		}
+
+		EmitCollectedFailures(w, t, failuresVar, msgVar, argToken);
+	}
+
+	/// <summary>Prints every collected failure, then the footer, and leaves.</summary>
+	private static void EmitCollectedFailures(CodeWriter w, ValidationTarget t, string failuresVar, string msgVar, string argToken)
+	{
+		using (w.If($"{failuresVar}.Count > 0"))
+		{
+			w.Foreach($"var {msgVar} in {failuresVar}", $"Console.Error.WriteLine(\"Error: {argToken}: \" + {msgVar});");
+			EmitValidationErrorFooter(w, t);
+			w.Line(t.FailureExit + ";");
+		}
 	}
 
 	private static bool IsCollectionFilesystemConstraint(ValidationConstraint c) =>
@@ -1535,182 +1071,97 @@ public sealed partial class CliParserGenerator
 	/// element and collects every failing item before printing one error block and exiting once, so a user
 	/// passing e.g. five files with two missing sees both, not just the first.
 	/// </summary>
-	private static void EmitCollectionFilesystemValidation(
-		StringBuilder sb,
-		ParameterModel p,
-		string cliName,
-		string varName,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? runHint
-	)
+	private static void EmitCollectionFilesystemValidation(CodeWriter w, ValidationTarget t)
 	{
-		if (p.Validations.IsDefaultOrEmpty)
-			return;
+		var p = t.P;
 		var fsConstraints = p.Validations.Where(IsCollectionFilesystemConstraint).ToList();
 		if (fsConstraints.Count == 0)
 			return;
 
-		var isDir = p.ElementScalarKind == CliScalarKind.DirectoryInfo;
-		var isAny = p.ElementScalarKind == CliScalarKind.FileSystemInfo;
 		var failuresVar = "__fsFailures_" + p.LocalVarName;
 		var itemVar = "__fsItem_" + p.LocalVarName;
 		var msgVar = "__fsMsg_" + p.LocalVarName;
-		var argToken = p.Kind == ParameterKind.Positional ? $"<{Escape(cliName)}>" : $"--{Escape(cliName)}";
-		var nullGuard = !p.IsRequired && p.DeclaredNullableAnnotated;
-		const string outerIndent = "\t\t\t";
-		var loopIndent = nullGuard ? outerIndent + "\t" : outerIndent;
-		var bodyIndent = loopIndent + "\t";
+		var argToken = p.Kind == ParameterKind.Positional ? $"<{Escape(t.CliName)}>" : $"--{Escape(t.CliName)}";
 
-		sb.AppendLine($"{outerIndent}var {failuresVar} = new List<string>();");
-		if (nullGuard)
+		string AddFailure(string message) => $"{failuresVar}.Add({itemVar}.FullName + \": {message}\");";
+
+		void CheckItems()
 		{
-			sb.AppendLine($"{outerIndent}if ({varName} != null)");
-			sb.AppendLine($"{outerIndent}{{");
-		}
-
-		sb.AppendLine($"{loopIndent}foreach (var {itemVar} in {varName})");
-		sb.AppendLine($"{loopIndent}{{");
-
-		foreach (var c in fsConstraints)
-		{
-			switch (c)
+			using (w.Foreach($"var {itemVar} in {t.VarName}"))
 			{
-				case RejectSymbolicLinksConstraint:
-					// Runs before existence/extension checks; a rejected symlink skips further checks for that item.
-					sb.AppendLine($"{bodyIndent}if (global::Nullean.Argh.ArghIO.PathIsSymbolicOrReparsePoint({itemVar}.FullName))");
-					sb.AppendLine($"{bodyIndent}{{");
-					sb.AppendLine($"{bodyIndent}\t{failuresVar}.Add({itemVar}.FullName + \": path must not be a symbolic link or reparse point.\");");
-					sb.AppendLine($"{bodyIndent}\tcontinue;");
-					sb.AppendLine($"{bodyIndent}}}");
-					break;
-				case ExistingPathConstraint:
-					if (isAny)
+				foreach (var c in fsConstraints)
+				{
+					switch (c)
 					{
-						sb.AppendLine(
-							$"{bodyIndent}if (!(global::System.IO.File.Exists({itemVar}.FullName) || global::System.IO.Directory.Exists({itemVar}.FullName)))"
-						);
-						sb.AppendLine($"{bodyIndent}\t{failuresVar}.Add({itemVar}.FullName + \": path does not exist.\");");
+						case RejectSymbolicLinksConstraint:
+							// Runs before existence/extension checks; a rejected symlink skips further checks for that item.
+							using (w.If($"global::Nullean.Argh.ArghIO.PathIsSymbolicOrReparsePoint({itemVar}.FullName)"))
+							{
+								w.Line(AddFailure("path must not be a symbolic link or reparse point."));
+								w.Line("continue;");
+							}
+
+							break;
+						case ExistingPathConstraint:
+							var (missing, message) = PathMissing(p.ElementScalarKind, itemVar);
+							w.If(missing, AddFailure(message));
+							break;
+						case NonExistingPathConstraint:
+							w.If(
+								$"global::System.IO.File.Exists({itemVar}.FullName) || global::System.IO.Directory.Exists({itemVar}.FullName)",
+								AddFailure("path already exists.")
+							);
+							break;
+						case FileExtensionsConstraint fe:
+							w.If(
+								FileExtensionMismatch(itemVar, fe.Extensions),
+								AddFailure($"extension must be one of: {Escape(string.Join(", ", fe.Extensions))}.")
+							);
+							break;
 					}
-					else if (isDir)
-					{
-						sb.AppendLine($"{bodyIndent}if (!global::System.IO.Directory.Exists({itemVar}.FullName))");
-						sb.AppendLine($"{bodyIndent}\t{failuresVar}.Add({itemVar}.FullName + \": directory does not exist.\");");
-					}
-					else
-					{
-						sb.AppendLine($"{bodyIndent}if (!global::System.IO.File.Exists({itemVar}.FullName))");
-						sb.AppendLine($"{bodyIndent}\t{failuresVar}.Add({itemVar}.FullName + \": file does not exist.\");");
-					}
-					break;
-				case NonExistingPathConstraint:
-					sb.AppendLine(
-						$"{bodyIndent}if (global::System.IO.File.Exists({itemVar}.FullName) || global::System.IO.Directory.Exists({itemVar}.FullName))"
-					);
-					sb.AppendLine($"{bodyIndent}\t{failuresVar}.Add({itemVar}.FullName + \": path already exists.\");");
-					break;
-				case FileExtensionsConstraint fe:
-					{
-						var extChecks = fe
-							.Extensions
-							.Select(
-								ext =>
-									$"!string.Equals(global::System.IO.Path.GetExtension({itemVar}.Name).TrimStart('.'), \"{Escape(ext)}\", global::System.StringComparison.OrdinalIgnoreCase)"
-							)
-							.ToList();
-						var displayExts = string.Join(", ", fe.Extensions);
-						sb.AppendLine($"{bodyIndent}if ({string.Join(" && ", extChecks)})");
-						sb.AppendLine($"{bodyIndent}\t{failuresVar}.Add({itemVar}.FullName + \": extension must be one of: {Escape(displayExts)}.\");");
-						break;
-					}
+				}
 			}
 		}
 
-		sb.AppendLine($"{loopIndent}}}");
-		if (nullGuard)
-			sb.AppendLine($"{outerIndent}}}");
+		w.Line($"var {failuresVar} = new List<string>();");
+		if (!p.IsRequired && p.DeclaredNullableAnnotated)
+		{
+			using (w.If($"{t.VarName} != null"))
+				CheckItems();
+		}
+		else
+			CheckItems();
 
-		sb.AppendLine($"{outerIndent}if ({failuresVar}.Count > 0)");
-		sb.AppendLine($"{outerIndent}{{");
-		sb.AppendLine($"{outerIndent}\tforeach (var {msgVar} in {failuresVar})");
-		sb.AppendLine($"{outerIndent}\t\tConsole.Error.WriteLine(\"Error: {argToken}: \" + {msgVar});");
-		EmitValidationErrorFooter(sb, p, cliName, outerIndent + "\t", flagHelpStdErrMethodName, runHint);
-		sb.AppendLine($"{outerIndent}\t{failureExit};");
-		sb.AppendLine($"{outerIndent}}}");
+		EmitCollectedFailures(w, t, failuresVar, msgVar, argToken);
 	}
 
 	private static string EscapeVerbatimString(string s) => s.Replace("\"", "\"\"");
 
-	private static void EmitCommandRunnerFuzzyFailHelper(StringBuilder sb, CommandModel cmd, string? flagHelpStdErrMethodName, string? parseFailureRunHint)
+	private static void EmitCommandRunnerFuzzyFailHelper(CodeWriter w, CommandModel cmd, string? flagHelpStdErrMethodName, string? parseFailureRunHint)
 	{
 		var flagParams = cmd.Parameters.Where(static p => IsEmittedFlagLike(p.Kind)).ToList();
+		var runHint = parseFailureRunHint is null ? null : $"Console.Error.WriteLine({Quote(parseFailureRunHint)});";
 
 		if (flagParams.Count > 0)
+			w.Line(FlagFuzzyCandidates(flagParams));
+
+		using (w.Block("int FailUnknownLongOption(string flagName)"))
 		{
-			sb.Append("\t\t\tvar __flagFuzzyCands = new string[] { ");
-			var sortedNames = flagParams
-				.Select(static p => p.CliLongName)
-				.Distinct(StringComparer.OrdinalIgnoreCase)
-				.OrderBy(static x => x, StringComparer.OrdinalIgnoreCase)
-				.ToList();
-			for (var i = 0; i < sortedNames.Count; i++)
+			if (flagParams.Count > 0)
+				EmitUnknownLongOptionBody(w, flagHelpStdErrMethodName, runHint, "2");
+			else
 			{
-				if (i > 0)
-					sb.Append(", ");
-				sb.Append('"').Append(Escape(sortedNames[i])).Append('"');
+				w.Line(UnknownLongOptionError);
+				if (runHint is not null)
+				{
+					w.Line("Console.Error.WriteLine();");
+					w.Line(runHint);
+				}
+
+				w.Return("2");
 			}
-			sb.AppendLine(" };");
 		}
 
-		sb.AppendLine("\t\t\tint FailUnknownLongOption(string flagName)");
-		sb.AppendLine("\t\t\t{");
-		if (flagParams.Count > 0)
-		{
-			sb.AppendLine($"\t\t\t\tvar __matches = FuzzyMatch.FindClosest(flagName, __flagFuzzyCands, {FuzzyMaxDistance});");
-			sb.AppendLine("\t\t\t\tif (__matches.Count == 0)");
-			sb.AppendLine("\t\t\t\t{");
-		}
-		sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine($\"Error: unknown option '--{flagName}'.\");");
-		if (parseFailureRunHint is not null)
-		{
-			sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine();");
-			sb.AppendLine($"\t\t\t\t\tConsole.Error.WriteLine(\"{Escape(parseFailureRunHint)}\");");
-		}
-		sb.AppendLine("\t\t\t\t\treturn 2;");
-		if (flagParams.Count > 0)
-		{
-			sb.AppendLine("\t\t\t\t}");
-			sb.AppendLine("\t\t\t\tif (__matches.Count == 1)");
-			sb.AppendLine("\t\t\t\t{");
-			sb.AppendLine("\t\t\t\t\tvar __m = __matches[0];");
-			sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine($\"Error: unknown option '--{flagName}'. Did you mean '--{__m}'?\");");
-			if (flagHelpStdErrMethodName is not null)
-			{
-				sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine();");
-				sb.AppendLine($"\t\t\t\t\t{flagHelpStdErrMethodName}(__m);");
-			}
-			if (parseFailureRunHint is not null)
-			{
-				sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine();");
-				sb.AppendLine($"\t\t\t\t\tConsole.Error.WriteLine(\"{Escape(parseFailureRunHint)}\");");
-			}
-			sb.AppendLine("\t\t\t\t\treturn 2;");
-			sb.AppendLine("\t\t\t\t}");
-			sb.AppendLine("\t\t\t\tConsole.Error.WriteLine($\"Error: unknown option '--{flagName}'. Did you mean one of these?\");");
-			sb.AppendLine("\t\t\t\tConsole.Error.WriteLine();");
-			sb.AppendLine("\t\t\t\tforeach (var __m in __matches)");
-			sb.AppendLine("\t\t\t\t{");
-			if (flagHelpStdErrMethodName is not null)
-				sb.AppendLine($"\t\t\t\t\t{flagHelpStdErrMethodName}(__m);");
-			sb.AppendLine("\t\t\t\t}");
-			if (parseFailureRunHint is not null)
-			{
-				sb.AppendLine("\t\t\t\tConsole.Error.WriteLine();");
-				sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"{Escape(parseFailureRunHint)}\");");
-			}
-			sb.AppendLine("\t\t\t\treturn 2;");
-		}
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine();
+		w.Line();
 	}
 }

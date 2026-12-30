@@ -33,7 +33,7 @@ public sealed partial class CliParserGenerator
 	}
 
 	private static void EmitCommandRunner(
-		StringBuilder sb,
+		CodeWriter w,
 		CommandModel cmd,
 		ImmutableArray<GlobalMiddlewareRegistration> globalMiddleware,
 		bool emitDtoTryParse = false,
@@ -60,418 +60,396 @@ public sealed partial class CliParserGenerator
 			parseFailureRunHint = $"Run '{Escape(entryAssemblyName)} {Escape(routeForHint)}{Escape(cmd.CommandName)} --help' for usage.";
 		}
 
+		var failure = new ParseFailure(failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
+		var exit = failureExit + ";";
+
+		string SetFlag(string value) => anyRepeatedCollection ? $"SetFlag(flagName, {value});" : $"flags[flagName] = {value};";
+
+		string header;
 		if (emitDtoTryParse)
 		{
 			if (dtoMethodName is null || dtoResultTypeFq is null)
 				throw new InvalidOperationException("DTO try-parse requires method name and result type.");
-
-			sb.AppendLine($"\t\tinternal static bool {dtoMethodName}(string[] args, out {dtoResultTypeFq}? value)");
-			sb.AppendLine("\t\t{");
-			sb.AppendLine("\t\t\tvalue = null;");
+			header = $"internal static bool {dtoMethodName}(string[] args, out {dtoResultTypeFq}? value)";
 		}
 		else
-		{
-			sb.AppendLine($"\t\tprivate static async Task<int> {cmd.RunMethodName}(string[] args, CancellationToken ct)");
-			sb.AppendLine("\t\t{");
-			sb.AppendLine("\t\t\tfor (var i = 0; i < args.Length; i++)");
-			sb.AppendLine("\t\t\t{");
-			sb.AppendLine("\t\t\t\tif (args[i] == \"--help\" || args[i] == \"-h\")");
-			sb.AppendLine("\t\t\t\t{");
-			sb.AppendLine($"\t\t\t\t\t{helpMethodName}();");
-			sb.AppendLine("\t\t\t\t\treturn 0;");
-			sb.AppendLine("\t\t\t\t}");
-			sb.AppendLine("\t\t\t}");
-			sb.AppendLine();
-		}
+			header = $"private static async Task<int> {cmd.RunMethodName}(string[] args, CancellationToken ct)";
 
-		EmitCliValueDeclarations(sb, cmd, dtoOptionsTypeFq);
-
-		sb.AppendLine("\t\t\tvar flags = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
-		if (anyRepeatedCollection)
+		using (w.Block(header))
 		{
-			sb.AppendLine("\t\t\tvar multiFlags = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);");
-			EmitIsMultiFlagPredicate(sb, cmd);
-			sb.AppendLine("\t\t\tvoid SetFlag(string name, string? value)");
-			sb.AppendLine("\t\t\t{");
-			sb.AppendLine("\t\t\t\tif (IsMultiFlag(name))");
-			sb.AppendLine("\t\t\t\t{");
-			sb.AppendLine("\t\t\t\t\tif (value is null) return;");
-			sb.AppendLine("\t\t\t\t\tif (!multiFlags.TryGetValue(name, out var list)) { list = new List<string>(); multiFlags[name] = list; }");
-			sb.AppendLine("\t\t\t\t\tlist.Add(value);");
-			sb.AppendLine("\t\t\t\t\treturn;");
-			sb.AppendLine("\t\t\t\t}");
-			sb.AppendLine("\t\t\t\tflags[name] = value;");
-			sb.AppendLine("\t\t\t}");
-		}
-
-		sb.AppendLine("\t\t\tvar positionals = new List<string>();");
-		EmitBoolSwitchNames(sb, cmd);
-		EmitCanonFlagNameMethod(sb, cmd);
-		EmitShortFlagMethods(sb, cmd, multiFlagsAvailable: anyRepeatedCollection, parseFailureRunHint: emitDtoTryParse ? null : parseFailureRunHint);
-		EmitKnownNonBoolFlagNames(sb, cmd);
-		if (!emitDtoTryParse)
-			EmitCommandRunnerFuzzyFailHelper(sb, cmd, flagHelpStdErrMethodName, parseFailureRunHint);
-		sb.AppendLine("\t\t\tfor (var i = 0; i < args.Length;)");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tvar a = args[i];");
-		sb.AppendLine("\t\t\t\tif (a.StartsWith(\"--\", StringComparison.Ordinal))");
-		sb.AppendLine("\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\tvar eq = a.IndexOf('=');");
-		sb.AppendLine("\t\t\t\t\tif (eq >= 0)");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tvar flagName = CanonFlagName(a.Substring(2, eq - 2));");
-		sb.AppendLine("\t\t\t\t\t\tvar flagValue = a.Substring(eq + 1);");
-		if (emitDtoTryParse && !dtoLenient)
-		{
-			sb.AppendLine("\t\t\t\t\t\tif (!IsBoolSwitchName(flagName) && !IsKnownNonBoolFlagName(flagName))");
-			sb.AppendLine("\t\t\t\t\t\t{");
-			sb.AppendLine("\t\t\t\t\t\t\tConsole.Error.WriteLine($\"Error: unknown option '--{flagName}'.\");");
-			sb.AppendLine($"\t\t\t\t\t\t\t{failureExit};");
-			sb.AppendLine("\t\t\t\t\t\t}");
-		}
-		else if (!emitDtoTryParse)
-		{
-			sb.AppendLine("\t\t\t\t\t\tif (!IsBoolSwitchName(flagName) && !IsKnownNonBoolFlagName(flagName))");
-			sb.AppendLine("\t\t\t\t\t\t\treturn FailUnknownLongOption(flagName);");
-		}
-		if (anyRepeatedCollection)
-		{
-			sb.AppendLine("\t\t\t\t\t\tSetFlag(flagName, flagValue);");
-		}
-		else
-		{
-			sb.AppendLine("\t\t\t\t\t\tflags[flagName] = flagValue;");
-		}
-
-		sb.AppendLine("\t\t\t\t\t\ti++;");
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\telse");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tvar flagName = CanonFlagName(a.Substring(2));");
-		sb.AppendLine("\t\t\t\t\t\tif (IsBoolSwitchName(flagName))");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tflags[flagName] = IsBoolSwitchNoName(flagName) ? null : \"true\";");
-		sb.AppendLine("\t\t\t\t\t\t\ti++;");
-		sb.AppendLine("\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t\telse");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		if (emitDtoTryParse)
-		{
-			if (dtoLenient)
-			{
-				sb.AppendLine("\t\t\t\t\t\t\tif (!IsKnownNonBoolFlagName(flagName))");
-				sb.AppendLine("\t\t\t\t\t\t\t{");
-				sb.AppendLine("\t\t\t\t\t\t\t\tif (i + 1 < args.Length && !args[i + 1].StartsWith(\"-\", StringComparison.Ordinal))");
-				sb.AppendLine("\t\t\t\t\t\t\t\t\ti += 2;");
-				sb.AppendLine("\t\t\t\t\t\t\t\telse");
-				sb.AppendLine("\t\t\t\t\t\t\t\t\ti++;");
-				sb.AppendLine("\t\t\t\t\t\t\t\tcontinue;");
-				sb.AppendLine("\t\t\t\t\t\t\t}");
-			}
+			if (emitDtoTryParse)
+				w.Line("value = null;");
 			else
 			{
-				sb.AppendLine("\t\t\t\t\t\t\tif (!IsKnownNonBoolFlagName(flagName))");
-				sb.AppendLine("\t\t\t\t\t\t\t{");
-				sb.AppendLine("\t\t\t\t\t\t\t\tConsole.Error.WriteLine($\"Error: unknown option '--{flagName}'.\");");
-				sb.AppendLine($"\t\t\t\t\t\t\t\t{failureExit};");
-				sb.AppendLine("\t\t\t\t\t\t\t}");
-			}
-		}
-		else
-		{
-			sb.AppendLine("\t\t\t\t\t\t\tif (!IsKnownNonBoolFlagName(flagName))");
-			sb.AppendLine("\t\t\t\t\t\t\t\treturn FailUnknownLongOption(flagName);");
-		}
-		sb.AppendLine("\t\t\t\t\t\t\tif (i + 1 >= args.Length)");
-		sb.AppendLine("\t\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\t\tConsole.Error.WriteLine($\"Error: missing value for flag --{flagName}.\");");
-		if (flagHelpStdErrMethodName is not null)
-		{
-			sb.AppendLine("\t\t\t\t\t\t\t\tConsole.Error.WriteLine();");
-			sb.AppendLine($"\t\t\t\t\t\t\t\t{flagHelpStdErrMethodName}(flagName);");
-			sb.AppendLine("\t\t\t\t\t\t\t\tConsole.Error.WriteLine();");
-			if (parseFailureRunHint is not null)
-				sb.AppendLine($"\t\t\t\t\t\t\t\tConsole.Error.WriteLine(\"{parseFailureRunHint}\");");
-		}
-		else if (helpMethodName is not null)
-			sb.AppendLine($"\t\t\t\t\t\t\t\t{helpMethodName}();");
-		sb.AppendLine($"\t\t\t\t\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t\t\t\t\t}");
-		if (anyRepeatedCollection)
-		{
-			sb.AppendLine("\t\t\t\t\t\t\tSetFlag(flagName, args[i + 1]);");
-		}
-		else
-		{
-			sb.AppendLine("\t\t\t\t\t\t\tflags[flagName] = args[i + 1];");
-		}
-
-		sb.AppendLine("\t\t\t\t\t\t\ti += 2;");
-		sb.AppendLine("\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\tcontinue;");
-		sb.AppendLine("\t\t\t\t}");
-		sb.AppendLine("\t\t\t\tif (a.Length >= 2 && a[0] == '-' && a[1] != '-')");
-		sb.AppendLine("\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\tvar eqs = a.IndexOf('=');");
-		sb.AppendLine("\t\t\t\t\tif (eqs >= 0)");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tvar shortKey = a.Substring(1, eqs - 1);");
-		sb.AppendLine("\t\t\t\t\t\tif (shortKey.Length != 1)");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tConsole.Error.WriteLine(\"Error: short options must be a single letter (e.g. -e=value).\");");
-		if (helpMethodName is not null)
-			sb.AppendLine($"\t\t\t\t\t\t\t{helpMethodName}();");
-		sb.AppendLine($"\t\t\t\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t\t\t\t}");
-		if (emitDtoTryParse && dtoLenient)
-			sb.AppendLine("\t\t\t\t\t\tTryApplyShortFlag(shortKey[0], a.Substring(eqs + 1));");
-		else
-		{
-			sb.AppendLine("\t\t\t\t\t\tif (!TryApplyShortFlag(shortKey[0], a.Substring(eqs + 1)))");
-			sb.AppendLine($"\t\t\t\t\t\t\t{failureExit};");
-		}
-		sb.AppendLine("\t\t\t\t\t\ti++;");
-		sb.AppendLine("\t\t\t\t\t\tcontinue;");
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\tif (a.Length == 2)");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tvar sc = a[1];");
-		sb.AppendLine("\t\t\t\t\t\tif (IsShortBoolChar(sc))");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tif (!TryApplyShortFlag(sc, \"true\"))");
-		sb.AppendLine($"\t\t\t\t\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t\t\t\t\ti++;");
-		sb.AppendLine("\t\t\t\t\t\t\tcontinue;");
-		sb.AppendLine("\t\t\t\t\t\t}");
-		if (emitDtoTryParse && dtoLenient)
-		{
-			// lenient: skip unknown value-taking short flags using same heuristic as long flags
-			sb.AppendLine("\t\t\t\t\t\tif (i + 1 < args.Length && !args[i + 1].StartsWith(\"-\", StringComparison.Ordinal))");
-			sb.AppendLine("\t\t\t\t\t\t{");
-			sb.AppendLine("\t\t\t\t\t\t\tTryApplyShortFlag(sc, args[i + 1]);");
-			sb.AppendLine("\t\t\t\t\t\t\ti += 2;");
-			sb.AppendLine("\t\t\t\t\t\t}");
-			sb.AppendLine("\t\t\t\t\t\telse");
-			sb.AppendLine("\t\t\t\t\t\t{");
-			sb.AppendLine("\t\t\t\t\t\t\tTryApplyShortFlag(sc, \"true\");");
-			sb.AppendLine("\t\t\t\t\t\t\ti++;");
-			sb.AppendLine("\t\t\t\t\t\t}");
-			sb.AppendLine("\t\t\t\t\t\tcontinue;");
-		}
-		else
-		{
-			sb.AppendLine("\t\t\t\t\t\tif (i + 1 >= args.Length)");
-			sb.AppendLine("\t\t\t\t\t\t{");
-			sb.AppendLine("\t\t\t\t\t\t\tConsole.Error.WriteLine($\"Error: missing value for short flag '-{sc}'.\");");
-			if (helpMethodName is not null)
-				sb.AppendLine($"\t\t\t\t\t\t\t{helpMethodName}();");
-			sb.AppendLine($"\t\t\t\t\t\t\t{failureExit};");
-			sb.AppendLine("\t\t\t\t\t\t}");
-			sb.AppendLine("\t\t\t\t\t\tif (!TryApplyShortFlag(sc, args[i + 1]))");
-			sb.AppendLine($"\t\t\t\t\t\t\t{failureExit};");
-			sb.AppendLine("\t\t\t\t\t\ti += 2;");
-			sb.AppendLine("\t\t\t\t\t\tcontinue;");
-		}
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine(\"Error: combined short flags (e.g. -abc) are not supported.\");");
-		if (helpMethodName is not null)
-			sb.AppendLine($"\t\t\t\t\t{helpMethodName}();");
-		sb.AppendLine($"\t\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t\t}");
-		sb.AppendLine("\t\t\t\tpositionals.Add(a);");
-		sb.AppendLine("\t\t\t\ti++;");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine();
-
-		foreach (var p in cmd.Parameters)
-		{
-			if (p.Kind == ParameterKind.Injected || p.Kind == ParameterKind.OptionsInjected)
-				continue;
-
-			if (p.Kind == ParameterKind.Positional)
-				continue;
-
-			if (p.Special == BoolSpecialKind.Bool)
-			{
-				var boolEnvVar = ComputeEffectiveEnvVarName(p, environmentPrefix);
-				if (boolEnvVar != null)
+				using (w.For("var i = 0; i < args.Length; i++"))
 				{
-					sb.AppendLine($"\t\t\tvar {p.LocalVarName}EnvRaw = global::System.Environment.GetEnvironmentVariable(\"{Escape(boolEnvVar)}\");");
-					sb.AppendLine(
-						$"\t\t\tvar {p.LocalVarName} = flags.ContainsKey(\"{Escape(p.CliLongName)}\") || ({p.LocalVarName}EnvRaw != null && {p.LocalVarName}EnvRaw != \"0\" && {p.LocalVarName}EnvRaw != \"false\" && {p.LocalVarName}EnvRaw.Length > 0);"
-					);
+					using (w.If("args[i] == \"--help\" || args[i] == \"-h\""))
+					{
+						w.Line($"{helpMethodName}();");
+						w.Return("0");
+					}
 				}
-				else
-					sb.AppendLine($"\t\t\tvar {p.LocalVarName} = flags.ContainsKey(\"{Escape(p.CliLongName)}\");");
-				continue;
+
+				w.Line();
 			}
 
-			if (p.Special == BoolSpecialKind.NullableBool)
-			{
-				sb.AppendLine($"\t\t\tbool? {p.LocalVarName} = null;");
-				sb.AppendLine($"\t\t\tif (flags.TryGetValue(\"{Escape(p.CliLongName)}\", out var {p.LocalVarName}_yesVal))");
-				sb.AppendLine($"\t\t\t\t{p.LocalVarName} = ParseNullableBool({p.LocalVarName}_yesVal, true);");
-				sb.AppendLine($"\t\t\tif (flags.TryGetValue(\"no-{Escape(p.CliLongName)}\", out var {p.LocalVarName}_noVal))");
-				sb.AppendLine($"\t\t\t\t{p.LocalVarName} = ParseNullableBool({p.LocalVarName}_noVal, false);");
-				continue;
-			}
+			EmitCliValueDeclarations(w, cmd, dtoOptionsTypeFq);
 
-			if (p.ScalarKind == CliScalarKind.Union && !p.UnionIsArgument)
+			w.Line("var flags = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
+			if (anyRepeatedCollection)
 			{
-				EmitUnionFlagAssembly(sb, p, failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				continue;
-			}
-
-			if (p.IsCollection && p.Kind == ParameterKind.Flag)
-			{
-				EmitBindCollectionParameter(sb, p, anyRepeatedCollection, failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				continue;
-			}
-
-			var flagKey = Escape(p.CliLongName);
-			var effectiveEnvVar = ComputeEffectiveEnvVarName(p, environmentPrefix);
-			sb.AppendLine($"\t\t\tif (!flags.TryGetValue(\"{flagKey}\", out var {p.LocalVarName}Text))");
-			sb.AppendLine("\t\t\t{");
-			if (effectiveEnvVar != null)
-			{
-				sb.AppendLine($"\t\t\t\tvar {p.LocalVarName}EnvVal = global::System.Environment.GetEnvironmentVariable(\"{Escape(effectiveEnvVar)}\");");
-				if (p.EnvTreatEmptyAsUnset)
-					sb.AppendLine(
-						$"\t\t\t\t{p.LocalVarName}Text = ({p.LocalVarName}EnvVal != null && {p.LocalVarName}EnvVal.Length > 0) ? {p.LocalVarName}EnvVal : null;"
-					);
-				else
-					sb.AppendLine($"\t\t\t\t{p.LocalVarName}Text = {p.LocalVarName}EnvVal;");
-			}
-			if (p.IsRequired)
-			{
-				if (effectiveEnvVar != null)
+				w.Line("var multiFlags = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);");
+				EmitIsMultiFlagPredicate(w, cmd);
+				using (w.Block("void SetFlag(string name, string? value)"))
 				{
-					sb.AppendLine($"\t\t\t\tif ({p.LocalVarName}Text == null)");
-					sb.AppendLine("\t\t\t\t{");
-					sb.AppendLine($"\t\t\t\t\tConsole.Error.WriteLine($\"Error: missing required flag --{flagKey}.\");");
-					EmitAfterCliParseErrorHelp(sb, p, "\t\t\t\t\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-					sb.AppendLine($"\t\t\t\t\t{failureExit};");
-					sb.AppendLine("\t\t\t\t}");
-				}
-				else
-				{
-					sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine($\"Error: missing required flag --{flagKey}.\");");
-					EmitAfterCliParseErrorHelp(sb, p, "\t\t\t\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-					sb.AppendLine($"\t\t\t\t{failureExit};");
+					using (w.If("IsMultiFlag(name)"))
+					{
+						w.Line("if (value is null) return;");
+						w.Line("if (!multiFlags.TryGetValue(name, out var list)) { list = new List<string>(); multiFlags[name] = list; }");
+						w.Line("list.Add(value);");
+						w.Line("return;");
+					}
+
+					w.Line("flags[name] = value;");
 				}
 			}
-			else if (effectiveEnvVar == null)
-				sb.AppendLine($"\t\t\t\t{p.LocalVarName}Text = null;");
-			sb.AppendLine("\t\t\t}");
 
-			EmitParseAndAssign(sb, p, p.LocalVarName + "Text", p.LocalVarName, failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-		}
-
-		var posIndex = 0;
-		foreach (var p in cmd.Parameters)
-		{
-			if (p.Kind != ParameterKind.Positional)
-				continue;
-
-			if (p.IsVariadic)
+			w.Line("var positionals = new List<string>();");
+			EmitBoolSwitchNames(w, cmd);
+			EmitCanonFlagNameMethod(w, cmd);
+			EmitShortFlagMethods(w, cmd, multiFlagsAvailable: anyRepeatedCollection, parseFailureRunHint: emitDtoTryParse ? null : parseFailureRunHint);
+			EmitKnownNonBoolFlagNames(w, cmd);
+			if (!emitDtoTryParse)
+				EmitCommandRunnerFuzzyFailHelper(w, cmd, flagHelpStdErrMethodName, parseFailureRunHint);
+			using (w.For("var i = 0; i < args.Length;"))
 			{
-				EmitVariadicPositionalParse(sb, p, posIndex, failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
+				w.Line("var a = args[i];");
+				using (w.If("a.StartsWith(\"--\", StringComparison.Ordinal)"))
+				{
+					w.Line("var eq = a.IndexOf('=');");
+					using (w.If("eq >= 0"))
+					{
+						w.Line("var flagName = CanonFlagName(a.Substring(2, eq - 2));");
+						w.Line("var flagValue = a.Substring(eq + 1);");
+						const string unknownFlag = "!IsBoolSwitchName(flagName) && !IsKnownNonBoolFlagName(flagName)";
+						if (emitDtoTryParse && !dtoLenient)
+						{
+							using (w.If(unknownFlag))
+							{
+								w.Line(UnknownLongOptionError);
+								w.Line(exit);
+							}
+						}
+						else if (!emitDtoTryParse)
+							w.If(unknownFlag, "return FailUnknownLongOption(flagName);");
+
+						w.Line(SetFlag("flagValue"));
+						w.Line("i++;");
+					}
+
+					using (w.Else())
+					{
+						w.Line("var flagName = CanonFlagName(a.Substring(2));");
+						using (w.If("IsBoolSwitchName(flagName)"))
+						{
+							w.Line("flags[flagName] = IsBoolSwitchNoName(flagName) ? null : \"true\";");
+							w.Line("i++;");
+						}
+
+						using (w.Else())
+						{
+							if (emitDtoTryParse && dtoLenient)
+							{
+								using (w.If("!IsKnownNonBoolFlagName(flagName)"))
+								{
+									w.If("i + 1 < args.Length && !args[i + 1].StartsWith(\"-\", StringComparison.Ordinal)", "i += 2;");
+									w.Else("i++;");
+									w.Line("continue;");
+								}
+							}
+							else if (emitDtoTryParse)
+							{
+								using (w.If("!IsKnownNonBoolFlagName(flagName)"))
+								{
+									w.Line(UnknownLongOptionError);
+									w.Line(exit);
+								}
+							}
+							else
+								w.If("!IsKnownNonBoolFlagName(flagName)", "return FailUnknownLongOption(flagName);");
+
+							using (w.If("i + 1 >= args.Length"))
+							{
+								w.Line("Console.Error.WriteLine($\"Error: missing value for flag --{flagName}.\");");
+								if (flagHelpStdErrMethodName is not null)
+								{
+									w.Line("Console.Error.WriteLine();");
+									w.Line($"{flagHelpStdErrMethodName}(flagName);");
+									w.Line("Console.Error.WriteLine();");
+									if (parseFailureRunHint is not null)
+										w.Line(ErrorLine(parseFailureRunHint));
+								}
+								else if (helpMethodName is not null)
+									w.Line($"{helpMethodName}();");
+								w.Line(exit);
+							}
+
+							w.Line(SetFlag("args[i + 1]"));
+							w.Line("i += 2;");
+						}
+					}
+
+					w.Line("continue;");
+				}
+
+				using (w.If("a.Length >= 2 && a[0] == '-' && a[1] != '-'"))
+				{
+					w.Line("var eqs = a.IndexOf('=');");
+					using (w.If("eqs >= 0"))
+					{
+						w.Line("var shortKey = a.Substring(1, eqs - 1);");
+						using (w.If("shortKey.Length != 1"))
+						{
+							w.Line("Console.Error.WriteLine(\"Error: short options must be a single letter (e.g. -e=value).\");");
+							if (helpMethodName is not null)
+								w.Line($"{helpMethodName}();");
+							w.Line(exit);
+						}
+
+						if (emitDtoTryParse && dtoLenient)
+							w.Line("TryApplyShortFlag(shortKey[0], a.Substring(eqs + 1));");
+						else
+							w.If("!TryApplyShortFlag(shortKey[0], a.Substring(eqs + 1))", exit);
+						w.Line("i++;");
+						w.Line("continue;");
+					}
+
+					using (w.If("a.Length == 2"))
+					{
+						w.Line("var sc = a[1];");
+						using (w.If("IsShortBoolChar(sc)"))
+						{
+							w.If("!TryApplyShortFlag(sc, \"true\")", exit);
+							w.Line("i++;");
+							w.Line("continue;");
+						}
+
+						if (emitDtoTryParse && dtoLenient)
+						{
+							// lenient: skip unknown value-taking short flags using same heuristic as long flags
+							using (w.If("i + 1 < args.Length && !args[i + 1].StartsWith(\"-\", StringComparison.Ordinal)"))
+							{
+								w.Line("TryApplyShortFlag(sc, args[i + 1]);");
+								w.Line("i += 2;");
+							}
+
+							using (w.Else())
+							{
+								w.Line("TryApplyShortFlag(sc, \"true\");");
+								w.Line("i++;");
+							}
+
+							w.Line("continue;");
+						}
+						else
+						{
+							using (w.If("i + 1 >= args.Length"))
+							{
+								w.Line("Console.Error.WriteLine($\"Error: missing value for short flag '-{sc}'.\");");
+								if (helpMethodName is not null)
+									w.Line($"{helpMethodName}();");
+								w.Line(exit);
+							}
+
+							w.If("!TryApplyShortFlag(sc, args[i + 1])", exit);
+							w.Line("i += 2;");
+							w.Line("continue;");
+						}
+					}
+
+					w.Line("Console.Error.WriteLine(\"Error: combined short flags (e.g. -abc) are not supported.\");");
+					if (helpMethodName is not null)
+						w.Line($"{helpMethodName}();");
+					w.Line(exit);
+				}
+
+				w.Line("positionals.Add(a);");
+				w.Line("i++;");
+			}
+
+			w.Line();
+
+			foreach (var p in cmd.Parameters)
+			{
+				if (p.Kind is ParameterKind.Injected or ParameterKind.OptionsInjected or ParameterKind.Positional)
+					continue;
+
+				if (p.Special == BoolSpecialKind.Bool)
+				{
+					if (ComputeEffectiveEnvVarName(p, environmentPrefix) is { } boolEnvVar)
+					{
+						var raw = p.LocalVarName + "EnvRaw";
+						w.Line($"var {raw} = global::System.Environment.GetEnvironmentVariable({Quote(boolEnvVar)});");
+						w.Line(
+							$"var {p.LocalVarName} = flags.ContainsKey({Quote(p.CliLongName)}) || ({raw} != null && {raw} != \"0\" && {raw} != \"false\" && {raw}.Length > 0);"
+						);
+					}
+					else
+						w.Line($"var {p.LocalVarName} = flags.ContainsKey({Quote(p.CliLongName)});");
+					continue;
+				}
+
+				if (p.Special == BoolSpecialKind.NullableBool)
+				{
+					w.Line($"bool? {p.LocalVarName} = null;");
+					EmitNullableBoolFromFlags(w, p, p.LocalVarName, "_yesVal", "_noVal");
+					continue;
+				}
+
+				if (p.ScalarKind == CliScalarKind.Union && !p.UnionIsArgument)
+				{
+					EmitUnionFlagAssembly(w, p, failure);
+					continue;
+				}
+
+				if (p.IsCollection && p.Kind == ParameterKind.Flag)
+				{
+					EmitBindCollectionParameter(w, p, anyRepeatedCollection, failure);
+					continue;
+				}
+
+				var flagKey = Escape(p.CliLongName);
+				var text = p.LocalVarName + "Text";
+				var effectiveEnvVar = ComputeEffectiveEnvVarName(p, environmentPrefix);
+				var missingRequired = $"Console.Error.WriteLine($\"Error: missing required flag --{flagKey}.\");";
+				using (w.If($"!flags.TryGetValue(\"{flagKey}\", out var {text})"))
+				{
+					if (effectiveEnvVar != null)
+						EmitEnvironmentFallback(w, p, effectiveEnvVar, text, p.LocalVarName + "EnvVal");
+					if (p.IsRequired)
+					{
+						if (effectiveEnvVar != null)
+							EmitParseError(w, $"{text} == null", missingRequired, p, failure);
+						else
+						{
+							w.Line(missingRequired);
+							EmitAfterCliParseErrorHelp(w, p, failure);
+							w.Line(exit);
+						}
+					}
+					else if (effectiveEnvVar == null)
+						w.Line($"{text} = null;");
+				}
+
+				EmitParseAndAssign(w, p, text, p.LocalVarName, failure);
+			}
+
+			var posIndex = 0;
+			foreach (var p in cmd.Parameters)
+			{
+				if (p.Kind != ParameterKind.Positional)
+					continue;
+
+				if (p.IsVariadic)
+				{
+					EmitVariadicPositionalParse(w, p, posIndex, failure);
+					posIndex++;
+					continue;
+				}
+
+				// Union [Argument] mode: case name is the positional; case props come from flags
+				if (p.ScalarKind == CliScalarKind.Union && p.UnionIsArgument)
+				{
+					EmitUnionArgumentAssembly(w, p, posIndex, failure);
+					posIndex++;
+					continue;
+				}
+
+				if (p.IsRequired)
+				{
+					using (w.If($"positionals.Count <= {posIndex}"))
+					{
+						w.Line($"Console.Error.WriteLine(\"Error: missing required argument <{Escape(p.CliLongName)}>.\");");
+						if (helpMethodName is not null)
+							w.Line($"{helpMethodName}();");
+						w.Line(exit);
+					}
+				}
+				else
+					w.If($"positionals.Count <= {posIndex}", $"{p.LocalVarName} = {p.DefaultValueLiteral ?? "default!"};");
+
+				using (w.Else())
+					EmitParseFromString(w, p, $"positionals[{posIndex}]", p.LocalVarName, outVarKeyword: false, failure);
+
 				posIndex++;
-				continue;
 			}
 
-			// Union [Argument] mode: case name is the positional; case props come from flags
-			if (p.ScalarKind == CliScalarKind.Union && p.UnionIsArgument)
+			if (emitDtoTryParse)
 			{
-				EmitUnionArgumentAssembly(sb, p, posIndex, failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				posIndex++;
-				continue;
-			}
-
-			if (p.IsRequired)
-			{
-				sb.AppendLine($"\t\t\tif (positionals.Count <= {posIndex})");
-				sb.AppendLine("\t\t\t{");
-				sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: missing required argument <{Escape(p.CliLongName)}>.\");");
-				if (helpMethodName is not null)
-					sb.AppendLine($"\t\t\t\t{helpMethodName}();");
-				sb.AppendLine($"\t\t\t\t{failureExit};");
-				sb.AppendLine("\t\t\t}");
-				sb.AppendLine("\t\t\telse");
-				sb.AppendLine("\t\t\t{");
-				EmitParseFromString(
-					sb,
-					p,
-					$"positionals[{posIndex}]",
-					p.LocalVarName,
-					indentExtra: "\t",
-					failureExit: failureExit,
-					helpMethodName: helpMethodName,
-					flagHelpStdErrMethodName: flagHelpStdErrMethodName,
-					parseFailureRunHint: parseFailureRunHint
-				);
-				sb.AppendLine("\t\t\t}");
+				EmitValidationChecks(w, cmd, failure);
+				if (dtoOptionsTypeFq is not null)
+					EmitOptionsDtoConstructionAndReturn(w, dtoOptionsTypeFq, cmd.Parameters, dtoOptionsBestCtorParamOrder);
+				else
+					EmitAsParametersConstructionForDto(w, cmd);
 			}
 			else
 			{
-				var fallback = p.DefaultValueLiteral ?? "default!";
-				sb.AppendLine($"\t\t\tif (positionals.Count <= {posIndex})");
-				sb.AppendLine($"\t\t\t\t{p.LocalVarName} = {fallback};");
-				sb.AppendLine("\t\t\telse");
-				sb.AppendLine("\t\t\t{");
-				EmitParseFromString(
-					sb,
-					p,
-					$"positionals[{posIndex}]",
-					p.LocalVarName,
-					indentExtra: "\t",
-					failureExit: failureExit,
-					helpMethodName: helpMethodName,
-					flagHelpStdErrMethodName: flagHelpStdErrMethodName,
-					parseFailureRunHint: parseFailureRunHint
-				);
-				sb.AppendLine("\t\t\t}");
+				// A variadic positional takes everything that is left; otherwise a token past the last declared
+				// positional would be dropped and the command would report success for input it never read.
+				// Not for the standalone DTO TryParseArgh above: it is handed the whole command line, command
+				// path included, and stays tolerant.
+				if (!cmd.Parameters.Any(static p => p.Kind == ParameterKind.Positional && p.IsVariadic))
+				{
+					using (w.If($"positionals.Count > {posIndex}"))
+					{
+						w.Line($"Console.Error.WriteLine($\"Error: unexpected argument '{{positionals[{posIndex}]}}'.\");");
+						if (failure.HelpMethod is not null)
+							w.Line($"{failure.HelpMethod}();");
+						w.Line($"{failure.Exit};");
+					}
+				}
+
+				EmitCommandInvocationTail(w, cmd, globalMiddleware, injectedOptions, environmentPrefix, failure);
 			}
-
-			posIndex++;
 		}
 
-		if (emitDtoTryParse)
-		{
-			EmitValidationChecks(sb, cmd, failureExit, entryAssemblyName: null);
-			if (dtoOptionsTypeFq is not null)
-				EmitOptionsDtoConstructionAndReturn(sb, dtoOptionsTypeFq, cmd.Parameters, dtoOptionsBestCtorParamOrder);
-			else
-				EmitAsParametersConstructionForDto(sb, cmd);
+		w.Line();
+	}
 
-			sb.AppendLine("\t\t}");
-			sb.AppendLine();
-			return;
-		}
+	/// <summary>A <c>bool?</c> set from the <c>--name</c> and <c>--no-name</c> spellings of a nullable bool flag.</summary>
+	private static void EmitNullableBoolFromFlags(CodeWriter w, ParameterModel p, string target, string yesSuffix, string noSuffix)
+	{
+		w.If($"flags.TryGetValue({Quote(p.CliLongName)}, out var {target}{yesSuffix})", $"{target} = ParseNullableBool({target}{yesSuffix}, true);");
+		w.If($"flags.TryGetValue(\"no-{Escape(p.CliLongName)}\", out var {target}{noSuffix})", $"{target} = ParseNullableBool({target}{noSuffix}, false);");
+	}
 
-		// A variadic positional takes everything that is left; otherwise a token past the last declared
-		// positional would be dropped and the command would report success for input it never read.
-		// Not for the standalone DTO TryParseArgh above: it is handed the whole command line, command
-		// path included, and stays tolerant.
-		if (!cmd.Parameters.Any(p => p.Kind == ParameterKind.Positional && p.IsVariadic))
-		{
-			sb.AppendLine($"\t\t\tif (positionals.Count > {posIndex})");
-			sb.AppendLine("\t\t\t{");
-			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine($\"Error: unexpected argument '{{positionals[{posIndex}]}}'.\");");
-			if (helpMethodName is not null)
-				sb.AppendLine($"\t\t\t\t{helpMethodName}();");
-			sb.AppendLine($"\t\t\t\t{failureExit};");
-			sb.AppendLine("\t\t\t}");
-		}
+	/// <summary>Reads the flag's environment variable into <paramref name="text"/> when the command line left it out.</summary>
+	private static void EmitEnvironmentFallback(CodeWriter w, ParameterModel p, string envVar, string text, string envValue)
+	{
+		w.Line($"var {envValue} = global::System.Environment.GetEnvironmentVariable({Quote(envVar)});");
+		w.Line(p.EnvTreatEmptyAsUnset ? $"{text} = ({envValue} != null && {envValue}.Length > 0) ? {envValue} : null;" : $"{text} = {envValue};");
+	}
 
-		EmitAsParametersConstruction(sb, cmd);
+	/// <summary>
+	/// After binding: validation, the options locals, the handler instance, then the call, straight or through the
+	/// middleware pipeline.
+	/// </summary>
+	private static void EmitCommandInvocationTail(
+		CodeWriter w,
+		CommandModel cmd,
+		ImmutableArray<GlobalMiddlewareRegistration> globalMiddleware,
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions,
+		string? environmentPrefix,
+		ParseFailure failure
+	)
+	{
+		EmitAsParametersConstruction(w, cmd);
 
-		EmitValidationChecks(sb, cmd, failureExit, entryAssemblyName, flagHelpStdErrMethodName);
+		EmitValidationChecks(w, cmd, failure);
 
 		// Reconstruct options instances merging command-level flags with pre-parsed statics.
-		EmitOptionsReconstructLocals(sb, injectedOptions, environmentPrefix);
-		EmitRegisteredValidation(sb, cmd, injectedOptions, failureExit, flagHelpStdErrMethodName, parseFailureRunHint);
+		EmitOptionsReconstructLocals(w, injectedOptions, environmentPrefix);
+		EmitRegisteredValidation(w, cmd, injectedOptions, failure);
 
 		if (cmd.RequiresInstance)
 		{
@@ -513,88 +491,61 @@ public sealed partial class CliParserGenerator
 				}
 			}
 
-			if (optionsCtorArgs is not null)
-			{
-				sb.AppendLine(
-					$"\t\t\tvar __cmdHandler = (ArghServices.ServiceProvider?.GetService(typeof({cmd.ContainingTypeFq})) as {cmd.ContainingTypeFq}) ?? new {cmd.ContainingTypeFq}({optionsCtorArgs});"
-				);
-			}
-			else if (cmd.ContainingTypeHasParameterlessCtor)
-			{
-				sb.AppendLine(
-					$"\t\t\tvar __cmdHandler = (ArghServices.ServiceProvider?.GetService(typeof({cmd.ContainingTypeFq})) as {cmd.ContainingTypeFq}) ?? new {cmd.ContainingTypeFq}();"
-				);
-			}
-			else
-			{
-				sb.AppendLine(
-					$"\t\t\tvar __cmdHandler = (ArghServices.ServiceProvider?.GetService(typeof({cmd.ContainingTypeFq})) as {cmd.ContainingTypeFq}) ?? throw new global::System.InvalidOperationException(\"Register the command type in DI for hosted execution, or add a public parameterless constructor for standalone CLI.\");"
-				);
-			}
-
-			sb.AppendLine();
+			var fallback = optionsCtorArgs is not null
+				? $"new {cmd.ContainingTypeFq}({optionsCtorArgs})"
+				: cmd.ContainingTypeHasParameterlessCtor
+					? $"new {cmd.ContainingTypeFq}()"
+					: "throw new global::System.InvalidOperationException(\"Register the command type in DI for hosted execution, or add a public parameterless constructor for standalone CLI.\")";
+			w.Line($"var __cmdHandler = (ArghServices.ServiceProvider?.GetService(typeof({cmd.ContainingTypeFq})) as {cmd.ContainingTypeFq}) ?? {fallback};");
+			w.Line();
 		}
 
-		sb.AppendLine();
+		w.Line();
 		var useMiddleware = globalMiddleware.Length > 0 || cmd.CommandMiddlewareData.Length > 0;
 		if (!useMiddleware)
 		{
-			sb.Append("\t\t\t");
-			EmitInvocation(sb, cmd, injectedOptions: injectedOptions);
-			sb.AppendLine();
+			EmitInvocation(w, cmd, injectedOptions: injectedOptions);
+			return;
 		}
-		else
+
+		EmitCommandPathLiteral(w, cmd);
+		EmitCommandArguments(w, cmd, injectedOptions);
+		w.Line("var ctx = new CommandContext(commandPath, args, ct, __arguments);");
+		if (failure.FlagHelpMethod is not null || failure.RunHint is not null)
 		{
-			EmitCommandPathLiteral(sb, cmd);
-			EmitCommandArguments(sb, cmd, injectedOptions);
-			sb.AppendLine("\t\t\tvar ctx = new CommandContext(commandPath, args, ct, __arguments);");
-			if (flagHelpStdErrMethodName is not null || parseFailureRunHint is not null)
+			using (w.Block("ctx.UsageFooter = __flag =>", ";"))
 			{
-				sb.AppendLine("\t\t\tctx.UsageFooter = __flag =>");
-				sb.AppendLine("\t\t\t{");
-				if (flagHelpStdErrMethodName is not null)
+				if (failure.FlagHelpMethod is not null)
 				{
-					sb.AppendLine("\t\t\t\tif (__flag is not null)");
-					sb.AppendLine("\t\t\t\t{");
-					sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine();");
-					sb.AppendLine($"\t\t\t\t\t{flagHelpStdErrMethodName}(__flag);");
-					sb.AppendLine("\t\t\t\t\tConsole.Error.WriteLine();");
-					sb.AppendLine("\t\t\t\t}");
+					using (w.If("__flag is not null"))
+					{
+						w.Line("Console.Error.WriteLine();");
+						w.Line($"{failure.FlagHelpMethod}(__flag);");
+						w.Line("Console.Error.WriteLine();");
+					}
 				}
 
-				if (parseFailureRunHint is not null)
-					sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"{parseFailureRunHint}\");");
-				sb.AppendLine("\t\t\t};");
+				if (failure.RunHint is not null)
+					w.Line(ErrorLine(failure.RunHint));
 			}
-
-			sb.AppendLine("\t\t\tCommandMiddlewareDelegate next = async c =>");
-			sb.AppendLine("\t\t\t{");
-			EmitInvocation(sb, cmd, "c.CancellationToken", "c", "\t\t\t\t", injectedOptions: injectedOptions);
-			sb.AppendLine("\t\t\t};");
-			var cap = 0;
-			for (var i = cmd.CommandMiddlewareData.Length - 1; i >= 0; i--)
-			{
-				var (fq, middlewareParamless) = cmd.CommandMiddlewareData[i];
-				var name = "__cap" + cap++;
-				sb.AppendLine($"\t\t\tvar {name} = next;");
-				sb.AppendLine($"\t\t\tnext = async c => await {DiResolveOrNew(fq, middlewareParamless)}.InvokeAsync(c, {name});");
-			}
-
-			for (var i = globalMiddleware.Length - 1; i >= 0; i--)
-			{
-				var gFq = globalMiddleware[i].TypeFq;
-				var gParamless = globalMiddleware[i].HasParameterlessCtor;
-				var name = "__cap" + cap++;
-				sb.AppendLine($"\t\t\tvar {name} = next;");
-				sb.AppendLine($"\t\t\tnext = async c => await {DiResolveOrNew(gFq, gParamless)}.InvokeAsync(c, {name});");
-			}
-
-			sb.AppendLine("\t\t\tawait next(ctx).ConfigureAwait(false);");
-			sb.AppendLine("\t\t\treturn ctx.ExitCode;");
 		}
 
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
+		using (w.Block("CommandMiddlewareDelegate next = async c =>", ";"))
+			EmitInvocation(w, cmd, "c.CancellationToken", "c", injectedOptions: injectedOptions);
+		var middleware = new List<(string TypeFq, bool HasParameterlessCtor)>();
+		for (var i = cmd.CommandMiddlewareData.Length - 1; i >= 0; i--)
+			middleware.Add(cmd.CommandMiddlewareData[i]);
+		for (var i = globalMiddleware.Length - 1; i >= 0; i--)
+			middleware.Add((globalMiddleware[i].TypeFq, globalMiddleware[i].HasParameterlessCtor));
+		for (var cap = 0; cap < middleware.Count; cap++)
+		{
+			var name = "__cap" + cap;
+			w.Line($"var {name} = next;");
+			w.Line($"next = async c => await {DiResolveOrNew(middleware[cap].TypeFq, middleware[cap].HasParameterlessCtor)}.InvokeAsync(c, {name});");
+		}
+
+		w.Line("await next(ctx).ConfigureAwait(false);");
+		w.Return("ctx.ExitCode");
 	}
 
 	/// <summary>The bound option objects a handler receives: [AsParameters] objects and injected options, each with its local variable and member-to-flag pairs.</summary>
@@ -645,85 +596,69 @@ public sealed partial class CliParserGenerator
 
 	/// <summary>Emits <c>__arguments</c>: the bound objects with their member-to-flag map, for <c>CommandContext.Arguments</c>.</summary>
 	private static void EmitCommandArguments(
-		StringBuilder sb,
+		CodeWriter w,
 		CommandModel cmd,
 		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions
 	)
 	{
-		sb.AppendLine("\t\t\tvar __arguments = new global::System.Collections.Generic.List<CommandArgument>();");
+		w.Line("var __arguments = new global::System.Collections.Generic.List<CommandArgument>();");
 		foreach (var (name, varName, flags) in EnumerateBoundObjects(cmd, injectedOptions))
-			sb.AppendLine($"\t\t\t__arguments.Add(new CommandArgument(\"{Escape(name)}\", {varName}, {MemberFlagsLiteral(flags)}));");
+			w.Line($"__arguments.Add(new CommandArgument({Quote(name)}, {varName}, {MemberFlagsLiteral(flags)}));");
 	}
 
 	/// <summary>Runs registered <c>ArghValidation</c> validators over each bound object; on failure prints the flag's help rows and the run hint, then exits like a built-in check.</summary>
 	private static void EmitRegisteredValidation(
-		StringBuilder sb,
+		CodeWriter w,
 		CommandModel cmd,
 		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions,
-		string failureExit,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
+		ParseFailure failure
 	)
 	{
 		var bound = EnumerateBoundObjects(cmd, injectedOptions);
 		if (bound.Count == 0)
 			return;
-		sb.AppendLine("\t\t\tif (global::Nullean.Argh.Validation.ArghValidation.HasValidators)");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tstring? __badFlag = null;");
-		sb.AppendLine("\t\t\t\tvar __valid = true;");
-		foreach (var (_, varName, flags) in bound)
+		using (w.If("global::Nullean.Argh.Validation.ArghValidation.HasValidators"))
 		{
-			sb.AppendLine(
-				$"\t\t\t\t__valid &= global::Nullean.Argh.Validation.ArghValidation.Validate({varName}, {MemberFlagsLiteral(flags)}, out var __f_{varName});"
-			);
-			sb.AppendLine($"\t\t\t\t__badFlag ??= __f_{varName};");
+			w.Line("string? __badFlag = null;");
+			w.Line("var __valid = true;");
+			foreach (var (_, varName, flags) in bound)
+			{
+				w.Line($"__valid &= global::Nullean.Argh.Validation.ArghValidation.Validate({varName}, {MemberFlagsLiteral(flags)}, out var __f_{varName});");
+				w.Line($"__badFlag ??= __f_{varName};");
+			}
+
+			using (w.If("!__valid"))
+			{
+				if (failure.FlagHelpMethod is not null)
+				{
+					using (w.If("__badFlag is not null"))
+					{
+						w.Line("Console.Error.WriteLine();");
+						w.Line($"{failure.FlagHelpMethod}(__badFlag);");
+						w.Line("Console.Error.WriteLine();");
+					}
+				}
+
+				if (failure.RunHint is not null)
+					w.Line(ErrorLine(failure.RunHint));
+				w.Line(failure.Exit + ";");
+			}
 		}
 
-		sb.AppendLine("\t\t\t\tif (!__valid)");
-		sb.AppendLine("\t\t\t\t{");
-		if (flagHelpStdErrMethodName is not null)
-		{
-			sb.AppendLine("\t\t\t\t\tif (__badFlag is not null)");
-			sb.AppendLine("\t\t\t\t\t{");
-			sb.AppendLine("\t\t\t\t\t\tConsole.Error.WriteLine();");
-			sb.AppendLine($"\t\t\t\t\t\t{flagHelpStdErrMethodName}(__badFlag);");
-			sb.AppendLine("\t\t\t\t\t\tConsole.Error.WriteLine();");
-			sb.AppendLine("\t\t\t\t\t}");
-		}
-
-		if (parseFailureRunHint is not null)
-			sb.AppendLine($"\t\t\t\t\tConsole.Error.WriteLine(\"{parseFailureRunHint}\");");
-		sb.AppendLine($"\t\t\t\t\t{failureExit};");
-		sb.AppendLine("\t\t\t\t}");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine();
+		w.Line();
 	}
 
-	private static void EmitCommandPathLiteral(StringBuilder sb, CommandModel cmd)
-	{
-		sb.Append("\t\t\tvar commandPath = new string[] { ");
-		for (var i = 0; i < cmd.RoutePrefix.Length; i++)
-		{
-			if (i > 0)
-				sb.Append(", ");
-			sb.Append('"').Append(Escape(cmd.RoutePrefix[i])).Append('"');
-		}
+	private static void EmitCommandPathLiteral(CodeWriter w, CommandModel cmd) =>
+		w.Line($"var commandPath = {InlineStringArray(cmd.RoutePrefix.Append(cmd.CommandName))};");
 
-		if (cmd.RoutePrefix.Length > 0)
-			sb.Append(", ");
-		sb.Append('"').Append(Escape(cmd.CommandName)).Append('"');
-		sb.AppendLine(" };");
-	}
-
-	private static void EmitCliValueDeclarations(StringBuilder sb, CommandModel cmd, string? rtDefaultTypeFq = null)
+	private static void EmitCliValueDeclarations(CodeWriter w, CommandModel cmd, string? rtDefaultTypeFq = null)
 	{
 		// For cross-assembly options types, seed non-nullable properties from a runtime instance.
 		// rtDefaultTypeFq covers UseGlobalOptions / UseNamespaceOptions DTO paths.
 		// AsParametersTypeFq covers [AsParameters] init-property paths from cross-assembly types.
 		var hasRtDefaults = rtDefaultTypeFq is not null && cmd.Parameters.Any(static p => p.UsesRuntimeDefault);
 		if (hasRtDefaults)
-			sb.AppendLine($"\t\t\tvar __rt_default = new {rtDefaultTypeFq}();");
+			w.Line($"var __rt_default = new {rtDefaultTypeFq}();");
 
 		// Emit one runtime-default instance per unique cross-assembly [AsParameters] type.
 		var asParamsRtTypes = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -735,7 +670,7 @@ public sealed partial class CliParserGenerator
 				continue;
 			var suffix = DtoMethodSuffix(p.AsParametersTypeFq);
 			asParamsRtTypes[p.AsParametersTypeFq] = suffix;
-			sb.AppendLine($"\t\t\tvar __rt_default_{suffix} = new {p.AsParametersTypeFq}();");
+			w.Line($"var __rt_default_{suffix} = new {p.AsParametersTypeFq}();");
 		}
 
 		foreach (var p in cmd.Parameters)
@@ -752,9 +687,8 @@ public sealed partial class CliParserGenerator
 
 			if (p.IsCollection && p.Kind == ParameterKind.Flag)
 			{
-				var elemFq = GetElementCSharpFq(p);
 				var accType = p.CollectionTargetIsSet ? "global::System.Collections.Generic.HashSet" : "global::System.Collections.Generic.List";
-				sb.AppendLine($"\t\t\tvar {p.LocalVarName}_acc = new {accType}<{elemFq}>();");
+				w.Line($"var {p.LocalVarName}_acc = new {accType}<{GetElementCSharpFq(p)}>();");
 				continue;
 			}
 
@@ -771,7 +705,7 @@ public sealed partial class CliParserGenerator
 			else
 				initializer = GetCliInitializer(p);
 
-			sb.AppendLine($"\t\t\t{GetCSharpCliType(p)} {p.LocalVarName} = {initializer};");
+			w.Line($"{GetCSharpCliType(p)} {p.LocalVarName} = {initializer};");
 		}
 	}
 
@@ -839,63 +773,38 @@ public sealed partial class CliParserGenerator
 			IsRequired = true
 		};
 
-	private static void EmitVariadicPositionalParse(
-		StringBuilder sb,
-		ParameterModel p,
-		int startIndex,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
-	)
+	private static void EmitVariadicPositionalParse(CodeWriter w, ParameterModel p, int startIndex, ParseFailure failure)
 	{
-		var argName = Escape(p.CliLongName);
 		var countVar = "__varCount_" + p.LocalVarName;
 		var arrVar = "__arr_" + p.LocalVarName;
+		var vi = "__vi_" + p.LocalVarName;
 		var elemModel = ForElementParsing(p);
-		var elemCsharpType = GetCSharpCliType(elemModel);
 
 		// For [Argument] params T[] with no [MinLength], zero items is valid (C# params convention).
 		// If the user added [MinLength(n)], CollectionCountConstraint validation below enforces at-least-n.
 		// However if IsRequired is true (non-nullable, no default), we require at least 1.
 		if (p.IsRequired)
 		{
-			sb.AppendLine($"\t\t\tif (positionals.Count <= {startIndex})");
-			sb.AppendLine("\t\t\t{");
-			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: missing required argument <{argName}...>.\");");
-			if (helpMethodName is not null)
-				sb.AppendLine($"\t\t\t\t{helpMethodName}();");
-			sb.AppendLine($"\t\t\t\t{failureExit};");
-			sb.AppendLine("\t\t\t}");
+			using (w.If($"positionals.Count <= {startIndex}"))
+			{
+				w.Line($"Console.Error.WriteLine(\"Error: missing required argument <{Escape(p.CliLongName)}...>.\");");
+				if (failure.HelpMethod is not null)
+					w.Line($"{failure.HelpMethod}();");
+				w.Line(failure.Exit + ";");
+			}
 		}
 
-		sb.AppendLine($"\t\t\tvar {countVar} = positionals.Count > {startIndex} ? positionals.Count - {startIndex} : 0;");
-		sb.AppendLine($"\t\t\tvar {arrVar} = new {elemCsharpType}[{countVar}];");
-		sb.AppendLine($"\t\t\tfor (var __vi_{p.LocalVarName} = 0; __vi_{p.LocalVarName} < {countVar}; __vi_{p.LocalVarName}++)");
-		sb.AppendLine("\t\t\t{");
-
-		if (p.ElementScalarKind == CliScalarKind.Primitive && p.ElementTypeName == "string")
+		w.Line($"var {countVar} = positionals.Count > {startIndex} ? positionals.Count - {startIndex} : 0;");
+		w.Line($"var {arrVar} = new {GetCSharpCliType(elemModel)}[{countVar}];");
+		using (w.For($"var {vi} = 0; {vi} < {countVar}; {vi}++"))
 		{
-			sb.AppendLine($"\t\t\t\t{arrVar}[__vi_{p.LocalVarName}] = positionals[{startIndex} + __vi_{p.LocalVarName}];");
-		}
-		else
-		{
-			EmitParseFromString(
-				sb,
-				elemModel,
-				$"positionals[{startIndex} + __vi_{p.LocalVarName}]",
-				$"{arrVar}[__vi_{p.LocalVarName}]",
-				indentExtra: "\t",
-				outVarKeyword: false,
-				failureExit: failureExit,
-				helpMethodName: helpMethodName,
-				flagHelpStdErrMethodName: flagHelpStdErrMethodName,
-				parseFailureRunHint: parseFailureRunHint
-			);
+			if (p.ElementScalarKind == CliScalarKind.Primitive && p.ElementTypeName == "string")
+				w.Line($"{arrVar}[{vi}] = positionals[{startIndex} + {vi}];");
+			else
+				EmitParseFromString(w, elemModel, $"positionals[{startIndex} + {vi}]", $"{arrVar}[{vi}]", outVarKeyword: false, failure);
 		}
 
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine($"\t\t\t{p.LocalVarName} = {arrVar};");
+		w.Line($"{p.LocalVarName} = {arrVar};");
 	}
 
 	private static string GetCSharpCliType(ParameterModel p)
@@ -997,21 +906,18 @@ public sealed partial class CliParserGenerator
 	/// </summary>
 	private static bool IsEmittedFlagLike(ParameterKind kind) => kind is ParameterKind.Flag or ParameterKind.OptionsInjected;
 
-	private static void EmitBoolSwitchNames(StringBuilder sb, CommandModel cmd, bool suppressNoNameHelper = false)
+	private static void EmitBoolSwitchNames(CodeWriter w, CommandModel cmd, bool suppressNoNameHelper = false)
 	{
-		var names = new List<string>();
-		var noNames = new List<string>();
+		var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		var noNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var p in cmd.Parameters)
 		{
 			if (!IsEmittedFlagLike(p.Kind) && p.Kind != ParameterKind.Positional)
 				continue;
-			if (p.Special == BoolSpecialKind.Bool)
+			if (p.Special is BoolSpecialKind.Bool or BoolSpecialKind.NullableBool)
 				names.Add(p.CliLongName);
 			if (p.Special == BoolSpecialKind.NullableBool)
-			{
-				names.Add(p.CliLongName);
 				noNames.Add("no-" + p.CliLongName);
-			}
 			// Union case bool props: flag mode → --{case}-{prop}; argument mode → --{prop}
 			if (p.ScalarKind == CliScalarKind.Union && !p.UnionCases.IsDefaultOrEmpty)
 			{
@@ -1028,49 +934,13 @@ public sealed partial class CliParserGenerator
 			}
 		}
 
-		if (names.Count == 0 && noNames.Count == 0)
-		{
-			sb.AppendLine("\t\t\tbool IsBoolSwitchName(string name) => false;");
-			if (!suppressNoNameHelper)
-				sb.AppendLine("\t\t\tbool IsBoolSwitchNoName(string name) => false;");
-			return;
-		}
-
-		var boolSwitchNameCases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		foreach (var n in names)
-			boolSwitchNameCases.Add(n);
-		foreach (var n in noNames)
-			boolSwitchNameCases.Add(n);
-
-		sb.AppendLine("\t\t\tbool IsBoolSwitchName(string name) => name switch");
-		sb.AppendLine("\t\t\t{");
-		foreach (var n in boolSwitchNameCases.OrderBy(static x => x, StringComparer.OrdinalIgnoreCase))
-			sb.AppendLine($"\t\t\t\t\"{Escape(n)}\" => true,");
-
-		sb.AppendLine("\t\t\t\t_ => false");
-		sb.AppendLine("\t\t\t};");
-
-		if (suppressNoNameHelper)
-			return;
-		if (noNames.Count == 0)
-		{
-			sb.AppendLine("\t\t\tbool IsBoolSwitchNoName(string name) => false;");
-		}
-		else
-		{
-			var noNameCases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-			foreach (var n in noNames)
-				noNameCases.Add(n);
-			sb.AppendLine("\t\t\tbool IsBoolSwitchNoName(string name) => name switch");
-			sb.AppendLine("\t\t\t{");
-			foreach (var n in noNameCases.OrderBy(static x => x, StringComparer.OrdinalIgnoreCase))
-				sb.AppendLine($"\t\t\t\t\"{Escape(n)}\" => true,");
-			sb.AppendLine("\t\t\t\t_ => false");
-			sb.AppendLine("\t\t\t};");
-		}
+		names.UnionWith(noNames);
+		EmitNamePredicate(w, "bool IsBoolSwitchName(string name)", names);
+		if (!suppressNoNameHelper)
+			EmitNamePredicate(w, "bool IsBoolSwitchNoName(string name)", noNames);
 	}
 
-	private static void EmitKnownNonBoolFlagNames(StringBuilder sb, CommandModel cmd)
+	private static void EmitKnownNonBoolFlagNames(CodeWriter w, CommandModel cmd)
 	{
 		var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var p in cmd.Parameters)
@@ -1105,21 +975,10 @@ public sealed partial class CliParserGenerator
 				names.Add(al);
 		}
 
-		if (names.Count == 0)
-		{
-			sb.AppendLine("\t\t\tbool IsKnownNonBoolFlagName(string name) => false;");
-			return;
-		}
-
-		sb.AppendLine("\t\t\tbool IsKnownNonBoolFlagName(string name) => name switch");
-		sb.AppendLine("\t\t\t{");
-		foreach (var n in names.OrderBy(static x => x, StringComparer.OrdinalIgnoreCase))
-			sb.AppendLine($"\t\t\t\t\"{Escape(n)}\" => true,");
-		sb.AppendLine("\t\t\t\t_ => false");
-		sb.AppendLine("\t\t\t};");
+		EmitNamePredicate(w, "bool IsKnownNonBoolFlagName(string name)", names);
 	}
 
-	private static void EmitCanonFlagNameMethod(StringBuilder sb, CommandModel cmd)
+	private static void EmitCanonFlagNameMethod(CodeWriter w, CommandModel cmd)
 	{
 		var cases = new List<(string from, string to)>();
 		foreach (var p in cmd.Parameters)
@@ -1144,22 +1003,14 @@ public sealed partial class CliParserGenerator
 			}
 		}
 
+		const string signature = "string CanonFlagName(string raw)";
 		if (cases.Count == 0)
-		{
-			sb.AppendLine("\t\t\tstring CanonFlagName(string raw) => raw;");
-			return;
-		}
-
-		sb.AppendLine("\t\t\tstring CanonFlagName(string raw) => raw switch");
-		sb.AppendLine("\t\t\t{");
-		foreach ((var from, var to) in cases)
-			sb.AppendLine($"\t\t\t\t\"{Escape(from)}\" => \"{Escape(to)}\",");
-
-		sb.AppendLine("\t\t\t\t_ => raw");
-		sb.AppendLine("\t\t\t};");
+			w.Line(signature + " => raw;");
+		else
+			EmitSwitchExpression(w, signature, "raw", cases.Select(static c => (Quote(c.from), Quote(c.to))), "raw");
 	}
 
-	private static void EmitShortFlagMethods(StringBuilder sb, CommandModel cmd, bool multiFlagsAvailable = true, string? parseFailureRunHint = null)
+	private static void EmitShortFlagMethods(CodeWriter w, CommandModel cmd, bool multiFlagsAvailable = true, string? parseFailureRunHint = null)
 	{
 		var shortCases = new List<(char c, string Primary, bool IsBool, bool IsRepeatableCollection)>();
 		foreach (var p in cmd.Parameters)
@@ -1173,372 +1024,188 @@ public sealed partial class CliParserGenerator
 			shortCases.Add((ch, p.CliLongName, p.Special == BoolSpecialKind.Bool, isRepeatableCollection));
 		}
 
-		if (shortCases.Count == 0)
+		void UnknownShortOption()
 		{
-			sb.AppendLine("\t\t\tbool TryApplyShortFlag(char c, string val)");
-			sb.AppendLine("\t\t\t{");
-			sb.AppendLine("\t\t\t\tConsole.Error.WriteLine($\"Error: unknown short option '-{c}'.\");");
+			w.Line("Console.Error.WriteLine($\"Error: unknown short option '-{c}'.\");");
 			if (parseFailureRunHint is not null)
 			{
-				sb.AppendLine("\t\t\t\tConsole.Error.WriteLine();");
-				sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"{Escape(parseFailureRunHint)}\");");
+				w.Line("Console.Error.WriteLine();");
+				w.Line($"Console.Error.WriteLine({Quote(parseFailureRunHint)});");
 			}
-			sb.AppendLine("\t\t\t\treturn false;");
-			sb.AppendLine("\t\t\t}");
-			sb.AppendLine("\t\t\tbool IsShortBoolChar(char c) => false;");
-			return;
+
+			w.Return("false");
 		}
 
-		sb.AppendLine("\t\t\tbool TryApplyShortFlag(char c, string val)");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tswitch (c)");
-		sb.AppendLine("\t\t\t\t{");
-		foreach ((var c, var primary, _, var isRepeatableCol) in shortCases)
+		using (w.Block("bool TryApplyShortFlag(char c, string val)"))
 		{
-			var esc = Escape(primary);
-			sb.AppendLine($"\t\t\t\t\tcase '{c}':");
-			if (isRepeatableCol)
-			{
-				// Repeatable flag: append to multiFlags so short opt and long opt collect into the same list.
-				sb.AppendLine(
-					$"\t\t\t\t\t\tif (!multiFlags.TryGetValue(\"{esc}\", out var __scList_{esc.Replace("-", "_")})) {{ __scList_{esc.Replace("-", "_")} = new List<string>(); multiFlags[\"{esc}\"] = __scList_{esc.Replace("-", "_")}; }}"
-				);
-				sb.AppendLine($"\t\t\t\t\t\t__scList_{esc.Replace("-", "_")}.Add(val);");
-			}
+			if (shortCases.Count == 0)
+				UnknownShortOption();
 			else
 			{
-				sb.AppendLine($"\t\t\t\t\t\tflags[\"{esc}\"] = val;");
+				using (w.Switch("c"))
+				{
+					foreach ((var c, var primary, _, var isRepeatableCol) in shortCases)
+					{
+						var esc = Escape(primary);
+						using (w.Case($"'{c}'"))
+						{
+							if (isRepeatableCol)
+							{
+								// Repeatable flag: append to multiFlags so short opt and long opt collect into the same list.
+								var list = "__scList_" + esc.Replace("-", "_");
+								w.Line(
+									$"if (!multiFlags.TryGetValue(\"{esc}\", out var {list})) {{ {list} = new List<string>(); multiFlags[\"{esc}\"] = {list}; }}"
+								);
+								w.Line($"{list}.Add(val);");
+							}
+							else
+								w.Line($"flags[\"{esc}\"] = val;");
+							w.Return("true");
+						}
+					}
+
+					using (w.Case("default"))
+						UnknownShortOption();
+				}
 			}
-			sb.AppendLine("\t\t\t\t\t\treturn true;");
 		}
 
-		sb.AppendLine("\t\t\t\t\tdefault:");
-		sb.AppendLine("\t\t\t\t\t\tConsole.Error.WriteLine($\"Error: unknown short option '-{c}'.\");");
-		if (parseFailureRunHint is not null)
-		{
-			sb.AppendLine("\t\t\t\t\t\tConsole.Error.WriteLine();");
-			sb.AppendLine($"\t\t\t\t\t\tConsole.Error.WriteLine(\"{Escape(parseFailureRunHint)}\");");
-		}
-		sb.AppendLine("\t\t\t\t\t\treturn false;");
-		sb.AppendLine("\t\t\t\t}");
-		sb.AppendLine("\t\t\t}");
-
-		var anyBool = shortCases.Exists(static x => x.IsBool);
-		if (!anyBool)
-		{
-			sb.AppendLine("\t\t\tbool IsShortBoolChar(char c) => false;");
-			return;
-		}
-
-		sb.AppendLine("\t\t\tbool IsShortBoolChar(char c) => c switch");
-		sb.AppendLine("\t\t\t{");
-		foreach ((var c, _, var isBool, _) in shortCases)
-		{
-			if (isBool)
-				sb.AppendLine($"\t\t\t\t'{c}' => true,");
-		}
-
-		sb.AppendLine("\t\t\t\t_ => false");
-		sb.AppendLine("\t\t\t};");
+		var boolChars = shortCases.Where(static x => x.IsBool).Select(static x => $"'{x.c}'").ToList();
+		if (boolChars.Count == 0)
+			w.Line("bool IsShortBoolChar(char c) => false;");
+		else
+			EmitSwitchPredicate(w, "bool IsShortBoolChar(char c)", "c", boolChars);
 	}
 
-	private static void EmitParseAndAssign(
-		StringBuilder sb,
-		ParameterModel p,
-		string rawExpr,
-		string targetVar,
-		string failureExit = "return 2",
-		string? helpMethodName = null,
-		string? flagHelpStdErrMethodName = null,
-		string? parseFailureRunHint = null
-	)
+	private static void EmitParseAndAssign(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, ParseFailure failure)
 	{
 		if (!p.IsRequired && p.DefaultValueLiteral is not null)
 		{
-			sb.AppendLine($"\t\t\tif ({rawExpr} is null)");
-			sb.AppendLine($"\t\t\t\t{targetVar} = {p.DefaultValueLiteral};");
-			sb.AppendLine("\t\t\telse");
-			sb.AppendLine("\t\t\t{");
-			EmitParseFromString(
-				sb,
-				p,
-				rawExpr,
-				targetVar,
-				indentExtra: "\t",
-				outVarKeyword: false,
-				failureExit: failureExit,
-				helpMethodName: helpMethodName,
-				flagHelpStdErrMethodName: flagHelpStdErrMethodName,
-				parseFailureRunHint: parseFailureRunHint
-			);
-			sb.AppendLine("\t\t\t}");
+			w.If($"{rawExpr} is null", $"{targetVar} = {p.DefaultValueLiteral};");
+			using (w.Else())
+				EmitParseFromString(w, p, rawExpr, targetVar, outVarKeyword: false, failure);
 		}
 		else if (!p.IsRequired && p.DefaultValueLiteral is null)
 		{
 			// Optional parameter with no explicit default: only parse when a value was actually provided.
 			// Guards against passing null into type-specific parsers (e.g. Enum.TryParse) when the flag is absent.
-			sb.AppendLine($"\t\t\tif ({rawExpr} is not null)");
-			sb.AppendLine("\t\t\t{");
-			EmitParseFromString(
-				sb,
-				p,
-				rawExpr,
-				targetVar,
-				indentExtra: "\t",
-				outVarKeyword: false,
-				failureExit: failureExit,
-				helpMethodName: helpMethodName,
-				flagHelpStdErrMethodName: flagHelpStdErrMethodName,
-				parseFailureRunHint: parseFailureRunHint
-			);
-			sb.AppendLine("\t\t\t}");
+			using (w.If($"{rawExpr} is not null"))
+				EmitParseFromString(w, p, rawExpr, targetVar, outVarKeyword: false, failure);
 		}
 		else
-			EmitParseFromString(
-				sb,
-				p,
-				rawExpr,
-				targetVar,
-				failureExit: failureExit,
-				helpMethodName: helpMethodName,
-				flagHelpStdErrMethodName: flagHelpStdErrMethodName,
-				parseFailureRunHint: parseFailureRunHint
-			);
+			EmitParseFromString(w, p, rawExpr, targetVar, outVarKeyword: false, failure);
 	}
 
-	private static void EmitParseFromString(
-		StringBuilder sb,
-		ParameterModel p,
-		string rawExpr,
-		string targetVar,
-		string indentExtra = "",
-		bool outVarKeyword = false,
-		string failureExit = "return 2",
-		string? helpMethodName = null,
-		string? flagHelpStdErrMethodName = null,
-		string? parseFailureRunHint = null
-	)
+	/// <summary>
+	/// Parses <paramref name="rawExpr"/> into <paramref name="targetVar"/>, declaring it when <paramref name="outVarKeyword"/>
+	/// is set; a value that doesn't parse prints an error and leaves through <paramref name="failure"/>.
+	/// </summary>
+	private static void EmitParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
-		var ind = "\t\t\t" + indentExtra;
-
 		if (p.ScalarKind == CliScalarKind.Enum && p.EnumTypeFq is not null && !p.EnumMemberNames.IsDefaultOrEmpty)
-		{
-			EmitEnumParseFromString(sb, p, rawExpr, targetVar, ind, outVarKeyword, failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-			return;
-		}
-
-		if (p.ScalarKind == CliScalarKind.FileInfo)
-		{
-			EmitFileInfoParseFromString(
-				sb,
-				p,
-				rawExpr,
-				targetVar,
-				ind,
-				outVarKeyword,
-				failureExit,
-				helpMethodName,
-				flagHelpStdErrMethodName,
-				parseFailureRunHint
-			);
-			return;
-		}
-
-		if (p.ScalarKind == CliScalarKind.FileSystemInfo)
-		{
-			EmitFileSystemInfoParseFromString(sb, p, rawExpr, targetVar, ind, outVarKeyword);
-			return;
-		}
-
-		if (p.ScalarKind == CliScalarKind.DirectoryInfo)
-		{
-			EmitDirectoryInfoParseFromString(
-				sb,
-				p,
-				rawExpr,
-				targetVar,
-				ind,
-				outVarKeyword,
-				failureExit,
-				helpMethodName,
-				flagHelpStdErrMethodName,
-				parseFailureRunHint
-			);
-			return;
-		}
-
-		if (p.ScalarKind == CliScalarKind.Glob)
-		{
-			EmitGlobParseFromString(sb, p, rawExpr, targetVar, ind, outVarKeyword, failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-			return;
-		}
-
-		if (p.ScalarKind == CliScalarKind.Uri)
-		{
-			EmitUriParseFromString(sb, p, rawExpr, targetVar, ind, outVarKeyword, failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-			return;
-		}
-
-		if (p.ScalarKind == CliScalarKind.CustomParser && p.ParserTypeFq is not null && p.CustomValueTypeFq is not null)
-		{
-			EmitCustomParserFromString(
-				sb,
-				p,
-				rawExpr,
-				targetVar,
-				ind,
-				outVarKeyword,
-				failureExit,
-				helpMethodName,
-				flagHelpStdErrMethodName,
-				parseFailureRunHint
-			);
-			return;
-		}
-
-		if (p.Special == BoolSpecialKind.None && p.TypeName is "int?" or "long?" or "float?" or "double?" or "decimal?" or "byte?" or "char?" or "Guid?")
-		{
-			EmitNullableNumericParseFromString(
-				sb,
-				p,
-				rawExpr,
-				targetVar,
-				ind,
-				outVarKeyword,
-				failureExit,
-				helpMethodName,
-				flagHelpStdErrMethodName,
-				parseFailureRunHint
-			);
-			return;
-		}
-
-		if (p.Special == BoolSpecialKind.None && p.TypeName is "DateTime?" or "DateTimeOffset?" or "TimeSpan?" or "DateOnly?")
-		{
-			EmitNullableTemporalParseFromString(
-				sb,
-				p,
-				rawExpr,
-				targetVar,
-				ind,
-				outVarKeyword,
-				failureExit,
-				helpMethodName,
-				flagHelpStdErrMethodName,
-				parseFailureRunHint
-			);
-			return;
-		}
-
-		EmitPrimitiveScalarParseFromString(
-			sb,
-			p,
-			rawExpr,
-			targetVar,
-			ind,
-			outVarKeyword,
-			failureExit,
-			helpMethodName,
-			flagHelpStdErrMethodName,
-			parseFailureRunHint
-		);
+			EmitEnumParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
+		else if (p.ScalarKind == CliScalarKind.FileInfo)
+			EmitFileSystemInfoParseFromString(w, p, rawExpr, targetVar, outVarKeyword, "FileInfo", "path");
+		else if (p.ScalarKind == CliScalarKind.DirectoryInfo)
+			EmitFileSystemInfoParseFromString(w, p, rawExpr, targetVar, outVarKeyword, "DirectoryInfo", "dir");
+		else if (p.ScalarKind == CliScalarKind.FileSystemInfo)
+			EmitAnyPathParseFromString(w, p, rawExpr, targetVar, outVarKeyword);
+		else if (p.ScalarKind == CliScalarKind.Glob)
+			EmitGlobParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
+		else if (p.ScalarKind == CliScalarKind.Uri)
+			EmitUriParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
+		else if (p.ScalarKind == CliScalarKind.CustomParser && p.ParserTypeFq is not null && p.CustomValueTypeFq is not null)
+			EmitCustomParserFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
+		else if (
+			p.Special == BoolSpecialKind.None &&
+			p.TypeName is "int?" or "long?" or "float?" or "double?" or "decimal?" or "byte?" or "char?" or "Guid?" or "DateTime?" or "DateTimeOffset?" or "TimeSpan?" or "DateOnly?"
+		)
+			EmitNullableParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
+		else
+			EmitPrimitiveScalarParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
 	}
 
-	private static void EmitEnumParseFromString(
-		StringBuilder sb,
-		ParameterModel p,
-		string rawExpr,
-		string targetVar,
-		string ind,
-		bool outVarKeyword,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
-	)
+	/// <summary><c>var target = value;</c> when declaring the target, <c>target = value;</c> otherwise.</summary>
+	private static void EmitAssign(CodeWriter w, bool declare, string targetVar, string value) =>
+		w.Line(declare ? $"var {targetVar} = {value};" : $"{targetVar} = {value};");
+
+	/// <summary>The error for a value that doesn't parse as <paramref name="what"/>, quoting the raw text.</summary>
+	private static string InvalidValueError(string what, ParameterModel p, string rawExpr) =>
+		$"Console.Error.WriteLine($\"Error: invalid {what} for --{Escape(p.CliLongName)}: '{{{rawExpr}}}'.\");";
+
+	private static void EmitEnumParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
-		var e = Escape(p.CliLongName);
-
-		string Out(string name) => outVarKeyword ? "out var " + name : "out " + name;
-
 		var evVar = "__ev_" + p.LocalVarName;
 		var evParsed = "__evp_" + p.LocalVarName;
-		sb.AppendLine($"{ind}var {evParsed} = false;");
-		sb.AppendLine($"{ind}{p.EnumTypeFq} {evVar} = default;");
-		sb.AppendLine($"{ind}switch (({rawExpr} ?? \"\").ToLowerInvariant())");
-		sb.AppendLine($"{ind}{{");
-		for (var i = 0; i < p.EnumMemberNames.Length; i++)
+		w.Line($"var {evParsed} = false;");
+		w.Line($"{p.EnumTypeFq} {evVar} = default;");
+		using (w.Switch($"({rawExpr} ?? \"\").ToLowerInvariant()"))
 		{
-			var memberName = p.EnumMemberNames[i];
-			var cliName = ResolveEnumMemberCliName(p.EnumMemberCliNames, i, memberName);
-			sb.AppendLine($"{ind}\tcase \"{Escape(cliName.ToLowerInvariant())}\": {evVar} = {p.EnumTypeFq}.{memberName}; {evParsed} = true; break;");
+			for (var i = 0; i < p.EnumMemberNames.Length; i++)
+			{
+				var memberName = p.EnumMemberNames[i];
+				var cliName = ResolveEnumMemberCliName(p.EnumMemberCliNames, i, memberName);
+				w.Line($"case {Quote(cliName.ToLowerInvariant())}: {evVar} = {p.EnumTypeFq}.{memberName}; {evParsed} = true; break;");
+			}
 		}
-		sb.AppendLine($"{ind}}}");
-		sb.AppendLine($"{ind}if (!{evParsed})");
-		sb.AppendLine($"{ind}{{");
-		sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid value for --{e}: '{{{rawExpr}}}'.\");");
-		EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-		sb.AppendLine($"{ind}\t{failureExit};");
-		sb.AppendLine($"{ind}}}");
-		if (outVarKeyword)
-			sb.AppendLine($"{ind}var {targetVar} = {evVar};");
-		else
-			sb.AppendLine($"{ind}{targetVar} = {evVar};");
-		return;
+
+		EmitParseError(w, $"!{evParsed}", InvalidValueError("value", p, rawExpr), p, failure);
+		EmitAssign(w, outVarKeyword, targetVar, evVar);
 	}
 
-	private static void EmitFileInfoParseFromString(
-		StringBuilder sb,
+	/// <summary>A <c>FileInfo</c> or <c>DirectoryInfo</c>, after expanding <c>~</c> when the parameter asks for it.</summary>
+	private static void EmitFileSystemInfoParseFromString(
+		CodeWriter w,
 		ParameterModel p,
 		string rawExpr,
 		string targetVar,
-		string ind,
 		bool outVarKeyword,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
+		string infoType,
+		string pathTemp
 	)
 	{
-		// Optional FileInfo? must omit new FileInfo when the flag was not provided (null), not pass null into the ctor (ArgumentNullException).
+		var suffix = Naming.SanitizeIdentifier(p.LocalVarName);
+
+		string PathSource()
+		{
+			if (!p.ExpandUserProfileBeforeBind)
+				return $"{rawExpr}!";
+			var expanded = $"__{pathTemp}_{suffix}";
+			w.Line($"var {expanded} = global::Nullean.Argh.ArghPath.ExpandUserProfilePath({rawExpr}!);");
+			return expanded;
+		}
+
+		// An optional one must stay null when the flag was not provided, not pass null into the constructor (ArgumentNullException).
 		if (!p.IsRequired)
 		{
-			var csharpNullableFi = GetCSharpCliType(p);
-			var tmpFi = "__nullableFileInfo_" + Naming.SanitizeIdentifier(p.LocalVarName);
-			sb.AppendLine($"{ind}{csharpNullableFi} {tmpFi} = null;");
-			sb.AppendLine($"{ind}if (!string.IsNullOrWhiteSpace({rawExpr}))");
-			sb.AppendLine($"{ind}{{");
-			var innerFi = ind + "\t";
-			string pathSrcOpt = $"{rawExpr}!";
-			if (p.ExpandUserProfileBeforeBind)
+			var tmp = $"__nullable{infoType}_{suffix}";
+			w.Line($"{GetCSharpCliType(p)} {tmp} = null;");
+			using (w.If($"!string.IsNullOrWhiteSpace({rawExpr})"))
 			{
-				var expandedOpt = "__path_" + Naming.SanitizeIdentifier(p.LocalVarName);
-				sb.AppendLine($"{innerFi}var {expandedOpt} = global::Nullean.Argh.ArghPath.ExpandUserProfilePath({rawExpr}!);");
-				pathSrcOpt = expandedOpt;
+				var optionalSource = PathSource();
+				w.Line($"{tmp} = new global::System.IO.{infoType}({optionalSource});");
 			}
 
-			sb.AppendLine($"{innerFi}{tmpFi} = new global::System.IO.FileInfo({pathSrcOpt});");
-			sb.AppendLine($"{ind}}}");
-			if (outVarKeyword)
-				sb.AppendLine($"{ind}var {targetVar} = {tmpFi};");
-			else
-				sb.AppendLine($"{ind}{targetVar} = {tmpFi};");
+			EmitAssign(w, outVarKeyword, targetVar, tmp);
 			return;
 		}
 
-		string pathSrc = $"{rawExpr}!";
-		if (p.ExpandUserProfileBeforeBind)
+		var source = PathSource();
+		EmitAssign(w, outVarKeyword, targetVar, $"new global::System.IO.{infoType}({source})");
+	}
+
+	private static void EmitAnyPathParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword)
+	{
+		var value = ToFileSystemInfo(p, rawExpr + "!");
+		if (!p.IsRequired)
 		{
-			var expandedName = "__path_" + Naming.SanitizeIdentifier(p.LocalVarName);
-			sb.AppendLine($"{ind}var {expandedName} = global::Nullean.Argh.ArghPath.ExpandUserProfilePath({rawExpr}!);");
-			pathSrc = expandedName;
+			var tmp = "__nullableFsi_" + Naming.SanitizeIdentifier(p.LocalVarName);
+			w.Line($"{GetCSharpCliType(p)} {tmp} = null;");
+			w.If($"!string.IsNullOrWhiteSpace({rawExpr})", $"{tmp} = {value};");
+			value = tmp;
 		}
 
-		if (outVarKeyword)
-			sb.AppendLine($"{ind}var {targetVar} = new global::System.IO.FileInfo({pathSrc});");
-		else
-			sb.AppendLine($"{ind}{targetVar} = new global::System.IO.FileInfo({pathSrc});");
-		return;
+		EmitAssign(w, outVarKeyword, targetVar, value);
 	}
 
 	/// <summary>
@@ -1546,79 +1213,8 @@ public sealed partial class CliParserGenerator
 	/// directory separator, and to a <c>FileInfo</c> otherwise (a missing path is a <c>FileInfo</c>; pair with
 	/// <c>[Existing]</c> to reject it).
 	/// </summary>
-	private static void EmitFileSystemInfoParseFromString(StringBuilder sb, ParameterModel p, string rawExpr, string targetVar, string ind, bool outVarKeyword)
-	{
-		var expand = p.ExpandUserProfileBeforeBind ? "true" : "false";
-		if (!p.IsRequired)
-		{
-			var tmp = "__nullableFsi_" + Naming.SanitizeIdentifier(p.LocalVarName);
-			sb.AppendLine($"{ind}{GetCSharpCliType(p)} {tmp} = null;");
-			sb.AppendLine($"{ind}if (!string.IsNullOrWhiteSpace({rawExpr}))");
-			sb.AppendLine($"{ind}\t{tmp} = global::Nullean.Argh.ArghPath.ToFileSystemInfo({rawExpr}!, {expand});");
-			sb.AppendLine(outVarKeyword ? $"{ind}var {targetVar} = {tmp};" : $"{ind}{targetVar} = {tmp};");
-			return;
-		}
-
-		sb.AppendLine(
-			outVarKeyword
-				? $"{ind}var {targetVar} = global::Nullean.Argh.ArghPath.ToFileSystemInfo({rawExpr}!, {expand});"
-				: $"{ind}{targetVar} = global::Nullean.Argh.ArghPath.ToFileSystemInfo({rawExpr}!, {expand});"
-		);
-	}
-
-	private static void EmitDirectoryInfoParseFromString(
-		StringBuilder sb,
-		ParameterModel p,
-		string rawExpr,
-		string targetVar,
-		string ind,
-		bool outVarKeyword,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
-	)
-	{
-		// Optional DirectoryInfo? must omit new DirectoryInfo when the flag was not provided (null), not pass null into the ctor (ArgumentNullException).
-		if (!p.IsRequired)
-		{
-			var csharpNullableDi = GetCSharpCliType(p);
-			var tmpDi = "__nullableDirectoryInfo_" + Naming.SanitizeIdentifier(p.LocalVarName);
-			sb.AppendLine($"{ind}{csharpNullableDi} {tmpDi} = null;");
-			sb.AppendLine($"{ind}if (!string.IsNullOrWhiteSpace({rawExpr}))");
-			sb.AppendLine($"{ind}{{");
-			var innerDi = ind + "\t";
-			string pathSrcDirOpt = $"{rawExpr}!";
-			if (p.ExpandUserProfileBeforeBind)
-			{
-				var expandedOptDir = "__dir_" + Naming.SanitizeIdentifier(p.LocalVarName);
-				sb.AppendLine($"{innerDi}var {expandedOptDir} = global::Nullean.Argh.ArghPath.ExpandUserProfilePath({rawExpr}!);");
-				pathSrcDirOpt = expandedOptDir;
-			}
-
-			sb.AppendLine($"{innerDi}{tmpDi} = new global::System.IO.DirectoryInfo({pathSrcDirOpt});");
-			sb.AppendLine($"{ind}}}");
-			if (outVarKeyword)
-				sb.AppendLine($"{ind}var {targetVar} = {tmpDi};");
-			else
-				sb.AppendLine($"{ind}{targetVar} = {tmpDi};");
-			return;
-		}
-
-		string pathSrcDir = $"{rawExpr}!";
-		if (p.ExpandUserProfileBeforeBind)
-		{
-			var expandedDir = "__dir_" + Naming.SanitizeIdentifier(p.LocalVarName);
-			sb.AppendLine($"{ind}var {expandedDir} = global::Nullean.Argh.ArghPath.ExpandUserProfilePath({rawExpr}!);");
-			pathSrcDir = expandedDir;
-		}
-
-		if (outVarKeyword)
-			sb.AppendLine($"{ind}var {targetVar} = new global::System.IO.DirectoryInfo({pathSrcDir});");
-		else
-			sb.AppendLine($"{ind}{targetVar} = new global::System.IO.DirectoryInfo({pathSrcDir});");
-		return;
-	}
+	private static string ToFileSystemInfo(ParameterModel p, string path) =>
+		$"global::Nullean.Argh.ArghPath.ToFileSystemInfo({path}, {(p.ExpandUserProfileBeforeBind ? "true" : "false")})";
 
 	/// <summary>The <c>GlobKind</c> a Glob parameter is built with: [Directories], else [Files] (implied by [FileExtensions]), else both.</summary>
 	private static string GlobKindLiteral(ParameterModel p)
@@ -1629,317 +1225,168 @@ public sealed partial class CliParserGenerator
 			foreach (var c in p.Validations)
 			{
 				if (c is GlobKindConstraint gk)
-					return gk.DirectoriesOnly ? "Directories" : "Files";
+				{
+					kind = gk.DirectoriesOnly ? "Directories" : "Files";
+					break;
+				}
+
 				if (c is FileExtensionsConstraint)
 					kind = "Files";
 			}
 		}
 
-		return kind;
+		return "global::Nullean.Argh.GlobKind." + kind;
 	}
 
-	private static void EmitGlobParseFromString(
-		StringBuilder sb,
-		ParameterModel p,
-		string rawExpr,
-		string targetVar,
-		string ind,
-		bool outVarKeyword,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
-	)
+	private static void EmitGlobParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
-		var e = Escape(p.CliLongName);
 		var suffix = Naming.SanitizeIdentifier(p.LocalVarName);
 		var globVar = "__glob_" + suffix;
 		var errVar = "__globErr_" + suffix;
-		var kind = $"global::Nullean.Argh.GlobKind.{GlobKindLiteral(p)}";
-		var tryParse = $"global::Nullean.Argh.Glob.TryParse({rawExpr}, {kind}, out var {globVar}, out var {errVar})";
+		var tryParseFails = $"!global::Nullean.Argh.Glob.TryParse({rawExpr}, {GlobKindLiteral(p)}, out var {globVar}, out var {errVar})";
+		var error = $"Console.Error.WriteLine($\"Error: invalid value for --{Escape(p.CliLongName)}: '{{{rawExpr}}}': {{{errVar}}}\");";
 		if (!p.IsRequired)
 		{
 			var tmp = "__nullableGlob_" + suffix;
-			sb.AppendLine($"{ind}{GetCSharpCliType(p)} {tmp} = null;");
-			sb.AppendLine($"{ind}if (!string.IsNullOrWhiteSpace({rawExpr}))");
-			sb.AppendLine($"{ind}{{");
-			sb.AppendLine($"{ind}\tif (!{tryParse})");
-			sb.AppendLine($"{ind}\t{{");
-			sb.AppendLine($"{ind}\t\tConsole.Error.WriteLine($\"Error: invalid value for --{e}: '{{{rawExpr}}}': {{{errVar}}}\");");
-			EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-			sb.AppendLine($"{ind}\t\t{failureExit};");
-			sb.AppendLine($"{ind}\t}}");
-			sb.AppendLine($"{ind}\t{tmp} = {globVar};");
-			sb.AppendLine($"{ind}}}");
-			sb.AppendLine(outVarKeyword ? $"{ind}var {targetVar} = {tmp};" : $"{ind}{targetVar} = {tmp};");
+			w.Line($"{GetCSharpCliType(p)} {tmp} = null;");
+			using (w.If($"!string.IsNullOrWhiteSpace({rawExpr})"))
+			{
+				EmitParseError(w, tryParseFails, error, p, failure);
+				w.Line($"{tmp} = {globVar};");
+			}
+
+			EmitAssign(w, outVarKeyword, targetVar, tmp);
 			return;
 		}
 
-		sb.AppendLine($"{ind}if (!{tryParse})");
-		sb.AppendLine($"{ind}{{");
-		sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid value for --{e}: '{{{rawExpr}}}': {{{errVar}}}\");");
-		EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-		sb.AppendLine($"{ind}\t{failureExit};");
-		sb.AppendLine($"{ind}}}");
-		sb.AppendLine(outVarKeyword ? $"{ind}var {targetVar} = {globVar}!;" : $"{ind}{targetVar} = {globVar}!;");
+		EmitParseError(w, tryParseFails, error, p, failure);
+		EmitAssign(w, outVarKeyword, targetVar, globVar + "!");
 	}
 
-	private static void EmitUriParseFromString(
-		StringBuilder sb,
-		ParameterModel p,
-		string rawExpr,
-		string targetVar,
-		string ind,
-		bool outVarKeyword,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
-	)
+	private static void EmitUriParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
-		var e = Escape(p.CliLongName);
+		var tryCreateFails = $"!global::System.Uri.TryCreate({rawExpr}, global::System.UriKind.RelativeOrAbsolute, out var __uri)";
 		// Optional Uri? must treat omitted flags as null (raw text is null), not run Uri.TryCreate on null/whitespace.
 		if (!p.IsRequired)
 		{
-			var csharpNullableUri = GetCSharpCliType(p);
 			var tmpUri = "__nullableUriParsed_" + Naming.SanitizeIdentifier(p.LocalVarName);
-			sb.AppendLine($"{ind}{csharpNullableUri} {tmpUri} = null;");
-			sb.AppendLine($"{ind}if (!string.IsNullOrWhiteSpace({rawExpr}))");
-			sb.AppendLine($"{ind}{{");
-			sb.AppendLine($"{ind}\tif (!global::System.Uri.TryCreate({rawExpr}, global::System.UriKind.RelativeOrAbsolute, out var __uri))");
-			sb.AppendLine($"{ind}\t{{");
-			sb.AppendLine($"{ind}\t\tConsole.Error.WriteLine($\"Error: invalid URI for --{e}: '{{{rawExpr}}}'.\");");
-			EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-			sb.AppendLine($"{ind}\t\t{failureExit};");
-			sb.AppendLine($"{ind}\t}}");
-			sb.AppendLine($"{ind}\t{tmpUri} = __uri;");
-			sb.AppendLine($"{ind}}}");
-			if (outVarKeyword)
-				sb.AppendLine($"{ind}var {targetVar} = {tmpUri};");
-			else
-				sb.AppendLine($"{ind}{targetVar} = {tmpUri};");
+			w.Line($"{GetCSharpCliType(p)} {tmpUri} = null;");
+			using (w.If($"!string.IsNullOrWhiteSpace({rawExpr})"))
+			{
+				EmitParseError(w, tryCreateFails, InvalidValueError("URI", p, rawExpr), p, failure);
+				w.Line($"{tmpUri} = __uri;");
+			}
+
+			EmitAssign(w, outVarKeyword, targetVar, tmpUri);
 			return;
 		}
 
-		sb.AppendLine($"{ind}if (!global::System.Uri.TryCreate({rawExpr}, global::System.UriKind.RelativeOrAbsolute, out var __uri))");
-		sb.AppendLine($"{ind}{{");
-		sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid URI for --{e}: '{{{rawExpr}}}'.\");");
-		EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-		sb.AppendLine($"{ind}\t{failureExit};");
-		sb.AppendLine($"{ind}}}");
-		if (outVarKeyword)
-			sb.AppendLine($"{ind}var {targetVar} = __uri;");
-		else
-			sb.AppendLine($"{ind}{targetVar} = __uri;");
-		return;
+		EmitParseError(w, tryCreateFails, InvalidValueError("URI", p, rawExpr), p, failure);
+		EmitAssign(w, outVarKeyword, targetVar, "__uri");
 	}
 
-	private static void EmitCustomParserFromString(
-		StringBuilder sb,
-		ParameterModel p,
-		string rawExpr,
-		string targetVar,
-		string ind,
-		bool outVarKeyword,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
-	)
+	private static void EmitCustomParserFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
-		var e = Escape(p.CliLongName);
-		sb.AppendLine($"{ind}var __parser = new {p.ParserTypeFq}();");
-		sb.AppendLine($"{ind}if (!__parser.TryParse({rawExpr}!, out var __pv))");
-		sb.AppendLine($"{ind}{{");
-		sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid value for --{e}.\");");
-		EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-		sb.AppendLine($"{ind}\t{failureExit};");
-		sb.AppendLine($"{ind}}}");
-		if (outVarKeyword)
-			sb.AppendLine($"{ind}var {targetVar} = __pv;");
-		else
-			sb.AppendLine($"{ind}{targetVar} = __pv;");
-		return;
+		w.Line($"var __parser = new {p.ParserTypeFq}();");
+		EmitParseError(
+			w,
+			$"!__parser.TryParse({rawExpr}!, out var __pv)",
+			$"Console.Error.WriteLine($\"Error: invalid value for --{Escape(p.CliLongName)}.\");",
+			p,
+			failure
+		);
+		EmitAssign(w, outVarKeyword, targetVar, "__pv");
 	}
+
+	private static bool IsNumericTypeName(string typeName) => typeName is "int" or "long" or "float" or "double" or "decimal";
+
+	/// <summary>Types whose <c>TryParse</c> writes straight into the target; the others go through a temporary (<see cref="PrimitiveParseTemp"/>).</summary>
+	private static bool ParsesIntoTarget(string typeName) => IsNumericTypeName(typeName) || typeName is "byte" or "char" or "Guid";
+
+	/// <summary>
+	/// The culture-invariant <c>TryParse</c> call for a built-in value type, or <see langword="null"/> for any other type.
+	/// <paramref name="globalization"/> qualifies <c>System.Globalization</c> types where the generated code spells them out.
+	/// </summary>
+	private static string? ScalarTryParseCall(string typeName, string text, string outArg, string globalization = "")
+	{
+		const string dateStyles = "global::System.Globalization.DateTimeStyles.";
+		var numberStyles = globalization + "NumberStyles.";
+		var invariant = globalization + "CultureInfo.InvariantCulture";
+		return typeName switch
+		{
+			"int" or "long" or "byte" => $"{typeName}.TryParse({text}, {numberStyles}Integer, {invariant}, {outArg})",
+			"char" => $"char.TryParse({text}, {outArg})",
+			"Guid" => $"global::System.Guid.TryParse({text}, {outArg})",
+			"float" or "double" => $"{typeName}.TryParse({text}, {numberStyles}Float | {numberStyles}AllowThousands, {invariant}, {outArg})",
+			"decimal" => $"decimal.TryParse({text}, {numberStyles}Number, {invariant}, {outArg})",
+			"DateTime" or "DateTimeOffset" =>
+				$"global::System.{typeName}.TryParse({text}, {invariant}, {dateStyles}RoundtripKind | {dateStyles}AllowWhiteSpaces, {outArg})",
+			"TimeSpan" => $"global::Nullean.Argh.ArghTimeSpan.TryParse({text}, {outArg})",
+			"DateOnly" => $"global::System.DateOnly.TryParse({text}, {invariant}, {dateStyles}None, {outArg})",
+			_ => null
+		};
+	}
+
+	/// <summary>The temp name for a primitive parsed into a local before it's assigned, or <see langword="null"/> when it's parsed straight into the target.</summary>
+	private static string? PrimitiveParseTemp(string typeName) => typeName switch
+	{
+		"DateTime" => "dt",
+		"DateTimeOffset" => "dto",
+		"TimeSpan" => "ts",
+		"DateOnly" => "do",
+		_ => null,
+	};
 
 	private static void EmitPrimitiveScalarParseFromString(
-		StringBuilder sb,
+		CodeWriter w,
 		ParameterModel p,
 		string rawExpr,
 		string targetVar,
-		string ind,
 		bool outVarKeyword,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
+		ParseFailure failure
 	)
 	{
-		var e = Escape(p.CliLongName);
-
-		string Out(string name) => outVarKeyword ? "out var " + name : "out " + name;
-
-		switch (p.Special)
+		var type = p.TypeName;
+		if (p.Special != BoolSpecialKind.None)
 		{
-			case BoolSpecialKind.None when p.TypeName == "string":
-				{
-					if (outVarKeyword)
-						sb.AppendLine($"{ind}var {targetVar} = {rawExpr};");
-					else
-					{
-						var nonNull = p.IsRequired ? "!" : "";
-						sb.AppendLine($"{ind}{targetVar} = {rawExpr}{nonNull};");
-					}
-
-					break;
-				}
-			case BoolSpecialKind.None when p.TypeName == "int":
-				sb.AppendLine($"{ind}if (!int.TryParse({rawExpr}, NumberStyles.Integer, CultureInfo.InvariantCulture, {Out(targetVar)}))");
-				sb.AppendLine($"{ind}{{");
-				sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid int for --{e}: '{{{rawExpr}}}'.\");");
-				EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				sb.AppendLine($"{ind}\t{failureExit};");
-				sb.AppendLine($"{ind}}}");
-				break;
-			case BoolSpecialKind.None when p.TypeName == "long":
-				sb.AppendLine($"{ind}if (!long.TryParse({rawExpr}, NumberStyles.Integer, CultureInfo.InvariantCulture, {Out(targetVar)}))");
-				sb.AppendLine($"{ind}{{");
-				sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid long for --{e}: '{{{rawExpr}}}'.\");");
-				EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				sb.AppendLine($"{ind}\t{failureExit};");
-				sb.AppendLine($"{ind}}}");
-				break;
-			case BoolSpecialKind.None when p.TypeName == "float":
-				sb.AppendLine(
-					$"{ind}if (!float.TryParse({rawExpr}, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, {Out(targetVar)}))"
-				);
-				sb.AppendLine($"{ind}{{");
-				sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid float for --{e}: '{{{rawExpr}}}'.\");");
-				EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				sb.AppendLine($"{ind}\t{failureExit};");
-				sb.AppendLine($"{ind}}}");
-				break;
-			case BoolSpecialKind.None when p.TypeName == "double":
-				sb.AppendLine(
-					$"{ind}if (!double.TryParse({rawExpr}, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, {Out(targetVar)}))"
-				);
-				sb.AppendLine($"{ind}{{");
-				sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid double for --{e}: '{{{rawExpr}}}'.\");");
-				EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				sb.AppendLine($"{ind}\t{failureExit};");
-				sb.AppendLine($"{ind}}}");
-				break;
-			case BoolSpecialKind.None when p.TypeName == "decimal":
-				sb.AppendLine($"{ind}if (!decimal.TryParse({rawExpr}, NumberStyles.Number, CultureInfo.InvariantCulture, {Out(targetVar)}))");
-				sb.AppendLine($"{ind}{{");
-				sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid decimal for --{e}: '{{{rawExpr}}}'.\");");
-				EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				sb.AppendLine($"{ind}\t{failureExit};");
-				sb.AppendLine($"{ind}}}");
-				break;
-			case BoolSpecialKind.None when p.TypeName == "DateTime":
-				{
-					var tmp = "__dt_" + p.LocalVarName;
-					sb.AppendLine(
-						$"{ind}if (!global::System.DateTime.TryParse({rawExpr}, CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind | global::System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var {tmp}))"
-					);
-					sb.AppendLine($"{ind}{{");
-					sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid DateTime for --{e}: '{{{rawExpr}}}'.\");");
-					EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-					sb.AppendLine($"{ind}\t{failureExit};");
-					sb.AppendLine($"{ind}}}");
-					if (outVarKeyword)
-						sb.AppendLine($"{ind}var {targetVar} = {tmp};");
-					else
-						sb.AppendLine($"{ind}{targetVar} = {tmp};");
-					break;
-				}
-			case BoolSpecialKind.None when p.TypeName == "DateTimeOffset":
-				{
-					var tmp = "__dto_" + p.LocalVarName;
-					sb.AppendLine(
-						$"{ind}if (!global::System.DateTimeOffset.TryParse({rawExpr}, CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind | global::System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var {tmp}))"
-					);
-					sb.AppendLine($"{ind}{{");
-					sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid DateTimeOffset for --{e}: '{{{rawExpr}}}'.\");");
-					EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-					sb.AppendLine($"{ind}\t{failureExit};");
-					sb.AppendLine($"{ind}}}");
-					if (outVarKeyword)
-						sb.AppendLine($"{ind}var {targetVar} = {tmp};");
-					else
-						sb.AppendLine($"{ind}{targetVar} = {tmp};");
-					break;
-				}
-			case BoolSpecialKind.None when p.TypeName == "TimeSpan":
-				{
-					var tmp = "__ts_" + p.LocalVarName;
-					sb.AppendLine($"{ind}if (!global::Nullean.Argh.ArghTimeSpan.TryParse({rawExpr}, out var {tmp}))");
-					sb.AppendLine($"{ind}{{");
-					sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid TimeSpan for --{e}: '{{{rawExpr}}}'.\");");
-					EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-					sb.AppendLine($"{ind}\t{failureExit};");
-					sb.AppendLine($"{ind}}}");
-					if (outVarKeyword)
-						sb.AppendLine($"{ind}var {targetVar} = {tmp};");
-					else
-						sb.AppendLine($"{ind}{targetVar} = {tmp};");
-					break;
-				}
-			case BoolSpecialKind.None when p.TypeName == "DateOnly":
-				{
-					var tmp = "__do_" + p.LocalVarName;
-					sb.AppendLine(
-						$"{ind}if (!global::System.DateOnly.TryParse({rawExpr}, CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.None, out var {tmp}))"
-					);
-					sb.AppendLine($"{ind}{{");
-					sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid DateOnly for --{e}: '{{{rawExpr}}}'.\");");
-					EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-					sb.AppendLine($"{ind}\t{failureExit};");
-					sb.AppendLine($"{ind}}}");
-					if (outVarKeyword)
-						sb.AppendLine($"{ind}var {targetVar} = {tmp};");
-					else
-						sb.AppendLine($"{ind}{targetVar} = {tmp};");
-					break;
-				}
-			case BoolSpecialKind.None when p.TypeName == "byte":
-				sb.AppendLine($"{ind}if (!byte.TryParse({rawExpr}, NumberStyles.Integer, CultureInfo.InvariantCulture, {Out(targetVar)}))");
-				sb.AppendLine($"{ind}{{");
-				sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid byte for --{e}: '{{{rawExpr}}}'.\");");
-				EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				sb.AppendLine($"{ind}\t{failureExit};");
-				sb.AppendLine($"{ind}}}");
-				break;
-			case BoolSpecialKind.None when p.TypeName == "char":
-				sb.AppendLine($"{ind}if (!char.TryParse({rawExpr}, {Out(targetVar)}))");
-				sb.AppendLine($"{ind}{{");
-				sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid char for --{e}: '{{{rawExpr}}}'.\");");
-				EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				sb.AppendLine($"{ind}\t{failureExit};");
-				sb.AppendLine($"{ind}}}");
-				break;
-			case BoolSpecialKind.None when p.TypeName == "Guid":
-				sb.AppendLine($"{ind}if (!global::System.Guid.TryParse({rawExpr}, {Out(targetVar)}))");
-				sb.AppendLine($"{ind}{{");
-				sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid Guid for --{e}: '{{{rawExpr}}}'.\");");
-				EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-				sb.AppendLine($"{ind}\t{failureExit};");
-				sb.AppendLine($"{ind}}}");
-				break;
-			case BoolSpecialKind.None when p.TypeName == "bool":
-				if (outVarKeyword)
-					sb.AppendLine($"{ind}var {targetVar} = bool.TryParse({rawExpr}, out var tmpBool) ? tmpBool : true;");
-				else
-					sb.AppendLine($"{ind}{targetVar} = bool.TryParse({rawExpr}, out var tmpBool) ? tmpBool : true;");
-				break;
-			default:
-				if (outVarKeyword)
-					sb.AppendLine($"{ind}var {targetVar} = {rawExpr};");
-				else
-					sb.AppendLine($"{ind}{targetVar} = {rawExpr}; // fallback");
-				break;
+			if (outVarKeyword)
+				w.Line($"var {targetVar} = {rawExpr};");
+			else
+				w.Line($"{targetVar} = {rawExpr}; // fallback");
+			return;
 		}
+
+		if (type == "string")
+		{
+			EmitAssign(w, outVarKeyword, targetVar, outVarKeyword || !p.IsRequired ? rawExpr : rawExpr + "!");
+			return;
+		}
+
+		if (ParsesIntoTarget(type))
+		{
+			var outArg = outVarKeyword ? "out var " + targetVar : "out " + targetVar;
+			EmitParseError(w, $"!{ScalarTryParseCall(type, rawExpr, outArg)}", InvalidValueError(type, p, rawExpr), p, failure);
+			return;
+		}
+
+		if (PrimitiveParseTemp(type) is { } tempSuffix)
+		{
+			var tmp = $"__{tempSuffix}_{p.LocalVarName}";
+			EmitParseError(w, $"!{ScalarTryParseCall(type, rawExpr, "out var " + tmp)}", InvalidValueError(type, p, rawExpr), p, failure);
+			EmitAssign(w, outVarKeyword, targetVar, tmp);
+			return;
+		}
+
+		if (type == "bool")
+		{
+			EmitAssign(w, outVarKeyword, targetVar, $"bool.TryParse({rawExpr}, out var tmpBool) ? tmpBool : true");
+			return;
+		}
+
+		if (outVarKeyword)
+			w.Line($"var {targetVar} = {rawExpr};");
+		else
+			w.Line($"{targetVar} = {rawExpr}; // fallback");
 	}
 
 	// ── Union assembly ────────────────────────────────────────────────────────
@@ -1949,71 +1396,49 @@ public sealed partial class CliParserGenerator
 	/// selected case, reads every case's <c>--{case}-{prop}</c> flags, then switches on the case name to
 	/// construct the union value. Case flags of an unselected case are silently unused.
 	/// </summary>
-	private static void EmitUnionFlagAssembly(
-		StringBuilder sb,
-		ParameterModel p,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
-	)
+	private static void EmitUnionFlagAssembly(CodeWriter w, ParameterModel p, ParseFailure failure)
 	{
 		if (p.UnionTypeFq is null || p.UnionCases.IsDefaultOrEmpty)
 			return;
 		var flagKey = Escape(p.CliLongName);
 		var caseVar = "__union_case_" + p.LocalVarName;
 
-		sb.AppendLine($"\t\t\tflags.TryGetValue(\"{flagKey}\", out var {caseVar});");
+		w.Line($"flags.TryGetValue(\"{flagKey}\", out var {caseVar});");
 		if (p.IsRequired)
-		{
-			sb.AppendLine($"\t\t\tif ({caseVar} is null)");
-			sb.AppendLine("\t\t\t{");
-			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: missing required flag --{flagKey}.\");");
-			EmitAfterCliParseErrorHelp(sb, p, "\t\t\t\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-			sb.AppendLine($"\t\t\t\t{failureExit};");
-			sb.AppendLine("\t\t\t}");
-		}
+			EmitParseError(w, $"{caseVar} is null", ErrorLine($"Error: missing required flag --{flagKey}."), p, failure);
 
-		EmitUnionCasePropReads(sb, p, failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-		EmitUnionCaseSwitch(sb, p, caseVar, $"--{flagKey}", failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
+		EmitUnionCasePropReads(w, p, failure);
+		EmitUnionCaseSwitch(w, p, caseVar, $"--{flagKey}", failure);
 	}
 
 	/// <summary>
 	/// Emits post-loop code for union [Argument] mode: reads <c>positionals[posIndex]</c> as the selected case,
 	/// reads every case's bare <c>--{prop}</c> flags, then switches on the case name to construct the union value.
 	/// </summary>
-	private static void EmitUnionArgumentAssembly(
-		StringBuilder sb,
-		ParameterModel p,
-		int posIndex,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
-	)
+	private static void EmitUnionArgumentAssembly(CodeWriter w, ParameterModel p, int posIndex, ParseFailure failure)
 	{
 		if (p.UnionTypeFq is null || p.UnionCases.IsDefaultOrEmpty)
 			return;
+		var argName = $"<{Escape(p.CliLongName)}>";
 		var caseVar = "__union_case_" + p.LocalVarName;
 
 		if (p.IsRequired)
 		{
-			sb.AppendLine($"\t\t\tif (positionals.Count <= {posIndex})");
-			sb.AppendLine("\t\t\t{");
-			sb.AppendLine($"\t\t\t\tConsole.Error.WriteLine(\"Error: missing required argument <{Escape(p.CliLongName)}>.\");");
-			if (helpMethodName is not null)
-				sb.AppendLine($"\t\t\t\t{helpMethodName}();");
-			sb.AppendLine($"\t\t\t\t{failureExit};");
-			sb.AppendLine("\t\t\t}");
-			sb.AppendLine($"\t\t\tvar {caseVar} = positionals[{posIndex}];");
+			using (w.If($"positionals.Count <= {posIndex}"))
+			{
+				w.Line(ErrorLine($"Error: missing required argument {argName}."));
+				if (failure.HelpMethod is not null)
+					w.Line($"{failure.HelpMethod}();");
+				w.Line(failure.Exit + ";");
+			}
+
+			w.Line($"var {caseVar} = positionals[{posIndex}];");
 		}
 		else
-		{
-			sb.AppendLine($"\t\t\tvar {caseVar} = positionals.Count > {posIndex} ? positionals[{posIndex}] : null;");
-		}
+			w.Line($"var {caseVar} = positionals.Count > {posIndex} ? positionals[{posIndex}] : null;");
 
-		EmitUnionCasePropReads(sb, p, failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-		EmitUnionCaseSwitch(sb, p, caseVar, $"<{Escape(p.CliLongName)}>", failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
+		EmitUnionCasePropReads(w, p, failure);
+		EmitUnionCaseSwitch(w, p, caseVar, argName, failure);
 	}
 
 	private static string UnionCasePropFlagName(ParameterModel union, UnionCasePropInfo prop) => union.UnionIsArgument ? prop.CliName : prop.FlagModeName;
@@ -2022,14 +1447,7 @@ public sealed partial class CliParserGenerator
 		"__up_" + union.LocalVarName + "_" + Naming.SanitizeIdentifier(c.CliName) + "_" + Naming.SanitizeIdentifier(prop.CliName);
 
 	/// <summary>Reads and parses every case property flag, whichever case is selected.</summary>
-	private static void EmitUnionCasePropReads(
-		StringBuilder sb,
-		ParameterModel p,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
-	)
+	private static void EmitUnionCasePropReads(CodeWriter w, ParameterModel p, ParseFailure failure)
 	{
 		foreach (var c in p.UnionCases)
 		{
@@ -2040,297 +1458,155 @@ public sealed partial class CliParserGenerator
 				if (prop.Special == BoolSpecialKind.Bool)
 				{
 					// A bool that defaults to true is switched off with --no-{flag}.
-					sb.AppendLine(
+					w.Line(
 						UnionBoolDefaultsTrue(prop)
-							? $"\t\t\tvar {propVar} = !flags.ContainsKey(\"no-{Escape(flagName)}\");"
-							: $"\t\t\tvar {propVar} = flags.ContainsKey(\"{Escape(flagName)}\");"
+							? $"var {propVar} = !flags.ContainsKey({Quote("no-" + flagName)});"
+							: $"var {propVar} = flags.ContainsKey({Quote(flagName)});"
 					);
 					continue;
 				}
-				sb.AppendLine($"\t\t\tflags.TryGetValue(\"{Escape(flagName)}\", out var {propVar}Raw);");
-				EmitUnionPropParse(
-					sb,
-					prop,
-					flagName,
-					propVar + "Raw",
-					propVar + "_parsed",
-					"\t\t\t",
-					failureExit,
-					helpMethodName,
-					flagHelpStdErrMethodName,
-					parseFailureRunHint
-				);
+
+				w.Line($"flags.TryGetValue({Quote(flagName)}, out var {propVar}Raw);");
+				EmitUnionPropParse(w, prop, flagName, propVar + "Raw", propVar + "_parsed", failure);
 			}
 		}
 	}
 
 	/// <summary>Switches on the selected case name and constructs the union value from that case's properties.</summary>
-	private static void EmitUnionCaseSwitch(
-		StringBuilder sb,
-		ParameterModel p,
-		string caseVar,
-		string displayName,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
-	)
+	private static void EmitUnionCaseSwitch(CodeWriter w, ParameterModel p, string caseVar, string displayName, ParseFailure failure)
 	{
-		sb.AppendLine($"\t\t\t{p.UnionTypeFq} {p.LocalVarName} = default;");
-		var ind = "\t\t\t";
-		if (!p.IsRequired)
+		void CaseSwitch()
 		{
-			// Optional and not given: the union keeps its default value.
-			sb.AppendLine($"\t\t\tif ({caseVar} is not null)");
-			sb.AppendLine("\t\t\t{");
-			ind = "\t\t\t\t";
+			using (w.Switch($"{caseVar}.ToLowerInvariant()"))
+			{
+				foreach (var c in p.UnionCases)
+				{
+					var propArgs = c.Properties.Select(prop => UnionCasePropVar(p, c, prop) + (prop.Special == BoolSpecialKind.Bool ? "" : "_parsed"));
+					using (w.Case(Quote(c.CliName)))
+					{
+						w.Line($"{p.LocalVarName} = new {p.UnionTypeFq}(new {c.TypeFq}({string.Join(", ", propArgs)}));");
+						w.Line("break;");
+					}
+				}
+
+				var expected = Escape(string.Join(", ", p.UnionCases.Select(static c => c.CliName)));
+				EmitInvalidDefaultCase(
+					w,
+					$"Console.Error.WriteLine($\"Error: invalid value for {displayName}: '{{{caseVar}}}'. Expected one of: {expected}.\");",
+					p,
+					failure
+				);
+			}
 		}
 
-		sb.AppendLine($"{ind}switch ({caseVar}.ToLowerInvariant())");
-		sb.AppendLine($"{ind}{{");
-		foreach (var c in p.UnionCases)
+		w.Line($"{p.UnionTypeFq} {p.LocalVarName} = default;");
+		if (p.IsRequired)
+			CaseSwitch();
+		else
 		{
-			sb.AppendLine($"{ind}\tcase \"{Escape(c.CliName)}\":");
-			var propArgs = new StringBuilder();
-			foreach (var prop in c.Properties)
-			{
-				if (propArgs.Length > 0)
-					propArgs.Append(", ");
-				var propVar = UnionCasePropVar(p, c, prop);
-				propArgs.Append(prop.Special == BoolSpecialKind.Bool ? propVar : propVar + "_parsed");
-			}
-			sb.AppendLine($"{ind}\t\t{p.LocalVarName} = new {p.UnionTypeFq}(new {c.TypeFq}({propArgs}));");
-			sb.AppendLine($"{ind}\t\tbreak;");
+			// Optional and not given: the union keeps its default value.
+			using (w.If($"{caseVar} is not null"))
+				CaseSwitch();
 		}
-		sb.AppendLine($"{ind}\tdefault:");
-		sb.AppendLine(
-			$"{ind}\t\tConsole.Error.WriteLine($\"Error: invalid value for {displayName}: '{{{caseVar}}}'. Expected one of: {Escape(string.Join(", ", p.UnionCases.Select(static c => c.CliName)))}.\");"
-		);
-		EmitAfterCliParseErrorHelp(sb, p, ind + "\t\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-		sb.AppendLine($"{ind}\t\t{failureExit};");
-		sb.AppendLine($"{ind}\t\tbreak;");
-		sb.AppendLine($"{ind}}}");
-		if (!p.IsRequired)
-			sb.AppendLine("\t\t\t}");
+	}
+
+	/// <summary>A <c>default:</c> section that rejects a value no other case matches.</summary>
+	private static void EmitInvalidDefaultCase(CodeWriter w, string errorStatement, ParameterModel p, ParseFailure failure)
+	{
+		using (w.Case("default"))
+		{
+			w.Line(errorStatement);
+			EmitAfterCliParseErrorHelp(w, p, failure);
+			w.Line(failure.Exit + ";");
+			w.Line("break;");
+		}
 	}
 
 	/// <summary>
 	/// Emits parse code for a single union case property from a raw string variable into a parsed variable.
 	/// An absent flag keeps the case property's default; a value that does not parse is a parse error.
 	/// </summary>
-	private static void EmitUnionPropParse(
-		StringBuilder sb,
-		UnionCasePropInfo prop,
-		string flagName,
-		string rawVar,
-		string parsedVar,
-		string ind,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName,
-		string? parseFailureRunHint
-	)
+	private static void EmitUnionPropParse(CodeWriter w, UnionCasePropInfo prop, string flagName, string rawVar, string parsedVar, ParseFailure failure)
 	{
+		var helpRow = UnionCasePropHelpRow(flagName, prop, "");
+		var invalidValue = InvalidValueError("value", helpRow, rawVar);
 		if (prop.ScalarKind == CliScalarKind.Enum && prop.EnumTypeFq is not null && !prop.EnumMemberNames.IsDefaultOrEmpty)
 		{
-			sb.AppendLine($"{ind}{prop.EnumTypeFq} {parsedVar} = {prop.DefaultValueLiteral ?? "default"};");
-			sb.AppendLine($"{ind}if ({rawVar} is not null)");
-			sb.AppendLine($"{ind}{{");
-			sb.AppendLine($"{ind}\tswitch ({rawVar}.ToLowerInvariant())");
-			sb.AppendLine($"{ind}\t{{");
-			for (var i = 0; i < prop.EnumMemberNames.Length; i++)
+			w.Line($"{prop.EnumTypeFq} {parsedVar} = {prop.DefaultValueLiteral ?? "default"};");
+			using (w.If($"{rawVar} is not null"))
+			using (w.Switch($"{rawVar}.ToLowerInvariant()"))
 			{
-				var member = prop.EnumMemberNames[i];
-				var cli = ResolveEnumMemberCliName(prop.EnumMemberCliNames, i, member);
-				sb.AppendLine($"{ind}\t\tcase \"{Escape(cli.ToLowerInvariant())}\": {parsedVar} = {prop.EnumTypeFq}.{member}; break;");
+				for (var i = 0; i < prop.EnumMemberNames.Length; i++)
+				{
+					var member = prop.EnumMemberNames[i];
+					var cli = ResolveEnumMemberCliName(prop.EnumMemberCliNames, i, member);
+					w.Line($"case {Quote(cli.ToLowerInvariant())}: {parsedVar} = {prop.EnumTypeFq}.{member}; break;");
+				}
+
+				EmitInvalidDefaultCase(w, invalidValue, helpRow, failure);
 			}
-			sb.AppendLine($"{ind}\t\tdefault:");
-			sb.AppendLine($"{ind}\t\t\tConsole.Error.WriteLine($\"Error: invalid value for --{Escape(flagName)}: '{{{rawVar}}}'.\");");
-			EmitAfterCliParseErrorHelp(
-				sb,
-				UnionCasePropHelpRow(flagName, prop, ""),
-				ind + "\t\t\t",
-				helpMethodName,
-				flagHelpStdErrMethodName,
-				parseFailureRunHint
-			);
-			sb.AppendLine($"{ind}\t\t\t{failureExit};");
-			sb.AppendLine($"{ind}\t\t\tbreak;");
-			sb.AppendLine($"{ind}\t}}");
-			sb.AppendLine($"{ind}}}");
+
 			return;
 		}
 
-		var tryParse = prop.ScalarKind != CliScalarKind.Primitive
-			? null
-			: prop.TypeName switch
-			{
-				"int" =>
-					$"int.TryParse({rawVar}, global::System.Globalization.NumberStyles.Integer, global::System.Globalization.CultureInfo.InvariantCulture, out {parsedVar})",
-				"long" =>
-					$"long.TryParse({rawVar}, global::System.Globalization.NumberStyles.Integer, global::System.Globalization.CultureInfo.InvariantCulture, out {parsedVar})",
-				"float" =>
-					$"float.TryParse({rawVar}, global::System.Globalization.NumberStyles.Float | global::System.Globalization.NumberStyles.AllowThousands, global::System.Globalization.CultureInfo.InvariantCulture, out {parsedVar})",
-				"double" =>
-					$"double.TryParse({rawVar}, global::System.Globalization.NumberStyles.Float | global::System.Globalization.NumberStyles.AllowThousands, global::System.Globalization.CultureInfo.InvariantCulture, out {parsedVar})",
-				"decimal" =>
-					$"decimal.TryParse({rawVar}, global::System.Globalization.NumberStyles.Number, global::System.Globalization.CultureInfo.InvariantCulture, out {parsedVar})",
-				_ => null
-			};
-
-		if (tryParse is null)
+		if (prop.ScalarKind != CliScalarKind.Primitive || !IsNumericTypeName(prop.TypeName))
 		{
 			// String or unrecognized: use the raw value, falling back to the property's default.
 			var fallback = prop.DefaultValueLiteral is { } d && d != "null" ? " ?? " + d : "";
-			sb.AppendLine($"{ind}var {parsedVar} = {rawVar}{fallback};");
+			w.Line($"var {parsedVar} = {rawVar}{fallback};");
 			return;
 		}
 
-		sb.AppendLine($"{ind}{prop.TypeName} {parsedVar} = {prop.DefaultValueLiteral ?? "default"};");
-		sb.AppendLine($"{ind}if ({rawVar} is not null && !{tryParse})");
-		sb.AppendLine($"{ind}{{");
-		sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid value for --{Escape(flagName)}: '{{{rawVar}}}'.\");");
-		EmitAfterCliParseErrorHelp(sb, UnionCasePropHelpRow(flagName, prop, ""), ind + "\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-		sb.AppendLine($"{ind}\t{failureExit};");
-		sb.AppendLine($"{ind}}}");
+		w.Line($"{prop.TypeName} {parsedVar} = {prop.DefaultValueLiteral ?? "default"};");
+		var tryParse = ScalarTryParseCall(prop.TypeName, rawVar, "out " + parsedVar, "global::System.Globalization.");
+		EmitParseError(w, $"{rawVar} is not null && !{tryParse}", invalidValue, helpRow, failure);
 	}
 
-	private static void EmitNullableNumericParseFromString(
-		StringBuilder sb,
-		ParameterModel p,
-		string rawExpr,
-		string targetVar,
-		string ind,
-		bool outVarKeyword,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName = null,
-		string? parseFailureRunHint = null
-	)
+	/// <summary>A <c>T?</c> of a built-in value type: null when there is no text, else what <c>T</c>'s <c>TryParse</c> gives.</summary>
+	private static void EmitNullableParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
-		var e = Escape(p.CliLongName);
-		var tmpVar = "__nullableNumericParsed_" + p.LocalVarName;
-		var parsedOut = "__nv_" + p.LocalVarName;
-		var csharpNullable = GetCSharpCliType(p);
-
-		sb.AppendLine($"{ind}{csharpNullable} {tmpVar} = null;");
-		sb.AppendLine($"{ind}if ({rawExpr} is not null)");
-		sb.AppendLine($"{ind}{{");
-
-		switch (p.TypeName)
+		var type = p.TypeName.TrimEnd('?');
+		var (nullable, value) = ParsesIntoTarget(type)
+			? ("__nullableNumericParsed_" + p.LocalVarName, "__nv_" + p.LocalVarName)
+			: ("__nullableTemporalParsed_" + p.LocalVarName, "__nt_" + p.LocalVarName);
+		w.Line($"{GetCSharpCliType(p)} {nullable} = null;");
+		using (w.If($"{rawExpr} is not null"))
 		{
-			case "int?":
-				sb.AppendLine($"{ind}\tif (!int.TryParse({rawExpr}, NumberStyles.Integer, CultureInfo.InvariantCulture, out var {parsedOut}))");
-				break;
-			case "long?":
-				sb.AppendLine($"{ind}\tif (!long.TryParse({rawExpr}, NumberStyles.Integer, CultureInfo.InvariantCulture, out var {parsedOut}))");
-				break;
-			case "float?":
-				sb.AppendLine(
-					$"{ind}\tif (!float.TryParse({rawExpr}, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var {parsedOut}))"
-				);
-				break;
-			case "double?":
-				sb.AppendLine(
-					$"{ind}\tif (!double.TryParse({rawExpr}, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out var {parsedOut}))"
-				);
-				break;
-			case "decimal?":
-				sb.AppendLine($"{ind}\tif (!decimal.TryParse({rawExpr}, NumberStyles.Number, CultureInfo.InvariantCulture, out var {parsedOut}))");
-				break;
-			case "byte?":
-				sb.AppendLine($"{ind}\tif (!byte.TryParse({rawExpr}, NumberStyles.Integer, CultureInfo.InvariantCulture, out var {parsedOut}))");
-				break;
-			case "char?":
-				sb.AppendLine($"{ind}\tif (!char.TryParse({rawExpr}, out var {parsedOut}))");
-				break;
-			case "Guid?":
-				sb.AppendLine($"{ind}\tif (!global::System.Guid.TryParse({rawExpr}, out var {parsedOut}))");
-				break;
-			default:
-				throw new InvalidOperationException($"Unexpected nullable numeric type '{p.TypeName}'.");
+			EmitParseError(w, $"!{ScalarTryParseCall(type, rawExpr, "out var " + value)}", InvalidValueError(type, p, rawExpr), p, failure);
+			w.Line($"{nullable} = {value};");
 		}
 
-		sb.AppendLine($"{ind}\t{{");
-		sb.AppendLine($"{ind}\t\tConsole.Error.WriteLine($\"Error: invalid {p.TypeName.TrimEnd('?')} for --{e}: '{{{rawExpr}}}'.\");");
-		EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-		sb.AppendLine($"{ind}\t\t{failureExit};");
-		sb.AppendLine($"{ind}\t}}");
-		sb.AppendLine($"{ind}\t{tmpVar} = {parsedOut};");
-		sb.AppendLine($"{ind}}}");
-
-		if (outVarKeyword)
-			sb.AppendLine($"{ind}var {targetVar} = {tmpVar};");
-		else
-			sb.AppendLine($"{ind}{targetVar} = {tmpVar};");
+		EmitAssign(w, outVarKeyword, targetVar, nullable);
 	}
 
-	private static void EmitNullableTemporalParseFromString(
-		StringBuilder sb,
-		ParameterModel p,
-		string rawExpr,
-		string targetVar,
-		string ind,
-		bool outVarKeyword,
-		string failureExit,
-		string? helpMethodName,
-		string? flagHelpStdErrMethodName = null,
-		string? parseFailureRunHint = null
-	)
+	/// <summary>
+	/// Calls the handler and turns its result into the exit code: <c>return</c> it, or with middleware
+	/// (<paramref name="commandContextVar"/>) store it on the context. <paramref name="awaited"/> awaits a task, and
+	/// <paramref name="returnsExitCode"/> uses the handler's <c>int</c> result rather than 0.
+	/// </summary>
+	private static void EmitHandlerCall(CodeWriter w, string call, bool awaited, bool returnsExitCode, string? commandContextVar)
 	{
-		var e = Escape(p.CliLongName);
-		var tmpVar = "__nullableTemporalParsed_" + p.LocalVarName;
-		var parsedOut = "__nt_" + p.LocalVarName;
-		var csharpNullable = GetCSharpCliType(p);
-
-		sb.AppendLine($"{ind}{csharpNullable} {tmpVar} = null;");
-		sb.AppendLine($"{ind}if ({rawExpr} is not null)");
-		sb.AppendLine($"{ind}{{");
-
-		switch (p.TypeName)
+		var expr = awaited ? $"await {call}.ConfigureAwait(false)" : call;
+		if (!returnsExitCode)
 		{
-			case "DateTime?":
-				sb.AppendLine(
-					$"{ind}\tif (!global::System.DateTime.TryParse({rawExpr}, CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind | global::System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var {parsedOut}))"
-				);
-				break;
-			case "DateTimeOffset?":
-				sb.AppendLine(
-					$"{ind}\tif (!global::System.DateTimeOffset.TryParse({rawExpr}, CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.RoundtripKind | global::System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var {parsedOut}))"
-				);
-				break;
-			case "TimeSpan?":
-				sb.AppendLine($"{ind}\tif (!global::Nullean.Argh.ArghTimeSpan.TryParse({rawExpr}, out var {parsedOut}))");
-				break;
-			case "DateOnly?":
-				sb.AppendLine(
-					$"{ind}\tif (!global::System.DateOnly.TryParse({rawExpr}, CultureInfo.InvariantCulture, global::System.Globalization.DateTimeStyles.None, out var {parsedOut}))"
-				);
-				break;
-			default:
-				throw new InvalidOperationException($"Unexpected nullable temporal type '{p.TypeName}'.");
+			w.Line(expr + ";");
+			expr = "0";
 		}
 
-		sb.AppendLine($"{ind}\t{{");
-		sb.AppendLine($"{ind}\t\tConsole.Error.WriteLine($\"Error: invalid {p.TypeName.TrimEnd('?')} for --{e}: '{{{rawExpr}}}'.\");");
-		EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
-		sb.AppendLine($"{ind}\t\t{failureExit};");
-		sb.AppendLine($"{ind}\t}}");
-		sb.AppendLine($"{ind}\t{tmpVar} = {parsedOut};");
-		sb.AppendLine($"{ind}}}");
-
-		if (outVarKeyword)
-			sb.AppendLine($"{ind}var {targetVar} = {tmpVar};");
+		if (commandContextVar is null)
+			w.Return(expr);
 		else
-			sb.AppendLine($"{ind}{targetVar} = {tmpVar};");
+		{
+			w.Line($"{commandContextVar}.ExitCode = {expr};");
+			w.Line("return;");
+		}
 	}
 
 	private static void EmitInvocation(
-		StringBuilder sb,
+		CodeWriter w,
 		CommandModel cmd,
 		string ctExpr = "ct",
 		string? commandContextVar = null,
-		string lineIndent = "\t\t\t",
 		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions =
 			default
 	)
@@ -2338,7 +1614,7 @@ public sealed partial class CliParserGenerator
 		// Lambda commands: invoke through ArghApp.GetRegisteredLambda with a cast
 		if (cmd.IsLambda && !string.IsNullOrEmpty(cmd.LambdaStorageKey))
 		{
-			EmitLambdaInvocation(sb, cmd, ctExpr, commandContextVar, lineIndent);
+			EmitLambdaInvocation(w, cmd, ctExpr, commandContextVar);
 			return;
 		}
 
@@ -2412,90 +1688,20 @@ public sealed partial class CliParserGenerator
 		var argList = string.Join(", ", args);
 		var call = cmd.RequiresInstance ? $"__cmdHandler.{cmd.MethodName}({argList})" : $"{cmd.ContainingTypeFq}.{cmd.MethodName}({argList})";
 
-		var ret0 = commandContextVar is null ? $"{lineIndent}return 0;" : $"{lineIndent}{commandContextVar}.ExitCode = 0;\n{lineIndent}return;";
-
-		var retFq = cmd.ReturnTypeFq;
-		// Empty string means no return type info (shouldn't happen for method handlers).
-		// Note: retFq comes from SymbolDisplayFormat.FullyQualifiedFormat, which renders special
+		// Note: ReturnTypeFq comes from SymbolDisplayFormat.FullyQualifiedFormat, which renders special
 		// types using their C# keyword ("void", "int") rather than "global::System.Void"/"global::System.Int32" —
 		// keep these checks in that form (see also the "int" checks inside Task<int>/ValueTask<int> below).
-		if (retFq == "" || retFq == "void")
-		{
-			sb.AppendLine($"{lineIndent}{call};");
-			sb.AppendLine(ret0);
-			return;
-		}
-
-		if (retFq == "int")
-		{
-			if (commandContextVar is null)
-				sb.AppendLine($"{lineIndent}return {call};");
-			else
-			{
-				sb.AppendLine($"{lineIndent}{commandContextVar}.ExitCode = {call};");
-				sb.AppendLine($"{lineIndent}return;");
-			}
-
-			return;
-		}
-
-		if (retFq == "global::System.Threading.Tasks.Task")
-		{
-			sb.AppendLine($"{lineIndent}await {call}.ConfigureAwait(false);");
-			sb.AppendLine(ret0);
-			return;
-		}
-
-		if (retFq == "global::System.Threading.Tasks.Task<int>")
-		{
-			if (commandContextVar is null)
-				sb.AppendLine($"{lineIndent}return await {call}.ConfigureAwait(false);");
-			else
-			{
-				sb.AppendLine($"{lineIndent}{commandContextVar}.ExitCode = await {call}.ConfigureAwait(false);");
-				sb.AppendLine($"{lineIndent}return;");
-			}
-			return;
-		}
-
-		if (retFq.StartsWith("global::System.Threading.Tasks.Task<", StringComparison.Ordinal))
-		{
-			sb.AppendLine($"{lineIndent}await {call}.ConfigureAwait(false);");
-			sb.AppendLine(ret0);
-			return;
-		}
-
-		if (retFq == "global::System.Threading.Tasks.ValueTask")
-		{
-			sb.AppendLine($"{lineIndent}await {call}.ConfigureAwait(false);");
-			sb.AppendLine(ret0);
-			return;
-		}
-
-		if (retFq == "global::System.Threading.Tasks.ValueTask<int>")
-		{
-			if (commandContextVar is null)
-				sb.AppendLine($"{lineIndent}return await {call}.ConfigureAwait(false);");
-			else
-			{
-				sb.AppendLine($"{lineIndent}{commandContextVar}.ExitCode = await {call}.ConfigureAwait(false);");
-				sb.AppendLine($"{lineIndent}return;");
-			}
-			return;
-		}
-
-		if (retFq.StartsWith("global::System.Threading.Tasks.ValueTask<", StringComparison.Ordinal))
-		{
-			sb.AppendLine($"{lineIndent}await {call}.ConfigureAwait(false);");
-			sb.AppendLine(ret0);
-			return;
-		}
-
-		sb.AppendLine($"{lineIndent}{call};");
-		sb.AppendLine(ret0);
+		// An empty string means no return type info (shouldn't happen for method handlers).
+		var retFq = cmd.ReturnTypeFq;
+		var awaited = retFq is "global::System.Threading.Tasks.Task" or "global::System.Threading.Tasks.ValueTask" || retFq.StartsWith(
+			"global::System.Threading.Tasks.Task<",
+			StringComparison.Ordinal
+		) || retFq.StartsWith("global::System.Threading.Tasks.ValueTask<", StringComparison.Ordinal);
+		var returnsExitCode = retFq is "int" or "global::System.Threading.Tasks.Task<int>" or "global::System.Threading.Tasks.ValueTask<int>";
+		EmitHandlerCall(w, call, awaited, returnsExitCode, commandContextVar);
 	}
 
-	private static void EmitLambdaInvocation(StringBuilder sb, CommandModel cmd, string ctExpr, string? commandContextVar, string lineIndent)
+	private static void EmitLambdaInvocation(CodeWriter w, CommandModel cmd, string ctExpr, string? commandContextVar)
 	{
 		var lambdaArgs = new List<string>();
 		foreach (var p in cmd.Parameters)
@@ -2510,55 +1716,22 @@ public sealed partial class CliParserGenerator
 			? "global::System.Delegate"
 			: cmd.LambdaDelegateFq;
 
-		var lambdaRet0 = commandContextVar is null ? $"{lineIndent}return 0;" : $"{lineIndent}{commandContextVar}.ExitCode = 0;\n{lineIndent}return;";
-
-		var lambdaRetFq = cmd.ReturnTypeFq;
-		var lambdaIsTaskOfInt = lambdaRetFq == "global::System.Threading.Tasks.Task<int>" || lambdaRetFq == "global::System.Threading.Tasks.ValueTask<int>";
-
 		if (castType == "global::System.Delegate")
 		{
 			// Fallback: use DynamicInvoke
-			sb.AppendLine($"{lineIndent}var __lambdaDelegate = ArghApp.GetRegisteredLambda(\"{Escape(cmd.LambdaStorageKey)}\");");
-			sb.AppendLine($"{lineIndent}__lambdaDelegate?.DynamicInvoke({lambdaArgList});");
-			sb.AppendLine(lambdaRet0);
+			w.Line($"var __lambdaDelegate = ArghApp.GetRegisteredLambda({Quote(cmd.LambdaStorageKey)});");
+			EmitHandlerCall(w, $"__lambdaDelegate?.DynamicInvoke({lambdaArgList})", awaited: false, returnsExitCode: false, commandContextVar);
+			return;
 		}
-		else
-		{
-			sb.AppendLine($"{lineIndent}var __lambdaDelegate = (({castType})ArghApp.GetRegisteredLambda(\"{Escape(cmd.LambdaStorageKey)}\")!);");
-			if (
-				lambdaRetFq == "global::System.Threading.Tasks.Task" ||
-				(lambdaRetFq.StartsWith("global::System.Threading.Tasks.Task<", System.StringComparison.Ordinal) && !lambdaIsTaskOfInt)
-			)
-			{
-				sb.AppendLine($"{lineIndent}await __lambdaDelegate({lambdaArgList}).ConfigureAwait(false);");
-				sb.AppendLine(lambdaRet0);
-			}
-			else if (lambdaIsTaskOfInt)
-			{
-				if (commandContextVar is null)
-					sb.AppendLine($"{lineIndent}return await __lambdaDelegate({lambdaArgList}).ConfigureAwait(false);");
-				else
-				{
-					sb.AppendLine($"{lineIndent}{commandContextVar}.ExitCode = await __lambdaDelegate({lambdaArgList}).ConfigureAwait(false);");
-					sb.AppendLine($"{lineIndent}return;");
-				}
-			}
-			else if (lambdaRetFq == "int")
-			{
-				if (commandContextVar is null)
-					sb.AppendLine($"{lineIndent}return __lambdaDelegate({lambdaArgList});");
-				else
-				{
-					sb.AppendLine($"{lineIndent}{commandContextVar}.ExitCode = __lambdaDelegate({lambdaArgList});");
-					sb.AppendLine($"{lineIndent}return;");
-				}
-			}
-			else
-			{
-				sb.AppendLine($"{lineIndent}__lambdaDelegate({lambdaArgList});");
-				sb.AppendLine(lambdaRet0);
-			}
-		}
+
+		var lambdaRetFq = cmd.ReturnTypeFq;
+		var lambdaIsTaskOfInt = lambdaRetFq == "global::System.Threading.Tasks.Task<int>" || lambdaRetFq == "global::System.Threading.Tasks.ValueTask<int>";
+		var awaited = lambdaIsTaskOfInt || lambdaRetFq == "global::System.Threading.Tasks.Task" || lambdaRetFq.StartsWith(
+			"global::System.Threading.Tasks.Task<",
+			StringComparison.Ordinal
+		);
+		w.Line($"var __lambdaDelegate = (({castType})ArghApp.GetRegisteredLambda({Quote(cmd.LambdaStorageKey)})!);");
+		EmitHandlerCall(w, $"__lambdaDelegate({lambdaArgList})", awaited, returnsExitCode: lambdaIsTaskOfInt || lambdaRetFq == "int", commandContextVar);
 	}
 
 	private static IEnumerable<ParameterModel> EnumerateFlagMembers(OptionsTypeModel? model)

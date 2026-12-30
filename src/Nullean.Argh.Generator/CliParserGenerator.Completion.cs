@@ -1,50 +1,48 @@
 using System.Collections.Immutable;
-using System.Text;
 using Microsoft.CodeAnalysis;
 
 namespace Nullean.Argh;
 
 public sealed partial class CliParserGenerator
 {
-	private static void EmitRootCompleteBlock(StringBuilder sb, string indent)
+	private static void EmitRootCompleteBlock(CodeWriter w)
 	{
-		sb.AppendLine(indent + "if (CompletionProtocol.IsCompleteInvocation(args))");
-		sb.AppendLine(indent + "{");
-		sb.AppendLine(indent + "\tif (!CompletionProtocol.TryParseCompleteInvocation(args, out var __shell, out var __words))");
-		sb.AppendLine(indent + "\t{");
-		sb.AppendLine(indent + "\t\tConsole.Error.WriteLine(\"Error: expected '__complete <bash|zsh|fish> -- [words...]'\");");
-		sb.AppendLine(indent + "\t\treturn 2;");
-		sb.AppendLine(indent + "\t}");
-		sb.AppendLine(indent + "\tComplete(__shell, __words);");
-		sb.AppendLine(indent + "\treturn 0;");
-		sb.AppendLine(indent + "}");
-		sb.AppendLine();
+		using (w.If("CompletionProtocol.IsCompleteInvocation(args)"))
+		{
+			using (w.If("!CompletionProtocol.TryParseCompleteInvocation(args, out var __shell, out var __words)"))
+			{
+				w.Line("Console.Error.WriteLine(\"Error: expected '__complete <bash|zsh|fish> -- [words...]'\");");
+				w.Return("2");
+			}
+
+			w.Line("Complete(__shell, __words);");
+			w.Return("0");
+		}
+
+		w.Line();
 	}
 
-	private static void EmitCompletionForApp(StringBuilder sb, AppEmitModel app)
+	private static void EmitCompletionForApp(CodeWriter w, AppEmitModel app)
 	{
-		EmitCompletionHierarchical(sb, app);
+		EmitCompletionHierarchical(w, app);
 	}
 
-	private static void EmitCompletionHierarchical(StringBuilder sb, AppEmitModel app)
+	private static void EmitCompletionHierarchical(CodeWriter w, AppEmitModel app)
 	{
 		var globalMembers = app.GlobalOptionsModel is { FlattenedMembers.Length: > 0 }
 			? app.GlobalOptionsModel.FlattenedMembers
 			: ImmutableArray<ParameterModel>.Empty;
 
-		sb.AppendLine("\t\tprivate static readonly string[] __c_meta_root = new string[] { \"--help\", \"-h\", \"--version\" };");
-		EmitCompletionStringArray(sb, "__c_flags_global", CollectCompletionFlagStrings(globalMembers).ToList());
-		EmitNextSegmentsArray(sb, "__c_next_Root", app.Root, ShortcutNamesAt(app, ImmutableArray<string>.Empty));
+		w.Line("private static readonly string[] __c_meta_root = new string[] { \"--help\", \"-h\", \"--version\" };");
+		EmitCompletionStringArray(w, "__c_flags_global", CollectCompletionFlagStrings(globalMembers).ToList());
+		EmitNextSegmentsArray(w, "__c_next_Root", app.Root, ShortcutNamesAt(app, ImmutableArray<string>.Empty));
 
 		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
 		{
 			var key = CommandNamespacePathKey(path);
-			EmitNextSegmentsArray(sb, $"__c_next_{key}", node, ShortcutNamesAt(app, path));
-			var nsMembers = node.CommandNamespaceOptionsModel is { FlattenedMembers.Length: > 0 }
-				? node.CommandNamespaceOptionsModel.FlattenedMembers
-				: ImmutableArray<ParameterModel>.Empty;
-			var mergedNs = MergeCompletionFlags(globalMembers, nsMembers);
-			EmitCompletionStringArray(sb, $"__c_flags_ns_{key}", mergedNs);
+			EmitNextSegmentsArray(w, $"__c_next_{key}", node, ShortcutNamesAt(app, path));
+			var mergedNs = MergeCompletionFlags(globalMembers, NamespaceOptionMembers(node));
+			EmitCompletionStringArray(w, $"__c_flags_ns_{key}", mergedNs);
 		}
 
 		foreach (var cmd in app.AllCommands.Where(c => !c.IsRootDefault))
@@ -63,402 +61,371 @@ public sealed partial class CliParserGenerator
 				AddUnionCasePropRows(caseRows, p);
 				list.AddRange(CollectCompletionFlagStrings(caseRows.ToImmutableArray()));
 			}
+
 			var distinct = list.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(s => s, StringComparer.Ordinal).ToList();
-			EmitCompletionStringArray(sb, $"__c_flags_cmd_{cmd.RunMethodName}", distinct);
+			EmitCompletionStringArray(w, $"__c_flags_cmd_{cmd.RunMethodName}", distinct);
 		}
 
-		EmitCompleteHierarchicalBody(sb, app, globalMembers);
+		EmitCompleteHierarchicalBody(w, app, globalMembers);
 	}
 
-	private static void EmitCompleteHierarchicalBody(StringBuilder sb, AppEmitModel app, ImmutableArray<ParameterModel> globalMembers)
+	/// <summary>A namespace's flattened options members, or none.</summary>
+	private static ImmutableArray<ParameterModel> NamespaceOptionMembers(RegistryNode node) =>
+		node.CommandNamespaceOptionsModel is { FlattenedMembers.Length: > 0 }
+			? node.CommandNamespaceOptionsModel.FlattenedMembers
+			: ImmutableArray<ParameterModel>.Empty;
+
+	private static void EmitCompleteHierarchicalBody(CodeWriter w, AppEmitModel app, ImmutableArray<ParameterModel> globalMembers)
 	{
-		sb.AppendLine("\t\tprivate static void Complete(CompletionShell shell, ReadOnlySpan<string> words)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\t_ = shell;");
-		sb.AppendLine("\t\t\tif (words.Length == 0)");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tCompletionWriter.WriteFiltered(__c_next_Root, \"\");");
-		sb.AppendLine("\t\t\t\treturn;");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine("\t\t\tvar committed = words.Length > 1 ? words[..(words.Length - 1)].ToArray() : Array.Empty<string>();");
-		sb.AppendLine("\t\t\tvar partial = words[^1];");
-		sb.AppendLine("\t\t\tvar pos = 0;");
-		if (globalMembers.Length > 0)
-			sb.AppendLine("\t\t\tpos = ConsumeForComplete_Global(committed, pos, committed.Length);");
-
-		sb.AppendLine("\t\t\tif (pos == committed.Length)");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tif (partial.Length > 0 && partial[0] == '-')");
-		sb.AppendLine("\t\t\t\t\tCompletionWriter.WriteFiltered(MergeSpans(__c_flags_global, __c_meta_root), partial);");
-		sb.AppendLine("\t\t\t\telse");
-		sb.AppendLine("\t\t\t\t\tCompletionWriter.WriteFiltered(__c_next_Root, partial);");
-		sb.AppendLine("\t\t\t\treturn;");
-		sb.AppendLine("\t\t\t}");
-		if (app.Aliases.Count > 0)
-			sb.AppendLine("\t\t\tcommitted = ApplyAliases(committed, pos, true);");
-		sb.AppendLine("\t\t\tvar current = \"Root\";");
-		sb.AppendLine("\t\t\twhile (pos < committed.Length)");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tvar tok = committed[pos];");
-		sb.AppendLine("\t\t\t\tif (tok.Length > 0 && tok[0] == '-')");
-		sb.AppendLine("\t\t\t\t\treturn;");
-		sb.AppendLine("\t\t\t\tif (TryDescendNamespace(ref current, tok))");
-		sb.AppendLine("\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\tpos++;");
-		sb.AppendLine("\t\t\t\t\tpos = ConsumeForNamespace(current, committed, pos, committed.Length);");
-		sb.AppendLine("\t\t\t\t\tif (pos == committed.Length)");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tWriteAtNamespace(current, partial);");
-		sb.AppendLine("\t\t\t\t\t\treturn;");
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\tcontinue;");
-		sb.AppendLine("\t\t\t\t}");
-		sb.AppendLine("\t\t\t\tif (TryMatchCommand(current, tok, out var runName))");
-		sb.AppendLine("\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\tpos++;");
-		sb.AppendLine("\t\t\t\t\tpos = ConsumeCommandTail(runName, committed, pos, committed.Length);");
-		sb.AppendLine("\t\t\t\t\tif (partial.Length > 0 && partial[0] == '-')");
-		sb.AppendLine("\t\t\t\t\t\tCompletionWriter.WriteFiltered(FlagsForCommand(runName), partial);");
-		sb.AppendLine("\t\t\t\t\treturn;");
-		sb.AppendLine("\t\t\t\t}");
-		sb.AppendLine("\t\t\t\treturn;");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
-
-		EmitConsumeForCompleteGlobal(sb, globalMembers);
-		EmitMergeSpansHelper(sb);
-		EmitFlagsForCommandSwitch(sb, app);
-		EmitConsumeCommandTailSwitch(sb, app);
-		EmitNamespaceConsumeAndDescend(sb, app);
-		EmitTryDescendNamespace(sb, app);
-		EmitTryMatchCommandMethod(sb, app);
-		EmitWriteAtNamespace(sb, app);
-	}
-
-	private static void EmitMergeSpansHelper(StringBuilder sb)
-	{
-		sb.AppendLine("\t\tprivate static ReadOnlySpan<string> MergeSpans(ReadOnlySpan<string> a, ReadOnlySpan<string> b)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\tif (a.Length == 0) return b;");
-		sb.AppendLine("\t\t\tif (b.Length == 0) return a;");
-		sb.AppendLine("\t\t\tvar r = new string[a.Length + b.Length];");
-		sb.AppendLine("\t\t\ta.CopyTo(r.AsSpan(0, a.Length));");
-		sb.AppendLine("\t\t\tb.CopyTo(r.AsSpan(a.Length));");
-		sb.AppendLine("\t\t\treturn r;");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
-	}
-
-	private static void EmitFlagsForCommandSwitch(StringBuilder sb, AppEmitModel app)
-	{
-		sb.AppendLine("\t\tprivate static ReadOnlySpan<string> FlagsForCommand(string runMethodName)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\tswitch (runMethodName)");
-		sb.AppendLine("\t\t\t{");
-		foreach (var cmd in app.AllCommands.Where(c => !c.IsRootDefault))
-			sb.AppendLine($"\t\t\t\tcase \"{Escape(cmd.RunMethodName)}\": return __c_flags_cmd_{cmd.RunMethodName};");
-
-		sb.AppendLine("\t\t\t\tdefault: return default;");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
-	}
-
-	private static void EmitConsumeCommandTailSwitch(StringBuilder sb, AppEmitModel app)
-	{
-		sb.AppendLine("\t\tprivate static int ConsumeCommandTail(string runMethodName, string[] committed, int pos, int end)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\tswitch (runMethodName)");
-		sb.AppendLine("\t\t\t{");
-		foreach (var cmd in app.AllCommands.Where(c => !c.IsRootDefault))
-			sb.AppendLine($"\t\t\t\tcase \"{Escape(cmd.RunMethodName)}\": return ConsumeForComplete_Command_{cmd.RunMethodName}(committed, pos, end);");
-
-		sb.AppendLine("\t\t\t\tdefault: return pos;");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
-		foreach (var cmd in app.AllCommands.Where(c => !c.IsRootDefault))
-			EmitOptionsConsumeForComplete(sb, $"ConsumeForComplete_Command_{cmd.RunMethodName}", cmd.Parameters);
-	}
-
-	private static void EmitWriteAtNamespace(StringBuilder sb, AppEmitModel app)
-	{
-		sb.AppendLine("\t\tprivate static void WriteAtNamespace(string current, string partial)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\tif (partial.Length > 0 && partial[0] == '-')");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tswitch (current)");
-		sb.AppendLine("\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\tcase \"Root\":");
-		sb.AppendLine("\t\t\t\t\t\tCompletionWriter.WriteFiltered(MergeSpans(__c_flags_global, __c_meta_root), partial);");
-		sb.AppendLine("\t\t\t\t\t\tbreak;");
-		foreach ((var _, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
+		using (w.Block("private static void Complete(CompletionShell shell, ReadOnlySpan<string> words)"))
 		{
-			var key = CommandNamespacePathKey(path);
-			sb.AppendLine($"\t\t\t\t\tcase \"{Escape(key)}\":");
-			sb.AppendLine($"\t\t\t\t\t\tCompletionWriter.WriteFiltered(__c_flags_ns_{key}, partial);");
-			sb.AppendLine("\t\t\t\t\t\tbreak;");
+			w.Line("_ = shell;");
+			using (w.If("words.Length == 0"))
+			{
+				w.Line("CompletionWriter.WriteFiltered(__c_next_Root, \"\");");
+				w.Line("return;");
+			}
+
+			w.Line("var committed = words.Length > 1 ? words[..(words.Length - 1)].ToArray() : Array.Empty<string>();");
+			w.Line("var partial = words[^1];");
+			w.Line("var pos = 0;");
+			if (globalMembers.Length > 0)
+				w.Line("pos = ConsumeForComplete_Global(committed, pos, committed.Length);");
+
+			using (w.If("pos == committed.Length"))
+			{
+				w.If("partial.Length > 0 && partial[0] == '-'", "CompletionWriter.WriteFiltered(MergeSpans(__c_flags_global, __c_meta_root), partial);");
+				w.Else("CompletionWriter.WriteFiltered(__c_next_Root, partial);");
+				w.Line("return;");
+			}
+
+			if (app.Aliases.Count > 0)
+				w.Line("committed = ApplyAliases(committed, pos, true);");
+			w.Line("var current = \"Root\";");
+			using (w.While("pos < committed.Length"))
+			{
+				w.Line("var tok = committed[pos];");
+				w.If("tok.Length > 0 && tok[0] == '-'", "return;");
+				using (w.If("TryDescendNamespace(ref current, tok)"))
+				{
+					w.Line("pos++;");
+					w.Line("pos = ConsumeForNamespace(current, committed, pos, committed.Length);");
+					using (w.If("pos == committed.Length"))
+					{
+						w.Line("WriteAtNamespace(current, partial);");
+						w.Line("return;");
+					}
+
+					w.Line("continue;");
+				}
+
+				using (w.If("TryMatchCommand(current, tok, out var runName)"))
+				{
+					w.Line("pos++;");
+					w.Line("pos = ConsumeCommandTail(runName, committed, pos, committed.Length);");
+					w.If("partial.Length > 0 && partial[0] == '-'", "CompletionWriter.WriteFiltered(FlagsForCommand(runName), partial);");
+					w.Line("return;");
+				}
+
+				w.Line("return;");
+			}
 		}
 
-		sb.AppendLine("\t\t\t\t\tdefault:");
-		sb.AppendLine("\t\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\t}");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine("\t\t\telse");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tswitch (current)");
-		sb.AppendLine("\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\tcase \"Root\":");
-		sb.AppendLine("\t\t\t\t\t\tCompletionWriter.WriteFiltered(__c_next_Root, partial);");
-		sb.AppendLine("\t\t\t\t\t\tbreak;");
-		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
-		{
-			var key = CommandNamespacePathKey(path);
-			sb.AppendLine($"\t\t\t\t\tcase \"{Escape(key)}\":");
-			sb.AppendLine($"\t\t\t\t\t\tCompletionWriter.WriteFiltered(__c_next_{key}, partial);");
-			sb.AppendLine("\t\t\t\t\t\tbreak;");
-		}
+		w.Line();
 
-		sb.AppendLine("\t\t\t\t\tdefault:");
-		sb.AppendLine("\t\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\t}");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
+		EmitConsumeForCompleteGlobal(w, globalMembers);
+		EmitMergeSpansHelper(w);
+		EmitFlagsForCommandSwitch(w, app);
+		EmitConsumeCommandTailSwitch(w, app);
+		EmitNamespaceConsumeAndDescend(w, app);
+		EmitTryDescendNamespace(w, app);
+		EmitTryMatchCommandMethod(w, app);
+		EmitWriteAtNamespace(w, app);
 	}
 
-	private static void EmitTryDescendNamespace(StringBuilder sb, AppEmitModel app)
+	private static void EmitMergeSpansHelper(CodeWriter w)
 	{
-		sb.AppendLine("\t\tprivate static bool TryDescendNamespace(ref string current, string tok)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\tswitch (current)");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tcase \"Root\":");
-		foreach (var ch in app.Root.Children)
+		using (w.Block("private static ReadOnlySpan<string> MergeSpans(ReadOnlySpan<string> a, ReadOnlySpan<string> b)"))
 		{
-			var k = CommandNamespacePathKey(AppendSegment(ImmutableArray<string>.Empty, ch.Segment));
-			sb.AppendLine(
-				$"\t\t\t\t\tif (string.Equals(tok, \"{Escape(ch.Segment)}\", StringComparison.OrdinalIgnoreCase)) {{ current = \"{Escape(k)}\"; return true; }}"
+			w.Line("if (a.Length == 0) return b;");
+			w.Line("if (b.Length == 0) return a;");
+			w.Line("var r = new string[a.Length + b.Length];");
+			w.Line("a.CopyTo(r.AsSpan(0, a.Length));");
+			w.Line("b.CopyTo(r.AsSpan(a.Length));");
+			w.Return("r");
+		}
+
+		w.Line();
+	}
+
+	/// <summary>A method that switches over command run-method names, one <c>case "Run…": return …;</c> line per command.</summary>
+	private static void EmitRunMethodSwitch(CodeWriter w, string signature, AppEmitModel app, Func<CommandModel, string> result, string defaultResult)
+	{
+		using (w.Block(signature))
+		{
+			using (w.Switch("runMethodName"))
+			{
+				foreach (var cmd in app.AllCommands.Where(c => !c.IsRootDefault))
+					w.Line($"case {Quote(cmd.RunMethodName)}: return {result(cmd)};");
+
+				w.Line($"default: return {defaultResult};");
+			}
+		}
+
+		w.Line();
+	}
+
+	private static void EmitFlagsForCommandSwitch(CodeWriter w, AppEmitModel app) =>
+		EmitRunMethodSwitch(
+			w,
+			"private static ReadOnlySpan<string> FlagsForCommand(string runMethodName)",
+			app,
+			static cmd => $"__c_flags_cmd_{cmd.RunMethodName}",
+			"default"
+		);
+
+	private static void EmitConsumeCommandTailSwitch(CodeWriter w, AppEmitModel app)
+	{
+		EmitRunMethodSwitch(
+			w,
+			"private static int ConsumeCommandTail(string runMethodName, string[] committed, int pos, int end)",
+			app,
+			static cmd => $"ConsumeForComplete_Command_{cmd.RunMethodName}(committed, pos, end)",
+			"pos"
+		);
+		foreach (var cmd in app.AllCommands.Where(c => !c.IsRootDefault))
+			EmitOptionsConsumeForComplete(w, $"ConsumeForComplete_Command_{cmd.RunMethodName}", cmd.Parameters);
+	}
+
+	private static void EmitWriteAtNamespace(CodeWriter w, AppEmitModel app)
+	{
+		var keys = EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty).Select(static n => CommandNamespacePathKey(n.path)).ToList();
+
+		// One case per namespace, writing the completions in that namespace's table.
+		void WriteForNamespace(string rootTable, string tablePrefix)
+		{
+			using (w.Switch("current"))
+			{
+				using (w.Case("\"Root\""))
+				{
+					w.Line($"CompletionWriter.WriteFiltered({rootTable}, partial);");
+					w.Line("break;");
+				}
+
+				foreach (var key in keys)
+				{
+					using (w.Case(Quote(key)))
+					{
+						w.Line($"CompletionWriter.WriteFiltered({tablePrefix}{key}, partial);");
+						w.Line("break;");
+					}
+				}
+
+				w.Case("default", "break;");
+			}
+		}
+
+		using (w.Block("private static void WriteAtNamespace(string current, string partial)"))
+		{
+			using (w.If("partial.Length > 0 && partial[0] == '-'"))
+				WriteForNamespace("MergeSpans(__c_flags_global, __c_meta_root)", "__c_flags_ns_");
+			using (w.Else())
+				WriteForNamespace("__c_next_Root", "__c_next_");
+		}
+
+		w.Line();
+	}
+
+	/// <summary>
+	/// A <c>switch (current)</c> over namespace keys: per namespace, one single-line <c>if</c> per child that matches
+	/// <c>tok</c>, then <c>return false;</c>. Namespaces with no children are left to <c>default</c>.
+	/// </summary>
+	private static void EmitNamespaceTokenSwitch(CodeWriter w, AppEmitModel app, Func<RegistryNode, ImmutableArray<string>, IEnumerable<string>> matches)
+	{
+		using (w.Switch("current"))
+		{
+			var namespaces = new List<(string Key, List<string> Matches)> { ("Root", matches(app.Root, ImmutableArray<string>.Empty).ToList()), };
+			foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
+			{
+				var lines = matches(node, path).ToList();
+				if (lines.Count > 0)
+					namespaces.Add((CommandNamespacePathKey(path), lines));
+			}
+
+			foreach ((var key, var lines) in namespaces)
+			{
+				using (w.Case(Quote(key)))
+				{
+					w.Lines(lines);
+					w.Return("false");
+				}
+			}
+
+			w.Case("default", "return false;");
+		}
+	}
+
+	private static void EmitTryDescendNamespace(CodeWriter w, AppEmitModel app)
+	{
+		using (w.Block("private static bool TryDescendNamespace(ref string current, string tok)"))
+		{
+			EmitNamespaceTokenSwitch(
+				w,
+				app,
+				static (node, path) => node.Children.Select(
+					ch =>
+						$"if (string.Equals(tok, {Quote(ch.Segment)}, StringComparison.OrdinalIgnoreCase)) {{ current = {Quote(CommandNamespacePathKey(AppendSegment(path, ch.Segment)))}; return true; }}"
+				)
 			);
 		}
 
-		sb.AppendLine("\t\t\t\t\treturn false;");
-		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
-		{
-			var parentKey = CommandNamespacePathKey(path);
-			if (node.Children.Count == 0)
-				continue;
-			sb.AppendLine($"\t\t\t\tcase \"{Escape(parentKey)}\":");
-			foreach (var ch in node.Children)
-			{
-				var childPath = AppendSegment(path, ch.Segment);
-				var k = CommandNamespacePathKey(childPath);
-				sb.AppendLine(
-					$"\t\t\t\t\tif (string.Equals(tok, \"{Escape(ch.Segment)}\", StringComparison.OrdinalIgnoreCase)) {{ current = \"{Escape(k)}\"; return true; }}"
-				);
-			}
-
-			sb.AppendLine("\t\t\t\t\treturn false;");
-		}
-
-		sb.AppendLine("\t\t\t\tdefault:");
-		sb.AppendLine("\t\t\t\t\treturn false;");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
+		w.Line();
 	}
 
-	private static void EmitTryMatchCommandMethod(StringBuilder sb, AppEmitModel app)
+	private static void EmitTryMatchCommandMethod(CodeWriter w, AppEmitModel app)
 	{
-		sb.AppendLine("\t\tprivate static bool TryMatchCommand(string current, string tok, out string runMethodName)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\trunMethodName = \"\";");
-		sb.AppendLine("\t\t\tswitch (current)");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tcase \"Root\":");
-		foreach (var cmd in app.AllCommands.Where(c => !c.IsRootDefault && c.RoutePrefix.IsDefaultOrEmpty))
+		using (w.Block("private static bool TryMatchCommand(string current, string tok, out string runMethodName)"))
 		{
-			sb.AppendLine(
-				$"\t\t\t\t\tif (string.Equals(tok, \"{Escape(cmd.CommandName)}\", StringComparison.OrdinalIgnoreCase)) {{ runMethodName = \"{Escape(cmd.RunMethodName)}\"; return true; }}"
+			w.Line("runMethodName = \"\";");
+			EmitNamespaceTokenSwitch(
+				w,
+				app,
+				(node, path) => (path.IsDefaultOrEmpty
+					? app.AllCommands.Where(static c => !c.IsRootDefault && c.RoutePrefix.IsDefaultOrEmpty)
+					: node.Commands).Select(
+					cmd =>
+						$"if (string.Equals(tok, {Quote(cmd.CommandName)}, StringComparison.OrdinalIgnoreCase)) {{ runMethodName = {Quote(cmd.RunMethodName)}; return true; }}"
+				)
 			);
 		}
 
-		sb.AppendLine("\t\t\t\t\treturn false;");
-		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
-		{
-			var key = CommandNamespacePathKey(path);
-			if (node.Commands.Count == 0)
-				continue;
-			sb.AppendLine($"\t\t\t\tcase \"{Escape(key)}\":");
-			foreach (var cmd in node.Commands)
-			{
-				sb.AppendLine(
-					$"\t\t\t\t\tif (string.Equals(tok, \"{Escape(cmd.CommandName)}\", StringComparison.OrdinalIgnoreCase)) {{ runMethodName = \"{Escape(cmd.RunMethodName)}\"; return true; }}"
-				);
-			}
-
-			sb.AppendLine("\t\t\t\t\treturn false;");
-		}
-
-		sb.AppendLine("\t\t\t\tdefault:");
-		sb.AppendLine("\t\t\t\t\treturn false;");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
+		w.Line();
 	}
 
-	private static void EmitNamespaceConsumeAndDescend(StringBuilder sb, AppEmitModel app)
+	private static void EmitNamespaceConsumeAndDescend(CodeWriter w, AppEmitModel app)
 	{
-		sb.AppendLine("\t\tprivate static int ConsumeForNamespace(string current, string[] committed, int pos, int end)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\tswitch (current)");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tcase \"Root\":");
-		sb.AppendLine("\t\t\t\t\treturn pos;");
-		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
+		var namespaces = EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty)
+			.Select(static n => (Key: CommandNamespacePathKey(n.path), Members: NamespaceOptionMembers(n.node)))
+			.ToList();
+		using (w.Block("private static int ConsumeForNamespace(string current, string[] committed, int pos, int end)"))
 		{
-			var key = CommandNamespacePathKey(path);
-			var members = node.CommandNamespaceOptionsModel is { FlattenedMembers.Length: > 0 }
-				? node.CommandNamespaceOptionsModel.FlattenedMembers
-				: ImmutableArray<ParameterModel>.Empty;
-			if (members.IsEmpty)
+			using (w.Switch("current"))
 			{
-				sb.AppendLine($"\t\t\t\tcase \"{Escape(key)}\":");
-				sb.AppendLine("\t\t\t\t\treturn pos;");
-				continue;
+				w.Case("\"Root\"", "return pos;");
+				foreach ((var key, var members) in namespaces)
+					w.Case(Quote(key), members.IsEmpty ? "return pos;" : $"return ConsumeForComplete_Namespace_{key}(committed, pos, end);");
+				w.Case("default", "return pos;");
 			}
-
-			sb.AppendLine($"\t\t\t\tcase \"{Escape(key)}\":");
-			sb.AppendLine($"\t\t\t\t\treturn ConsumeForComplete_Namespace_{key}(committed, pos, end);");
 		}
 
-		sb.AppendLine("\t\t\t\tdefault:");
-		sb.AppendLine("\t\t\t\t\treturn pos;");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
-		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
+		w.Line();
+		foreach ((var key, var members) in namespaces)
 		{
-			var key = CommandNamespacePathKey(path);
-			var members = node.CommandNamespaceOptionsModel is { FlattenedMembers.Length: > 0 }
-				? node.CommandNamespaceOptionsModel.FlattenedMembers
-				: ImmutableArray<ParameterModel>.Empty;
-			if (members.IsEmpty)
-				continue;
-			EmitOptionsConsumeForComplete(sb, $"ConsumeForComplete_Namespace_{key}", members);
+			if (!members.IsEmpty)
+				EmitOptionsConsumeForComplete(w, $"ConsumeForComplete_Namespace_{key}", members);
 		}
 	}
 
-	private static void EmitConsumeForCompleteGlobal(StringBuilder sb, ImmutableArray<ParameterModel> globalMembers)
+	private static void EmitConsumeForCompleteGlobal(CodeWriter w, ImmutableArray<ParameterModel> globalMembers)
 	{
 		if (globalMembers.IsEmpty)
 		{
-			sb.AppendLine("\t\tprivate static int ConsumeForComplete_Global(string[] committed, int pos, int end) => pos;");
-			sb.AppendLine();
+			w.Line("private static int ConsumeForComplete_Global(string[] committed, int pos, int end) => pos;");
+			w.Line();
 			return;
 		}
 
-		EmitOptionsConsumeForComplete(sb, "ConsumeForComplete_Global", globalMembers);
+		EmitOptionsConsumeForComplete(w, "ConsumeForComplete_Global", globalMembers);
 	}
 
-	private static void EmitOptionsConsumeForComplete(StringBuilder sb, string methodName, ImmutableArray<ParameterModel> members)
+	private static void EmitOptionsConsumeForComplete(CodeWriter w, string methodName, ImmutableArray<ParameterModel> members)
 	{
 		var syn = SyntheticOptionsCommand(members, methodName);
-		sb.AppendLine($"\t\tprivate static int {methodName}(string[] args, int pos, int end)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\tvar flags = new System.Collections.Generic.Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
-		sb.AppendLine("\t\t\tvar idx = new int[] { pos };");
-		EmitBoolSwitchNames(sb, syn, suppressNoNameHelper: true);
-		EmitCanonFlagNameMethod(sb, syn);
-		EmitShortFlagMethods(sb, syn, multiFlagsAvailable: false);
-		EmitAllowedFlagPredicate(sb, members);
-		sb.AppendLine("\t\t\twhile (idx[0] < end && idx[0] < args.Length && args[idx[0]].Length > 0 && args[idx[0]][0] == '-')");
-		sb.AppendLine("\t\t\t{");
-		sb.AppendLine("\t\t\t\tif (args[idx[0]] == \"--help\" || args[idx[0]] == \"-h\" || args[idx[0]] == \"--version\")");
-		sb.AppendLine("\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\tvar a = args[idx[0]];");
-		sb.AppendLine("\t\t\t\tif (a.StartsWith(\"--\", StringComparison.Ordinal))");
-		sb.AppendLine("\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\tvar eq = a.IndexOf('=');");
-		sb.AppendLine("\t\t\t\t\tif (eq >= 0)");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tvar flagName = CanonFlagName(a.Substring(2, eq - 2));");
-		sb.AppendLine("\t\t\t\t\t\tif (!IsAllowedFlag(flagName))");
-		sb.AppendLine("\t\t\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\t\t\tidx[0]++;");
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\telse");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tvar flagName = CanonFlagName(a.Substring(2));");
-		sb.AppendLine("\t\t\t\t\t\tif (!IsAllowedFlag(flagName))");
-		sb.AppendLine("\t\t\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\t\t\tif (IsBoolSwitchName(flagName))");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tidx[0]++;");
-		sb.AppendLine("\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t\telse");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tif (idx[0] + 1 >= end || idx[0] + 1 >= args.Length)");
-		sb.AppendLine("\t\t\t\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\t\t\t\tidx[0] += 2;");
-		sb.AppendLine("\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\tcontinue;");
-		sb.AppendLine("\t\t\t\t}");
-		sb.AppendLine("\t\t\t\tif (a.Length >= 2 && a[0] == '-' && a[1] != '-')");
-		sb.AppendLine("\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\tvar eqs = a.IndexOf('=');");
-		sb.AppendLine("\t\t\t\t\tif (eqs >= 0)");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tvar shortKey = a.Substring(1, eqs - 1);");
-		sb.AppendLine("\t\t\t\t\t\tif (shortKey.Length != 1)");
-		sb.AppendLine("\t\t\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\t\t\tif (!TryApplyShortFlag(shortKey[0], a.Substring(eqs + 1)))");
-		sb.AppendLine("\t\t\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\t\t\tidx[0]++;");
-		sb.AppendLine("\t\t\t\t\t\tcontinue;");
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\tif (a.Length == 2)");
-		sb.AppendLine("\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\tvar sc = a[1];");
-		sb.AppendLine("\t\t\t\t\t\tif (IsShortBoolChar(sc))");
-		sb.AppendLine("\t\t\t\t\t\t{");
-		sb.AppendLine("\t\t\t\t\t\t\tif (!TryApplyShortFlag(sc, \"true\"))");
-		sb.AppendLine("\t\t\t\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\t\t\t\tidx[0]++;");
-		sb.AppendLine("\t\t\t\t\t\t\tcontinue;");
-		sb.AppendLine("\t\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\t\tif (idx[0] + 1 >= end || idx[0] + 1 >= args.Length)");
-		sb.AppendLine("\t\t\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\t\t\tif (!TryApplyShortFlag(sc, args[idx[0] + 1]))");
-		sb.AppendLine("\t\t\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\t\t\tidx[0] += 2;");
-		sb.AppendLine("\t\t\t\t\t\tcontinue;");
-		sb.AppendLine("\t\t\t\t\t}");
-		sb.AppendLine("\t\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t\t}");
-		sb.AppendLine("\t\t\t\tbreak;");
-		sb.AppendLine("\t\t\t}");
-		sb.AppendLine("\t\t\treturn idx[0];");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
-	}
-
-	private static void EmitCompletionStringArray(StringBuilder sb, string name, List<string> values)
-	{
-		sb.AppendLine($"\t\tprivate static readonly string[] {name} = new string[]");
-		sb.AppendLine("\t\t{");
-		for (var i = 0; i < values.Count; i++)
+		using (w.Block($"private static int {methodName}(string[] args, int pos, int end)"))
 		{
-			sb.Append("\t\t\t\"").Append(Escape(values[i])).Append('"');
-			sb.AppendLine(i < values.Count - 1 ? "," : "");
+			w.Line("var flags = new System.Collections.Generic.Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
+			w.Line("var idx = new int[] { pos };");
+			EmitBoolSwitchNames(w, syn, suppressNoNameHelper: true);
+			EmitCanonFlagNameMethod(w, syn);
+			EmitShortFlagMethods(w, syn, multiFlagsAvailable: false);
+			EmitAllowedFlagPredicate(w, members);
+			using (w.While("idx[0] < end && idx[0] < args.Length && args[idx[0]].Length > 0 && args[idx[0]][0] == '-'"))
+			{
+				w.If("args[idx[0]] == \"--help\" || args[idx[0]] == \"-h\" || args[idx[0]] == \"--version\"", "break;");
+				w.Line("var a = args[idx[0]];");
+				using (w.If("a.StartsWith(\"--\", StringComparison.Ordinal)"))
+				{
+					w.Line("var eq = a.IndexOf('=');");
+					using (w.If("eq >= 0"))
+					{
+						w.Line("var flagName = CanonFlagName(a.Substring(2, eq - 2));");
+						w.If("!IsAllowedFlag(flagName)", "break;");
+						w.Line("idx[0]++;");
+					}
+
+					using (w.Else())
+					{
+						w.Line("var flagName = CanonFlagName(a.Substring(2));");
+						w.If("!IsAllowedFlag(flagName)", "break;");
+						using (w.If("IsBoolSwitchName(flagName)"))
+							w.Line("idx[0]++;");
+						using (w.Else())
+						{
+							w.If("idx[0] + 1 >= end || idx[0] + 1 >= args.Length", "break;");
+							w.Line("idx[0] += 2;");
+						}
+					}
+
+					w.Line("continue;");
+				}
+
+				using (w.If("a.Length >= 2 && a[0] == '-' && a[1] != '-'"))
+				{
+					w.Line("var eqs = a.IndexOf('=');");
+					using (w.If("eqs >= 0"))
+					{
+						w.Line("var shortKey = a.Substring(1, eqs - 1);");
+						w.If("shortKey.Length != 1", "break;");
+						w.If("!TryApplyShortFlag(shortKey[0], a.Substring(eqs + 1))", "break;");
+						w.Line("idx[0]++;");
+						w.Line("continue;");
+					}
+
+					using (w.If("a.Length == 2"))
+					{
+						w.Line("var sc = a[1];");
+						using (w.If("IsShortBoolChar(sc)"))
+						{
+							w.If("!TryApplyShortFlag(sc, \"true\")", "break;");
+							w.Line("idx[0]++;");
+							w.Line("continue;");
+						}
+
+						w.If("idx[0] + 1 >= end || idx[0] + 1 >= args.Length", "break;");
+						w.If("!TryApplyShortFlag(sc, args[idx[0] + 1])", "break;");
+						w.Line("idx[0] += 2;");
+						w.Line("continue;");
+					}
+
+					w.Line("break;");
+				}
+
+				w.Line("break;");
+			}
+
+			w.Return("idx[0]");
 		}
 
-		sb.AppendLine("\t\t};");
+		w.Line();
 	}
 
-	private static void EmitNextSegmentsArray(StringBuilder sb, string name, RegistryNode node, IEnumerable<string> shortcutNames)
+	private static void EmitCompletionStringArray(CodeWriter w, string name, List<string> values)
+	{
+		using (w.Block($"private static readonly string[] {name} = new string[]", ";"))
+			w.CommaSeparatedLines(values.Select(Quote).ToList());
+	}
+
+	private static void EmitNextSegmentsArray(CodeWriter w, string name, RegistryNode node, IEnumerable<string> shortcutNames)
 	{
 		var names = new List<string>();
 		names.AddRange(shortcutNames);
@@ -468,7 +435,7 @@ public sealed partial class CliParserGenerator
 		foreach (var cmd in node.Commands.Where(c => !c.IsRootDefault && !c.IsHidden))
 			names.Add(cmd.CommandName);
 		names.Sort(StringComparer.OrdinalIgnoreCase);
-		EmitCompletionStringArray(sb, name, names);
+		EmitCompletionStringArray(w, name, names);
 	}
 
 	private static IEnumerable<string> CollectCompletionFlagStrings(ImmutableArray<ParameterModel> members)

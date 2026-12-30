@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
@@ -290,63 +289,70 @@ public sealed partial class CliParserGenerator
 		ShortcutRowsAt(app, path, qualified: false).Select(static r => r.Name);
 
 	/// <summary>Emits <c>ApplyAliases</c>: rewrites a leading alias path in <c>args</c> to its target.</summary>
-	private static void EmitApplyAliases(StringBuilder sb, AppEmitModel app, string entryAssemblyName)
+	private static void EmitApplyAliases(CodeWriter w, AppEmitModel app, string entryAssemblyName)
 	{
-		sb.AppendLine("\t\tprivate static bool AliasAt(string[] args, int start, params string[] path)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\tif (args.Length - start < path.Length) return false;");
-		sb.AppendLine("\t\t\tfor (var i = 0; i < path.Length; i++)");
-		sb.AppendLine("\t\t\t\tif (!string.Equals(args[start + i], path[i], StringComparison.OrdinalIgnoreCase)) return false;");
-		sb.AppendLine("\t\t\treturn true;");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
-		sb.AppendLine("\t\tprivate static string[] AliasSplice(string[] args, int start, int removed, params string[] replacement)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\tvar r = new string[args.Length - removed + replacement.Length];");
-		sb.AppendLine("\t\t\tArray.Copy(args, 0, r, 0, start);");
-		sb.AppendLine("\t\t\tArray.Copy(replacement, 0, r, start, replacement.Length);");
-		sb.AppendLine("\t\t\tArray.Copy(args, start + removed, r, start + replacement.Length, args.Length - start - removed);");
-		sb.AppendLine("\t\t\treturn r;");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
-		sb.AppendLine("\t\tprivate static string[] AliasRewrite(string[] args, int start, int removed, string[] newTail, params string[] replacement)");
-		sb.AppendLine("\t\t{");
-		sb.AppendLine("\t\t\tvar r = new string[start + replacement.Length + newTail.Length];");
-		sb.AppendLine("\t\t\tArray.Copy(args, 0, r, 0, start);");
-		sb.AppendLine("\t\t\tArray.Copy(replacement, 0, r, start, replacement.Length);");
-		sb.AppendLine("\t\t\tArray.Copy(newTail, 0, r, start + replacement.Length, newTail.Length);");
-		sb.AppendLine("\t\t\treturn r;");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
-		sb.AppendLine(
-			"\t\t/// <summary>Rewrites an alias path at <paramref name=\"start\"/> to its target. <paramref name=\"visibleOnly\"/> (completion) skips hidden aliases and notices.</summary>"
-		);
-		sb.AppendLine("\t\tprivate static string[] ApplyAliases(string[] args, int start, bool visibleOnly)");
-		sb.AppendLine("\t\t{");
-		foreach (var a in app.Aliases.OrderByDescending(static a => a.From.Length).ThenBy(static a => string.Join(" ", a.From), System.StringComparer.Ordinal))
+		using (w.Block("private static bool AliasAt(string[] args, int start, params string[] path)"))
 		{
-			var from = string.Join(", ", a.From.Select(s => $"\"{Escape(s)}\""));
-			var to = string.Join(", ", a.To.Select(s => $"\"{Escape(s)}\""));
-			var guard = a.Visible ? "" : "!visibleOnly && ";
-			sb.AppendLine($"\t\t\tif ({guard}AliasAt(args, start, {from}))");
-			sb.AppendLine("\t\t\t{");
-			if (a.Notice)
-			{
-				var msg =
-					$"warning: '{entryAssemblyName} {string.Join(" ", a.From)}' is deprecated; use '{entryAssemblyName} {string.Join(" ", a.To)}' instead.";
-				sb.AppendLine($"\t\t\t\tif (!visibleOnly) Console.Error.WriteLine(\"{Escape(msg)}\");");
-			}
-
-			if (a.RewriteFq is { } rewriteFq)
-				sb.AppendLine($"\t\t\t\treturn AliasRewrite(args, start, {a.From.Length}, {rewriteFq}(TailFrom(args, start + {a.From.Length})), {to});");
-			else
-				sb.AppendLine($"\t\t\t\treturn AliasSplice(args, start, {a.From.Length}, {to});");
-			sb.AppendLine("\t\t\t}");
+			w.Line("if (args.Length - start < path.Length) return false;");
+			w.For("var i = 0; i < path.Length; i++", "if (!string.Equals(args[start + i], path[i], StringComparison.OrdinalIgnoreCase)) return false;");
+			w.Return("true");
 		}
 
-		sb.AppendLine("\t\t\treturn args;");
-		sb.AppendLine("\t\t}");
-		sb.AppendLine();
+		w.Line();
+		using (w.Block("private static string[] AliasSplice(string[] args, int start, int removed, params string[] replacement)"))
+		{
+			w.Line("var r = new string[args.Length - removed + replacement.Length];");
+			w.Line("Array.Copy(args, 0, r, 0, start);");
+			w.Line("Array.Copy(replacement, 0, r, start, replacement.Length);");
+			w.Line("Array.Copy(args, start + removed, r, start + replacement.Length, args.Length - start - removed);");
+			w.Return("r");
+		}
+
+		w.Line();
+		using (w.Block("private static string[] AliasRewrite(string[] args, int start, int removed, string[] newTail, params string[] replacement)"))
+		{
+			w.Line("var r = new string[start + replacement.Length + newTail.Length];");
+			w.Line("Array.Copy(args, 0, r, 0, start);");
+			w.Line("Array.Copy(replacement, 0, r, start, replacement.Length);");
+			w.Line("Array.Copy(newTail, 0, r, start + replacement.Length, newTail.Length);");
+			w.Return("r");
+		}
+
+		w.Line();
+		w.Line(
+			"/// <summary>Rewrites an alias path at <paramref name=\"start\"/> to its target. <paramref name=\"visibleOnly\"/> (completion) skips hidden aliases and notices.</summary>"
+		);
+		using (w.Block("private static string[] ApplyAliases(string[] args, int start, bool visibleOnly)"))
+		{
+			foreach (var a in app
+				.Aliases
+				.OrderByDescending(static a => a.From.Length)
+				.ThenBy(static a => string.Join(" ", a.From), System.StringComparer.Ordinal))
+			{
+				var from = string.Join(", ", a.From.Select(Quote));
+				var to = string.Join(", ", a.To.Select(Quote));
+				var guard = a.Visible ? "" : "!visibleOnly && ";
+				using (w.If($"{guard}AliasAt(args, start, {from})"))
+				{
+					if (a.Notice)
+					{
+						var msg =
+							$"warning: '{entryAssemblyName} {string.Join(" ", a.From)}' is deprecated; use '{entryAssemblyName} {string.Join(" ", a.To)}' instead.";
+						w.Line($"if (!visibleOnly) Console.Error.WriteLine({Quote(msg)});");
+					}
+
+					w.Return(
+						a.RewriteFq is { } rewriteFq
+							? $"AliasRewrite(args, start, {a.From.Length}, {rewriteFq}(TailFrom(args, start + {a.From.Length})), {to})"
+							: $"AliasSplice(args, start, {a.From.Length}, {to})"
+					);
+				}
+			}
+
+			w.Return("args");
+		}
+
+		w.Line();
 	}
 
 	/// <summary>Merges real help rows with shortcut rows, ordered by name like the existing listings.</summary>
