@@ -1,0 +1,170 @@
+using System.Text;
+using AwesomeAssertions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Text;
+
+namespace Nullean.Argh.Generator.Tests;
+
+/// <summary>Compiles and runs small apps: which value global and namespace options have in a handler.</summary>
+public class OptionsScopeTests
+{
+	private const string Classes =
+		"""
+		public class Globals { public bool Verbose { get; set; } public int Level { get; set; } = 1; public bool? Color { get; set; } }
+		public class Storage : Globals { public string Zone { get; set; } = "none"; }
+		public class Deploy : Storage { public string? File { get; set; } }
+
+		public static class Handlers
+		{
+			public static string Result = "";
+			public static void List(Globals g, Storage s) => Result = $"{g.Verbose} {g.Level} {g.Color} | {s.Verbose} {s.Level} {s.Color} {s.Zone}";
+			public static void Upload([AsParameters] Deploy d) => Result = $"{d.Verbose} {d.Level} {d.Color} {d.Zone} {d.File}";
+		}
+		""";
+
+	private const string ClassesRegistration =
+		"""
+		app.UseGlobalOptions<Globals>();
+		app.MapNamespace("storage", "s", g => { g.UseNamespaceOptions<Storage>(); g.Map("list", Handlers.List); g.Map("upload", Handlers.Upload); });
+		""";
+
+	[Test]
+	[Arguments("--verbose --level 3 --color storage list", "True 3 True | True 3 True none")]
+	[Arguments("storage --verbose --level 3 --no-color list", "True 3 False | True 3 False none")]
+	[Arguments("storage list --verbose --level 3 --color", "True 3 True | True 3 True none")]
+	[Arguments("--level 3 --zone z storage list", null)]
+	[Arguments("--level 3 --color storage --level 4 --zone z list --no-color", "False 4 False | False 4 False z")]
+	public async Task An_option_counts_wherever_it_is_given(string args, string? expected) =>
+		(await RunAsync(Classes, ClassesRegistration, args)).Should().Be(expected);
+
+	[Test]
+	[Arguments("--verbose --level 3 --color storage --zone z upload --file f", "True 3 True z f")]
+	[Arguments("--level 3 storage upload --level 4", "False 4  none ")]
+	[Arguments("storage upload", "False 1  none ")]
+	public async Task AsParameters_gets_the_inherited_options_given_before_the_command(string args, string expected) =>
+		(await RunAsync(Classes, ClassesRegistration, args)).Should().Be(expected);
+
+	private const string Records =
+		"""
+		public enum Mode { Fast, Slow }
+		public record Globals(string Name, Mode Mode = Mode.Slow, bool? Color = null);
+		public record Storage(string Zone = "none") : Globals("base") { public int Port { get; init; } = 80; }
+		public class InitOnly { public string Name { get; init; } = "d"; }
+		public class NeedsName { public required string Name { get; set; } }
+
+		public static class Handlers
+		{
+			public static string Result = "";
+			public static void Global(Globals g) => Result = $"{g.Name} {g.Mode} {g.Color}";
+			public static void List(Storage s) => Result = $"{s.Name} {s.Mode} {s.Zone} {s.Port}";
+			public static void Init(InitOnly o) => Result = o.Name;
+			public static void Needs(NeedsName o) => Result = o.Name;
+		}
+		""";
+
+	[Test]
+	[Arguments("--name n global", "n Slow ")]
+	[Arguments("--name n --mode fast storage --port 1 list", "n Fast none 1")]
+	[Arguments("--name n storage list --zone z", "n Slow z 80")]
+	[Arguments("global", null)]
+	public async Task Records_with_inheritance_and_required_members_bind(string args, string? expected) =>
+		(await RunAsync(
+			Records,
+			"""
+			app.UseGlobalOptions<Globals>();
+			app.Map("global", Handlers.Global);
+			app.MapNamespace("storage", "s", g => { g.UseNamespaceOptions<Storage>(); g.Map("list", Handlers.List); });
+			""",
+			args
+		)).Should().Be(expected);
+
+	[Test]
+	[Arguments("InitOnly", "Init", "run", "d")]
+	[Arguments("InitOnly", "Init", "run --name n", "n")]
+	[Arguments("NeedsName", "Needs", "--name n run", "n")]
+	public async Task Init_only_and_required_properties_bind(string type, string handler, string args, string expected) =>
+		(await RunAsync(Records, $"""app.UseGlobalOptions<{type}>(); app.Map("run", Handlers.{handler});""", args)).Should().Be(expected);
+
+	private const string Shared =
+		"""
+		public class Options { public int Level { get; set; } = 1; public bool Dry { get; set; } }
+
+		public static class Handlers
+		{
+			public static string Result = "";
+			public static void Run(Options o) => Result = $"{o.Level} {o.Dry}";
+		}
+		""";
+
+	[Test]
+	[Arguments("a run --level 2", "2 False")]
+	[Arguments("--dry b --level 3 inner run", "3 True")]
+	[Arguments("b --level 3 inner --dry run", "3 True")]
+	[Arguments("b --level 3 inner --level 4 run", "4 False")]
+	public async Task Scopes_can_share_an_options_type(string args, string expected) =>
+		(await RunAsync(
+			Shared,
+			"""
+			app.UseGlobalOptions<Options>();
+			app.MapNamespace("a", "a", g => { g.UseNamespaceOptions<Options>(); g.Map("run", Handlers.Run); });
+			app.MapNamespace("b", "b", g =>
+			{
+				g.UseNamespaceOptions<Options>();
+				g.MapNamespace("inner", "i", i => { i.UseNamespaceOptions<Options>(); i.Map("run", Handlers.Run); });
+			});
+			""",
+			args
+		)).Should().Be(expected);
+
+	/// <summary>The handler's <c>Result</c>, or null when the command line was rejected.</summary>
+	private static async Task<string?> RunAsync(string types, string registration, string args)
+	{
+		var source =
+			$$"""
+			using System;
+			using Nullean.Argh;
+			using Nullean.Argh.Builder;
+
+			namespace App
+			{
+				{{types}}
+
+				public static class CliRegistration
+				{
+					public static void Configure(IArghRootBuilder app)
+					{
+						{{registration}}
+					}
+				}
+			}
+			""";
+
+		var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+			.Split(Path.PathSeparator)
+			.Append(typeof(Nullean.Argh.Builder.IArghBuilder).Assembly.Location)
+			.Append(typeof(ArghApp).Assembly.Location)
+			.Distinct()
+			.Select(static p => (MetadataReference)MetadataReference.CreateFromFile(p));
+		var compilation = CSharpCompilation.Create(
+			"App" + Guid.NewGuid().ToString("N"),
+			[CSharpSyntaxTree.ParseText(SourceText.From(source, Encoding.UTF8), path: "App.cs")],
+			references,
+			new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)
+		);
+
+		CSharpGeneratorDriver.Create(new CliParserGenerator()).RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+		output.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+
+		using var stream = new MemoryStream();
+		output.Emit(stream).Success.Should().BeTrue();
+		var assembly = System.Reflection.Assembly.Load(stream.ToArray());
+		var runAsync =
+			assembly
+				.GetTypes()
+				.Single(static t => t.Name.StartsWith("ArghGenerated", StringComparison.Ordinal) && t.GetMethod("RunAsync") is not null)
+				.GetMethod("RunAsync")!;
+		var exitCode = await (Task<int>)runAsync.Invoke(null, [args.Split(' ')])!;
+		return exitCode == 0 ? (string)assembly.GetType("App.Handlers")!.GetField("Result")!.GetValue(null)! : null;
+	}
+}

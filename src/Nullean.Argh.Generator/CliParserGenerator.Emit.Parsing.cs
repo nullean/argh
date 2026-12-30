@@ -68,7 +68,8 @@ public sealed partial class CliParserGenerator
 		string? storeFieldName = null,
 		ImmutableArray<string>? storeBestCtorParamOrder = null,
 		string? entryAssemblyName = null,
-		ImmutableArray<ParameterModel>? deferLeadingRootAliasFlags = null
+		ImmutableArray<ParameterModel>? deferLeadingRootAliasFlags = null,
+		IReadOnlyDictionary<string, string>? outerValues = null
 	)
 	{
 		var defer = deferLeadingRootAliasFlags ?? ImmutableArray<ParameterModel>.Empty;
@@ -221,11 +222,64 @@ public sealed partial class CliParserGenerator
 			}
 
 			if (storeTypeFq is not null && storeFieldName is not null && members.Length > 0)
-				EmitOptionsConstructAndStore(w, storeTypeFq, members, storeFieldName, storeBestCtorParamOrder);
+				EmitOptionsConstructAndStore(w, storeTypeFq, WithOuterValues(members, outerValues), storeFieldName, storeBestCtorParamOrder);
 			w.Return("true");
 		}
 
 		w.Line();
+	}
+
+	/// <summary>The expression with the value given so far for each option, by long name. The innermost scope wins: it starts from the values of the scopes around it.</summary>
+	private static Dictionary<string, string> OptionsValueExpressions(
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> chain
+	)
+	{
+		var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		foreach (var scope in chain)
+		{
+			foreach (var m in scope.FlatMembers)
+				values[m.CliLongName] = scope.StaticFieldName + "." + m.SymbolName;
+		}
+
+		return values;
+	}
+
+	/// <summary>Makes a value that was given in an outer scope the default of the same option here.</summary>
+	private static ImmutableArray<ParameterModel> WithOuterValues(ImmutableArray<ParameterModel> members, IReadOnlyDictionary<string, string>? outerValues) =>
+		outerValues is null || outerValues.Count == 0
+			? members
+			: members.Select(
+				m => outerValues.TryGetValue(m.CliLongName, out var value)
+					? m with { IsRequired = false, UsesRuntimeDefault = false, DefaultValueLiteral = value }
+					: m
+			).ToImmutableArray();
+
+	/// <summary>Emits <c>new T(...) { ... }</c>, which also sets <c>init</c> and <c>required</c> members.</summary>
+	private static void EmitOptionsInstance(
+		CodeWriter w,
+		string target,
+		string typeFq,
+		ImmutableArray<ParameterModel> members,
+		ImmutableArray<string>? ctorParamOrder,
+		string localPrefix = ""
+	)
+	{
+		var byName = members.ToDictionary(static m => m.SymbolName, StringComparer.OrdinalIgnoreCase);
+		var ctorNames = ctorParamOrder ?? ImmutableArray<string>.Empty;
+		var ctorArguments = string.Join(", ", ctorNames.Select(n => localPrefix + byName[n].LocalVarName));
+		var rest = members.Where(m => !ctorNames.Contains(m.SymbolName, StringComparer.OrdinalIgnoreCase)).ToList();
+		var instance = $"{target} = new {typeFq}({ctorArguments})";
+		if (rest.Count == 0)
+		{
+			w.Line(instance + ";");
+			return;
+		}
+
+		using (w.Block(instance, ";"))
+		{
+			foreach (var m in rest)
+				w.Line($"{m.SymbolName} = {localPrefix}{m.LocalVarName},");
+		}
 	}
 
 	/// <summary>
@@ -241,7 +295,6 @@ public sealed partial class CliParserGenerator
 		ImmutableArray<string>? bestCtorParamOrder
 	)
 	{
-		var byName = members.ToDictionary(static m => m.SymbolName, StringComparer.OrdinalIgnoreCase);
 		var failure = new ParseFailure("return false");
 
 		// For cross-assembly options types the property initializer syntax is not readable.
@@ -283,15 +336,7 @@ public sealed partial class CliParserGenerator
 			}
 		}
 
-		// Construct using the primary constructor if all members align, otherwise property assignment.
-		if (bestCtorParamOrder is { } ctorOrder && ctorOrder.Length == members.Length)
-			w.Line($"{storeFieldName} = new {typeFq}({string.Join(", ", ctorOrder.Select(n => byName[n].LocalVarName))});");
-		else
-		{
-			w.Line($"{storeFieldName} = new {typeFq}();");
-			foreach (var m in members)
-				w.Line($"{storeFieldName}.{m.SymbolName} = {m.LocalVarName};");
-		}
+		EmitOptionsInstance(w, storeFieldName, typeFq, members, bestCtorParamOrder);
 	}
 
 	private static void EmitIsMultiFlagPredicate(CodeWriter w, CommandModel cmd)
@@ -323,17 +368,7 @@ public sealed partial class CliParserGenerator
 		if (chain.IsDefaultOrEmpty)
 			return;
 
-		// Track which static provides the fallback for each CLI name (first in chain that declares it).
-		// Key = CliLongName, Value = "{staticFieldName}.{SymbolName}"
-		var fallbackMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-		foreach (var (_, _, _, staticField, _, flatMembers, _) in chain)
-		{
-			foreach (var m in flatMembers)
-			{
-				if (!fallbackMap.ContainsKey(m.CliLongName))
-					fallbackMap[m.CliLongName] = staticField + "." + m.SymbolName;
-			}
-		}
+		var fallbackMap = OptionsValueExpressions(chain);
 
 		// Track which member vars have already been emitted (across chain entries, to avoid re-declaration).
 		var emittedTmpVars = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -342,7 +377,6 @@ public sealed partial class CliParserGenerator
 		{
 			if (flatMembers.IsEmpty)
 				continue;
-			var byName = flatMembers.ToDictionary(static m => m.SymbolName, StringComparer.OrdinalIgnoreCase);
 
 			// Extract each member: command-level flags take precedence over pre-parsed static value.
 			foreach (var m in flatMembers)
@@ -361,15 +395,7 @@ public sealed partial class CliParserGenerator
 					EmitReparseOptionsMember(w, m, tmpName, fallback, environmentPrefix);
 			}
 
-			// Construct the local options instance using pre-computed constructor order.
-			if (bestCtorParamOrder is { } ctorOrder && ctorOrder.Length == flatMembers.Length)
-				w.Line($"var {localVar} = new {typeFq}({string.Join(", ", ctorOrder.Select(n => "__ropt_" + byName[n].LocalVarName))});");
-			else
-			{
-				w.Line($"var {localVar} = new {typeFq}();");
-				foreach (var m in flatMembers)
-					w.Line($"{localVar}.{m.SymbolName} = __ropt_{m.LocalVarName};");
-			}
+			EmitOptionsInstance(w, "var " + localVar, typeFq, flatMembers, bestCtorParamOrder, "__ropt_");
 		}
 	}
 
@@ -618,18 +644,7 @@ public sealed partial class CliParserGenerator
 		ImmutableArray<string>? bestCtorParamOrder
 	)
 	{
-		var byName = members.ToDictionary(static m => m.SymbolName, StringComparer.OrdinalIgnoreCase);
-		if (bestCtorParamOrder is { } ctorOrder && ctorOrder.Length > 0 && ctorOrder.Length == members.Length)
-			w.Line($"value = new {typeFq}({string.Join(", ", ctorOrder.Select(n => byName[n].LocalVarName))});");
-		else
-		{
-			w.Line($"var __dto = new {typeFq}();");
-			foreach (var m in members)
-				w.Line($"__dto.{m.SymbolName} = {m.LocalVarName};");
-
-			w.Line("value = __dto;");
-		}
-
+		EmitOptionsInstance(w, "value", typeFq, members, bestCtorParamOrder);
 		EmitDtoRegisteredValidationAndReturn(w, members.Select(static m => (m.SymbolName, m.CliLongName)).ToList());
 	}
 

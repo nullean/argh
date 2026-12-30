@@ -932,18 +932,25 @@ public sealed partial class CliParserGenerator
 	private static ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> BuildOptionsInjectionChain(
 		AppEmitModel app,
 		CommandModel cmd
+	) => BuildOptionsInjectionChain(app, cmd.RoutePrefix);
+
+	private static ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> BuildOptionsInjectionChain(
+		AppEmitModel app,
+		ImmutableArray<string> namespacePath
 	)
 	{
 		var result = ImmutableArray.CreateBuilder<(string, string, ImmutableArray<string>, string, string, ImmutableArray<ParameterModel>, ImmutableArray<string>?)>();
 		if (app.GlobalOptionsModel is { } gom)
 			result.Add(
-				(gom.TypeFq, gom.TypeMetadataName, gom.AllBaseTypeMetadataNames, OptionsStaticFieldNameFq(gom.TypeFq), OptionsLocalVarNameFq(
-					gom.TypeFq
-				), gom.FlattenedMembers, gom.BestCtorParamOrder)
+				(gom.TypeFq, gom.TypeMetadataName, gom.AllBaseTypeMetadataNames, OptionsStaticFieldNameFq(
+					gom.TypeFq,
+					ImmutableArray<string>.Empty
+				), OptionsLocalVarNameFq(gom.TypeFq), gom.FlattenedMembers, gom.BestCtorParamOrder)
 			);
 
 		var current = app.Root;
-		foreach (var seg in cmd.RoutePrefix)
+		var path = ImmutableArray<string>.Empty;
+		foreach (var seg in namespacePath)
 		{
 			RegistryNode.NamedCommandNamespaceChild? found = null;
 			foreach (var ch in current.Children)
@@ -957,12 +964,23 @@ public sealed partial class CliParserGenerator
 			if (found is null)
 				break;
 			current = found.Node;
+			path = AppendSegment(path, found.Segment);
 			if (current.CommandNamespaceOptionsModel is { } nsModel)
+			{
+				// A scope inside another one with the same type replaces it: it starts from the outer one's values.
+				for (var i = result.Count - 1; i >= 0; i--)
+				{
+					if (result[i].Item1 == nsModel.TypeFq)
+						result.RemoveAt(i);
+				}
+
 				result.Add(
 					(nsModel.TypeFq, nsModel.TypeMetadataName, nsModel.AllBaseTypeMetadataNames, OptionsStaticFieldNameFq(
-						nsModel.TypeFq
+						nsModel.TypeFq,
+						path
 					), OptionsLocalVarNameFq(nsModel.TypeFq), nsModel.FlattenedMembers, nsModel.BestCtorParamOrder)
 				);
+			}
 		}
 
 		return result.ToImmutable();
