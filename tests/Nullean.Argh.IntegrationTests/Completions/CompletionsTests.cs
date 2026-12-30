@@ -69,6 +69,20 @@ public class CompletionsTests
 	}
 
 	[Test]
+	[Arguments("powershell")]
+	[Arguments("pwsh")]
+	public void PowerShell_registers_a_native_completer(string shell)
+	{
+		var result = CliHostRunner.Run("__completion", shell);
+		result.ExitCode.Should().Be(0);
+		var stdout = CliHostRunner.StdoutText(result);
+		stdout.Should().Contain("Register-ArgumentCompleter -Native -CommandName 'Nullean.Argh.Tests.CliHost'");
+		stdout.Should().Contain("__complete powershell");
+		stdout.Should().NotContain("{0}");
+		stdout.Where(c => c > 0x7E).Should().BeEmpty("Windows PowerShell 5.1 reads profiles in the ANSI code page");
+	}
+
+	[Test]
 	public void Complete_bash_root_emits_command_names()
 	{
 		var result = CliHostRunner.Run("__complete", "bash", "--");
@@ -89,9 +103,27 @@ public class CompletionsTests
 	}
 
 	[Test]
+	[Arguments("powershell")]
+	[Arguments("pwsh")]
+	public void Complete_accepts_both_powershell_names(string shell)
+	{
+		var result = CliHostRunner.Run("__complete", shell, "--", "storage", "");
+		result.ExitCode.Should().Be(0);
+		CliHostRunner.StdoutText(result).Should().Be("blob\nlist\n");
+	}
+
+	[Test]
+	public void Partial_word_matches_ignoring_case()
+	{
+		Suggestions("STO").Should().Equal("storage");
+		Suggestions("hello", "--NA").Should().Equal("--name");
+		Suggestions("union-shape", "--CIRCLE-R").Should().Equal("--circle-radius");
+	}
+
+	[Test]
 	public void Complete_unknown_shell_exits_nonzero()
 	{
-		var result = CliHostRunner.Run("__complete", "pwsh", "--");
+		var result = CliHostRunner.Run("__complete", "tcsh", "--");
 		result.ExitCode.Should().Be(2);
 	}
 
