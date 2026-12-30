@@ -319,8 +319,8 @@ public sealed partial class CliParserGenerator
 
 	private static string BuildCommandUsageSynopsisTail(CommandModel cmd, string entryAssemblyName)
 	{
-		var routeUsage = cmd.RoutePrefix.IsDefaultOrEmpty ? "" : string.Join(" ", cmd.RoutePrefix) + " ";
-		return $"{entryAssemblyName} {routeUsage}{cmd.CommandName} {cmd.UsageHints}".TrimEnd();
+		var parts = cmd.Path.Prepend(entryAssemblyName).Append(cmd.UsageHints);
+		return string.Join(" ", parts).TrimEnd();
 	}
 
 	/// <summary>

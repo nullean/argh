@@ -17,6 +17,8 @@ internal static class CliRegistrationModule
 		app.MapAndRootAlias<CliRootPrefetchAliasCommands>();
 		app.Map("hello", CliTestHandlers.Hello);
 		app.Map("nin-hello", CliTestHandlers.NinHello);
+		app.MapAlias("old-nin-hello", "nin-hello");
+		app.MapAlias("blobs", "storage blob");
 		app.Map("enum-cmd", CliTestHandlers.EnumCmd);
 		app.Map("enum-value-cmd", CliTestHandlers.EnumValueCmd);
 		app.Map("deploy", CliTestHandlers.Deploy);

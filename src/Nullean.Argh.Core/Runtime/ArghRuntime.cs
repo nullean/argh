@@ -10,6 +10,9 @@ namespace Nullean.Argh.Runtime;
 /// </summary>
 public static class ArghRuntime
 {
+	/// <summary>What a shell reports for a program that Ctrl+C ended: 128 + SIGINT.</summary>
+	private const int InterruptedExitCode = 130;
+
 	private static Func<string[], Task<int>>? _runAsyncFunc;
 	private static Func<string[], RouteMatch?>? _routeFunc;
 	private static Func<ArghCliSchemaDocument>? _cliSchemaFactory;
@@ -67,6 +70,9 @@ public static class ArghRuntime
 	/// </summary>
 	internal static bool IsUserIntrinsicCommand(string[] args) => _intrinsicFunc?.Invoke(args) ?? false;
 
+	/// <summary>Like <see cref="Route"/>, but <see langword="false"/> when no generated code is registered.</summary>
+	internal static bool RoutesToCommand(string[] args) => _routeFunc?.Invoke(args) is not null;
+
 	/// <summary>
 	/// Serializes the registered <see cref="ArghCliSchemaDocument"/> to indented JSON (camelCase), for <c>__schema</c> and programmatic use.
 	/// </summary>
@@ -91,6 +97,45 @@ public static class ArghRuntime
 			);
 
 		return _runAsyncFunc(args);
+	}
+
+	/// <summary>
+	/// Runs <paramref name="run"/> with a token that Ctrl+C or the stopping host cancels, and returns its exit code: 130 when it ends
+	/// with that cancellation, 1 when it fails. Called from generated code; not intended for app code.
+	/// </summary>
+	[EditorBrowsable(EditorBrowsableState.Never)]
+	public static async Task<int> RunWithCancellationAsync(Func<CancellationToken, Task<int>> run)
+	{
+		if (run is null)
+			throw new ArgumentNullException(nameof(run));
+
+		// Not disposed: a Ctrl+C at the end of the run can still be in the handler.
+		var interrupt = new CancellationTokenSource();
+		using var stop = CancellationTokenSource.CreateLinkedTokenSource(interrupt.Token, ArghHostRuntime.ApplicationStopping ?? CancellationToken.None);
+		Console.CancelKeyPress += OnCancelKeyPress;
+		try
+		{
+			return await run(stop.Token).ConfigureAwait(false);
+		}
+		catch (OperationCanceledException) when (stop.IsCancellationRequested)
+		{
+			return InterruptedExitCode;
+		}
+		catch (Exception ex)
+		{
+			Console.Error.WriteLine(ex.ToString());
+			return 1;
+		}
+		finally
+		{
+			Console.CancelKeyPress -= OnCancelKeyPress;
+		}
+
+		void OnCancelKeyPress(object? sender, ConsoleCancelEventArgs e)
+		{
+			e.Cancel = true;
+			interrupt.Cancel();
+		}
 	}
 
 	/// <summary>

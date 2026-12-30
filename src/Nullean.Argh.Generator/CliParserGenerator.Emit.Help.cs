@@ -244,6 +244,8 @@ public sealed partial class CliParserGenerator
 			if (HasLeadingOptions(app))
 				w.Line($"if (!{GlobalOptionsParseMethodName}(args, idx, \"\")) return false;");
 			w.Line("if (args.Length == 0) return false;");
+			if (app.Aliases.Count > 0)
+				w.Line("args = ApplyAliases(args, idx[0], visibleOnly: false, silent: true);");
 			w.Line("if (idx[0] < args.Length && (args[idx[0]] == \"--help\" || args[idx[0]] == \"-h\")) return false;");
 			w.Line("if (idx[0] < args.Length && args[idx[0]] == \"--version\") return false;");
 			using (w.If("idx[0] >= args.Length"))

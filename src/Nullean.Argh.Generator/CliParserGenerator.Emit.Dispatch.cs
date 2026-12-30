@@ -334,38 +334,6 @@ public sealed partial class CliParserGenerator
 		w.Line();
 	}
 
-	private static void AppendRunWithCancellationAsyncMethod(CodeWriter w)
-	{
-		using (w.Block("private static async Task<int> RunWithCancellationAsync(string[] args)"))
-		{
-			w.Line("using var cts = new CancellationTokenSource();");
-			w.Line("Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };");
-			w.Line("CancellationTokenSource? __linkedCts = null;");
-			using (w.Try())
-			{
-				w.Line("CancellationToken ct = cts.Token;");
-				using (w.If("ArghHostRuntime.ApplicationStopping is CancellationToken __hostStopping"))
-				{
-					w.Line("__linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, __hostStopping);");
-					w.Line("ct = __linkedCts.Token;");
-				}
-
-				w.Return("await RunCoreAsync(args, ct).ConfigureAwait(false)");
-			}
-
-			using (w.Catch("Exception ex"))
-			{
-				w.Line("Console.Error.WriteLine(ex.ToString());");
-				w.Return("1");
-			}
-
-			using (w.Finally())
-				w.Line("__linkedCts?.Dispose();");
-		}
-
-		w.Line();
-	}
-
 	/// <summary>
 	/// Returns <see langword="true"/> if the method or its containing type carries
 	/// <c>[NoOptionsInjection]</c>, suppressing AGH0021 and handler-level options-parameter requirements.
@@ -515,9 +483,8 @@ public sealed partial class CliParserGenerator
 			w.Line();
 		}
 
-		w.Arrow("public static Task<int> RunAsync(string[] args)", "RunWithCancellationAsync(args)");
+		w.Arrow("public static Task<int> RunAsync(string[] args)", "ArghRuntime.RunWithCancellationAsync(ct => RunCoreAsync(args, ct))");
 		w.Line();
-		AppendRunWithCancellationAsyncMethod(w);
 		EmitRunCoreHierarchical(w, app, entryAssemblyName);
 		w.Line();
 		using (w.Block("private static void PrintVersion()"))

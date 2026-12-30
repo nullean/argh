@@ -30,6 +30,16 @@ public class MiddlewarePipelineInProcTests
 	}
 
 	[Test]
+	[Arguments("hello --name t", "hello")]
+	[Arguments("storage list", "storage list")]
+	[Arguments("storage", "storage")]
+	public async Task RunAsync_middleware_sees_the_path_as_typed(string args, string path)
+	{
+		(await ArghRuntime.RunAsync(args.Split(' '))).Should().Be(0);
+		TestsGlobalMiddleware.LastCommandPath.Should().Equal(path.Split(' '));
+	}
+
+	[Test]
 	public void ReportError_writes_the_generated_parsers_format_and_sets_exit_code_2()
 	{
 		var ctx = new Nullean.Argh.Middleware.CommandContext(["x"], []);

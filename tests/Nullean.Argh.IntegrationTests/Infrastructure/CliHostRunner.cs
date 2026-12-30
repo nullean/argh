@@ -26,12 +26,17 @@ internal static class CliHostRunner
 		RunHost(CliHostPaths.AliasHostDllFileName, new Dictionary<string, string>(StringComparer.Ordinal) { ["NO_COLOR"] = "1" }, cliArgs);
 
 	/// <summary>Runs <c>Nullean.Argh.Tests.HostedHost</c>, which uses the generic host.</summary>
-	internal static ProcessCaptureResult RunHostedHost(params string[] cliArgs) =>
+	internal static ProcessCaptureResult RunHostedHost(params string[] cliArgs) => RunHostedHost(environment: null, cliArgs);
+
+	internal static ProcessCaptureResult RunHostedHost(IReadOnlyDictionary<string, string>? environment, params string[] cliArgs) =>
 		RunHost(
 			Path.Combine("hosted", "Nullean.Argh.Tests.HostedHost.dll"),
-			new Dictionary<string, string>(StringComparer.Ordinal) { ["NO_COLOR"] = "1" },
+			new Dictionary<string, string>(environment ?? new Dictionary<string, string>()) { ["NO_COLOR"] = "1" },
 			cliArgs
 		);
+
+	/// <summary>Runs <see cref="CliHostPaths.InterruptHostDllFileName"/>.</summary>
+	internal static ProcessCaptureResult RunInterruptHost(params string[] cliArgs) => RunHost(CliHostPaths.InterruptHostDllFileName, null, cliArgs);
 
 	/// <summary>Runs <see cref="CliHostPaths.BoolHostDllFileName"/>.</summary>
 	internal static ProcessCaptureResult RunBoolHost(IReadOnlyDictionary<string, string>? environment, params string[] cliArgs) =>

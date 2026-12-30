@@ -323,9 +323,9 @@ public sealed partial class CliParserGenerator
 
 		w.Line();
 		w.Line(
-			"/// <summary>Rewrites an alias path at <paramref name=\"start\"/> to its target. <paramref name=\"visibleOnly\"/> (completion) skips hidden aliases and notices.</summary>"
+			"/// <summary>Rewrites an alias path at <paramref name=\"start\"/> to its target. <paramref name=\"visibleOnly\"/> (completion) skips hidden aliases and notices, <paramref name=\"silent\"/> (routing) only the notices.</summary>"
 		);
-		using (w.Block("private static string[] ApplyAliases(string[] args, int start, bool visibleOnly)"))
+		using (w.Block("private static string[] ApplyAliases(string[] args, int start, bool visibleOnly, bool silent = false)"))
 		{
 			foreach (var a in app
 				.Aliases
@@ -341,7 +341,7 @@ public sealed partial class CliParserGenerator
 					{
 						var msg =
 							$"warning: '{entryAssemblyName} {string.Join(" ", a.From)}' is deprecated; use '{entryAssemblyName} {string.Join(" ", a.To)}' instead.";
-						w.Line($"if (!visibleOnly) Console.Error.WriteLine({Quote(msg)});");
+						w.Line($"if (!visibleOnly && !silent) Console.Error.WriteLine({Quote(msg)});");
 					}
 
 					w.Return(

@@ -22,6 +22,10 @@ builder.Services.AddArgh(args, b => b.Map<DeployCommands>()); // <2>
 1. The service must be registered in the DI container
 2. Handler type is registered and its public methods become commands
 
+## Scope
+
+Each command runs in a service scope of its own. The handler, middleware and `ArghServices.ServiceProvider` share its scoped services. When the command ends, the scope is disposed asynchronously, before the process exits.
+
 ## DI lifetime APIs
 
 | API | Purpose |
@@ -46,7 +50,7 @@ builder.Services.AddArgh(args, b =>
     b.UseGlobalOptions<GlobalOptions>();
 });
 ```
-1. Resolved per command invocation
+1. One instance per command, disposed when the command ends
 2. Single instance for the process
 3. Static method - no DI lifetime needed
 
@@ -65,7 +69,7 @@ public class DeployCommands(IDeployService deployer, GlobalOptions globals)
 
 :::{dropdown} Advanced: using DI without Nullean.Argh.Hosting
 
-For advanced use or when not using `Nullean.Argh.Hosting`: `ArghServices.ServiceProvider` is typed as `System.IServiceProvider` and set when running under a host.
+For advanced use or when not using `Nullean.Argh.Hosting`: `ArghServices.ServiceProvider` is typed as `System.IServiceProvider` and set to the command's scope when running under a host.
 
 For `Map<T>()` instance methods and `UseMiddleware<T>()` / `[MiddlewareAttribute<T>]`, generated code resolves via `GetService(typeof(T))` when a provider is present. Otherwise it falls back to `new T()`.
 :::
