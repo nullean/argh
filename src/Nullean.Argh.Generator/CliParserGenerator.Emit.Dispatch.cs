@@ -426,7 +426,7 @@ public sealed partial class CliParserGenerator
 			EmitCommandRunner(
 				w,
 				input.Command,
-				input.GlobalMiddleware,
+				input.Middleware,
 				injectedOptions: BuildOptionsInjectionChain(input.GlobalOptions, input.NamespaceOptions),
 				entryAssemblyName: input.AssemblyName,
 				environmentPrefix: input.EnvironmentPrefix

@@ -25,6 +25,8 @@ public sealed partial class CliParserGenerator
 		public readonly List<NamedCommandNamespaceChild> Children = new();
 		public Location? CommandNamespaceOptionsLocation;
 		public OptionsTypeModel? CommandNamespaceOptionsModel;
+		/// <summary>In registration order: the first one runs outermost.</summary>
+		public readonly List<MiddlewareRegistration> Middleware = new();
 		/// <summary>Inner XML of <c>&lt;summary&gt;</c> from the namespace entry type (populated when a generic <c>AddNamespace&lt;T&gt;</c> is used).</summary>
 		public string SummaryInnerXml = "";
 		/// <summary>Inner XML of <c>&lt;remarks&gt;</c> from the namespace entry type.</summary>
@@ -52,7 +54,6 @@ public sealed partial class CliParserGenerator
 		/// <summary>Resolved aliases and shortcuts (<c>[Alias]</c>, <c>[Shortcut]</c>, <c>MapAlias</c>, <c>MapShortcut</c>).</summary>
 		public readonly List<AppAlias> Aliases = new();
 		public ImmutableArray<CommandModel> AllCommands = ImmutableArray<CommandModel>.Empty;
-		public ImmutableArray<GlobalMiddlewareRegistration> GlobalMiddleware = ImmutableArray<GlobalMiddlewareRegistration>.Empty;
 		public readonly List<ArglessNamespaceCodegenEntry> ArglessNamespaceCodegen = new();
 		public ImmutableArray<EnvVarDocEntry> EnvironmentVars = ImmutableArray<EnvVarDocEntry>.Empty;
 		public ImmutableArray<ConfigFileDocEntry> ConfigFiles = ImmutableArray<ConfigFileDocEntry>.Empty;
@@ -62,7 +63,7 @@ public sealed partial class CliParserGenerator
 
 	private sealed record ArglessNamespaceCodegenEntry(string TypeFq, string Segment);
 
-	private sealed record GlobalMiddlewareRegistration(string TypeFq, bool HasParameterlessCtor);
+	private sealed record MiddlewareRegistration(string TypeFq, bool HasParameterlessCtor);
 
 	private sealed record OptionsTypeModel(
 		string TypeFq,
@@ -211,8 +212,8 @@ public sealed partial class CliParserGenerator
 	/// <summary>A <c>CommandNamespaceOptions&lt;T&gt;()</c> invocation — only valid inside a namespace.</summary>
 	private sealed record AIUseNamespaceOptions(string FilePath, int SpanStart, OptionsTypeModel Model) : AnalyzedInvocation(FilePath, SpanStart);
 
-	/// <summary>A <c>UseMiddleware&lt;T&gt;()</c> invocation — only valid at root scope.</summary>
-	private sealed record AIUseMiddleware(string FilePath, int SpanStart, GlobalMiddlewareRegistration Registration) : AnalyzedInvocation(FilePath, SpanStart);
+	/// <summary>A <c>UseMiddleware&lt;T&gt;()</c> invocation, for the scope it is in.</summary>
+	private sealed record AIUseMiddleware(string FilePath, int SpanStart, MiddlewareRegistration Registration) : AnalyzedInvocation(FilePath, SpanStart);
 
 	/// <summary>A <c>UseCliDescription(string)</c> invocation — only meaningful at root scope.</summary>
 	private sealed record AIUseCliDescription(string FilePath, int SpanStart, string Description) : AnalyzedInvocation(FilePath, SpanStart);

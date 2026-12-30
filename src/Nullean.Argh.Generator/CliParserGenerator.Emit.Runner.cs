@@ -35,7 +35,7 @@ public sealed partial class CliParserGenerator
 	private static void EmitCommandRunner(
 		CodeWriter w,
 		CommandModel cmd,
-		ImmutableArray<GlobalMiddlewareRegistration> globalMiddleware,
+		ImmutableArray<MiddlewareRegistration> middleware,
 		bool emitDtoTryParse = false,
 		bool dtoLenient = false,
 		string? dtoMethodName = null,
@@ -375,7 +375,7 @@ public sealed partial class CliParserGenerator
 					}
 				}
 
-				EmitCommandInvocationTail(w, cmd, globalMiddleware, injectedOptions, environmentPrefix, failure);
+				EmitCommandInvocationTail(w, cmd, middleware, injectedOptions, environmentPrefix, failure);
 			}
 		}
 
@@ -431,7 +431,7 @@ public sealed partial class CliParserGenerator
 	private static void EmitCommandInvocationTail(
 		CodeWriter w,
 		CommandModel cmd,
-		ImmutableArray<GlobalMiddlewareRegistration> globalMiddleware,
+		ImmutableArray<MiddlewareRegistration> middleware,
 		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions,
 		string? environmentPrefix,
 		ParseFailure failure
@@ -499,7 +499,7 @@ public sealed partial class CliParserGenerator
 		}
 
 		w.Line();
-		var useMiddleware = globalMiddleware.Length > 0 || cmd.CommandMiddlewareData.Length > 0;
+		var useMiddleware = middleware.Length > 0 || cmd.CommandMiddlewareData.Length > 0;
 		if (!useMiddleware)
 		{
 			EmitInvocation(w, cmd, injectedOptions: injectedOptions);
@@ -530,16 +530,16 @@ public sealed partial class CliParserGenerator
 
 		using (w.Block("CommandMiddlewareDelegate next = async c =>", ";"))
 			EmitInvocation(w, cmd, "c.CancellationToken", "c", injectedOptions: injectedOptions);
-		var middleware = new List<(string TypeFq, bool HasParameterlessCtor)>();
+		var pipeline = new List<(string TypeFq, bool HasParameterlessCtor)>();
 		for (var i = cmd.CommandMiddlewareData.Length - 1; i >= 0; i--)
-			middleware.Add(cmd.CommandMiddlewareData[i]);
-		for (var i = globalMiddleware.Length - 1; i >= 0; i--)
-			middleware.Add((globalMiddleware[i].TypeFq, globalMiddleware[i].HasParameterlessCtor));
-		for (var cap = 0; cap < middleware.Count; cap++)
+			pipeline.Add(cmd.CommandMiddlewareData[i]);
+		for (var i = middleware.Length - 1; i >= 0; i--)
+			pipeline.Add((middleware[i].TypeFq, middleware[i].HasParameterlessCtor));
+		for (var cap = 0; cap < pipeline.Count; cap++)
 		{
 			var name = "__cap" + cap;
 			w.Line($"var {name} = next;");
-			w.Line($"next = async c => await {DiResolveOrNew(middleware[cap].TypeFq, middleware[cap].HasParameterlessCtor)}.InvokeAsync(c, {name});");
+			w.Line($"next = async c => await {DiResolveOrNew(pipeline[cap].TypeFq, pipeline[cap].HasParameterlessCtor)}.InvokeAsync(c, {name});");
 		}
 
 		w.Line("await next(ctx).ConfigureAwait(false);");
@@ -1724,8 +1724,8 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
-	/// <summary>The options types of the namespaces along a route, outermost first.</summary>
-	private static IEnumerable<NamespaceOptions> GetNamespaceOptions(AppEmitModel app, ImmutableArray<string> routePrefix)
+	/// <summary>The namespaces along a route, outermost first.</summary>
+	private static IEnumerable<(ImmutableArray<string> Path, RegistryNode Node)> GetNamespaces(AppEmitModel app, ImmutableArray<string> routePrefix)
 	{
 		var current = app.Root;
 		var path = ImmutableArray<string>.Empty;
@@ -1737,7 +1737,16 @@ public sealed partial class CliParserGenerator
 
 			current = found.Node;
 			path = AppendSegment(path, found.Segment);
-			if (current.CommandNamespaceOptionsModel is { } model)
+			yield return (path, current);
+		}
+	}
+
+	/// <summary>The options types of the namespaces along a route, outermost first.</summary>
+	private static IEnumerable<NamespaceOptions> GetNamespaceOptions(AppEmitModel app, ImmutableArray<string> routePrefix)
+	{
+		foreach ((var path, var node) in GetNamespaces(app, routePrefix))
+		{
+			if (node.CommandNamespaceOptionsModel is { } model)
 				yield return new NamespaceOptions(path, model);
 		}
 	}

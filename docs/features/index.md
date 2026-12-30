@@ -30,6 +30,6 @@ Every feature listed here is implemented at compile time by the Roslyn source ge
 
 ## Runtime behavior
 
-[**Middleware**](middleware.md) - Cross-cutting concerns (timing, auth, logging) live in `ICommandMiddleware` implementations. Wire them globally or per-command with `[MiddlewareAttribute<T>]`.
+[**Middleware**](middleware.md) - Cross-cutting concerns (timing, auth, logging) live in `ICommandMiddleware` implementations. Wire them globally, per namespace, or per command with `[MiddlewareAttribute<T>]`.
 
 [**Cancellation**](cancellation.md) - Add `CancellationToken` to any handler signature. It tracks Ctrl+C in console apps, or links to host shutdown with `Nullean.Argh.Hosting`.

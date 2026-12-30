@@ -57,6 +57,20 @@ public class RegistrationTests
 			public string? Host { get; set; }
 		}
 		public class Extra { public int Size { get; set; } }
+		public class Outer : Nullean.Argh.Middleware.ICommandMiddleware
+		{
+			public async System.Threading.Tasks.ValueTask InvokeAsync(
+				Nullean.Argh.Middleware.CommandContext context,
+				Nullean.Argh.Middleware.CommandMiddlewareDelegate next
+			) { await next(context); Handlers.Result += " outer"; }
+		}
+		public class Inside : Nullean.Argh.Middleware.ICommandMiddleware
+		{
+			public async System.Threading.Tasks.ValueTask InvokeAsync(
+				Nullean.Argh.Middleware.CommandContext context,
+				Nullean.Argh.Middleware.CommandMiddlewareDelegate next
+			) { await next(context); Handlers.Result += " inside"; }
+		}
 
 		public class Plugin { }
 		public static class Extensions
@@ -232,6 +246,25 @@ public class RegistrationTests
 	public void Default_handler_after_a_root_alias_is_reported(string registration, string expected) => Diagnose(registration).Should().Equal(expected);
 
 	[Test]
+	[Arguments("app.UseMiddleware<Outer>(); app.UseMiddleware<Inside>(); app.Map(\"a\", Handlers.A);", "a")]
+	[Arguments("app.UseMiddleware<Outer>().UseMiddleware<Inside>().Map(\"a\", Handlers.A);", "a")]
+	[Arguments("app.MapNamespace(\"n\", \"d\", g => g.Map(\"a\", Handlers.A).Map(\"b\", Handlers.B)).UseMiddleware<Outer>().UseMiddleware<Inside>();", "n a")]
+	public async Task Chained_calls_register_in_order(string registration, string args) => (await RunAsync(registration, args)).Should().Be("a inside outer");
+
+	[Test]
+	[Arguments("app.UseMiddleware<Outer>(); app.Map(\"b\", Handlers.B); app.MapNamespace(\"n\", \"d\", g => { g.Map(\"a\", Handlers.A); g.UseMiddleware<Inside>(); });", "n a", "a inside outer")]
+	[Arguments("app.Map(\"a\", Handlers.A); app.MapNamespace(\"n\", \"d\", g => { g.UseMiddleware<Inside>(); g.Map(\"a\", Handlers.A); });", "a", "a")]
+	[Arguments("app.MapNamespace(\"m\", \"d\", g => g.Map(\"a\", Handlers.A)); app.MapNamespace(\"n\", \"d\", g => { g.UseMiddleware<Inside>(); g.Map(\"a\", Handlers.A); });", "m a", "a")]
+	[Arguments("app.MapNamespace(\"n\", \"d\", g => { g.UseMiddleware<Outer>(); g.UseMiddleware<Inside>(); g.MapRoot(Handlers.A); g.Map(\"b\", Handlers.B); });", "n", "a inside outer")]
+	[Arguments("app.MapNamespace(\"n\", \"d\", g => { g.UseMiddleware<Outer>(); g.MapNamespace(\"m\", \"d\", h => { h.UseMiddleware<Inside>(); h.Map(\"a\", Handlers.A); }); });", "n m a", "a inside outer")]
+	[Arguments("app.MapNamespace<Commands>(\"n\", (IArghNamespaceBuilder g) => g.UseMiddleware<Inside>());", "n run", "run inside")]
+	public async Task Middleware_of_a_namespace_runs_for_its_commands(string registration, string args, string expected) =>
+		(await RunAsync(registration, args)).Should().Be(expected);
+
+	[Test]
+	public void The_first_of_two_chained_commands_is_kept() => Diagnose("app.Map(\"d\", Handlers.A).Map(\"D\", Handlers.B);").Should().Equal("AGH0027 B");
+
+	[Test]
 	[Arguments("app.Map<Under_Score>();", "foo_bar", "foo")]
 	[Arguments("app.Map(\"x\", Handlers.Under);", "x --max_size 3", "3")]
 	public async Task Underscore_already_separates_words(string registration, string args, string expected) =>
@@ -241,6 +274,7 @@ public class RegistrationTests
 	[Arguments("app.MapNamespace(\"n\", \"d\", g => { g.UseNamespaceOptions<Extra>(); g.Map(\"a\", () => { }); });", "AGH0005 UseNamespaceOptions<Extra>")]
 	[Arguments("app.UseNamespaceOptions<Extra>(); app.Map(\"a\", Handlers.A);", "AGH0005 UseNamespaceOptions<Extra>")]
 	[Arguments("app.UseMiddleware((c, next) => next(c)); app.Map(\"a\", Handlers.A);", "AGH0006 UseMiddleware")]
+	[Arguments("app.MapNamespace(\"n\", \"d\", g => { g.UseMiddleware((c, next) => next(c)); g.Map(\"a\", Handlers.A); });", "AGH0006 UseMiddleware")]
 	[Arguments("app.MapRoot(Handlers.A); app.MapRoot(Handlers.B);", "AGH0010 MapRoot")]
 	[Arguments("app.Map(\"a\", Handlers.A); app.MapAlias(\"old\", \"missing\");", "AGH0038 MapAlias")]
 	[Arguments("app.Map(\"a\", Handlers.A); app.MapAlias(\"a\", \"a\");", "AGH0039 MapAlias")]
