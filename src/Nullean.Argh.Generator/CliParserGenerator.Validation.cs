@@ -436,6 +436,26 @@ public sealed partial class CliParserGenerator
 	private static string ResolveEnumMemberCliName(ImmutableArray<string> cliNames, int index, string memberName) =>
 		!cliNames.IsDefaultOrEmpty ? cliNames[index] : memberName.ToLowerInvariant();
 
+	/// <summary>
+	/// C# constants (as in <c>[AllowedValues]</c>) the way a user types them: strings and chars without quotes and escapes, enum members
+	/// by their CLI name.
+	/// </summary>
+	private static IEnumerable<string> ConstantsAsTyped(ParameterModel p, IEnumerable<string> literals)
+	{
+		foreach (var literal in literals)
+		{
+			var token = SyntaxFactory.ParseToken(literal);
+			if (token.IsKind(SyntaxKind.StringLiteralToken) || token.IsKind(SyntaxKind.CharacterLiteralToken))
+			{
+				yield return token.ValueText;
+				continue;
+			}
+
+			var member = p.ScalarKind == CliScalarKind.Enum ? p.EnumMemberNames.IndexOf(literal.Substring(literal.LastIndexOf('.') + 1)) : -1;
+			yield return member >= 0 ? ResolveEnumMemberCliName(p.EnumMemberCliNames, member, p.EnumMemberNames[member]) : literal;
+		}
+	}
+
 	private static string? BuildValidationLine(ParameterModel p)
 	{
 		var tokens = new List<string>();
@@ -513,10 +533,10 @@ public sealed partial class CliParserGenerator
 						tokens.Add($"[pattern: {rx.Pattern}]");
 						break;
 					case AllowedValuesConstraint av:
-						tokens.Add("[allowed: " + string.Join("|", av.Values.Select(val => val.Trim('"'))) + "]");
+						tokens.Add("[allowed: " + string.Join("|", ConstantsAsTyped(p, av.Values)) + "]");
 						break;
 					case DeniedValuesConstraint dv:
-						tokens.Add("[denied: " + string.Join("|", dv.Values.Select(val => val.Trim('"'))) + "]");
+						tokens.Add("[denied: " + string.Join("|", ConstantsAsTyped(p, dv.Values)) + "]");
 						break;
 					case EmailConstraint:
 						tokens.Add("[email]");

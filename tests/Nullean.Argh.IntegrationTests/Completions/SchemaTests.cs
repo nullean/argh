@@ -111,7 +111,22 @@ public class SchemaTests
 
 		var constraint = envParam.GetProperty("validations").EnumerateArray().First();
 		constraint.GetProperty("kind").GetString().Should().Be("allowed");
-		constraint.GetProperty("values").EnumerateArray().Select(v => v.GetString()).Should().BeEquivalentTo(new[] { "\"dev\"", "\"staging\"", "\"prod\"" });
+		constraint.GetProperty("values").EnumerateArray().Select(v => v.GetString()).Should().Equal("dev", "staging", "prod");
+	}
+
+	[Test]
+	public void Schema_allowed_and_denied_values_are_what_a_user_types()
+	{
+		ConstraintValues("quote", "allowed").Should().Equal("plain", "say \"hi\"", @"C:\temp\", "it's");
+		ConstraintValues("other", "denied").Should().Equal("\"quoted\"");
+		ConstraintValues("tone", "allowed").Should().Equal("fire-red", "green");
+
+		static string?[] ConstraintValues(string parameter, string kind)
+		{
+			var constraint = SchemaParameter("schema-quoted-values", parameter).GetProperty("validations").EnumerateArray().Single();
+			constraint.GetProperty("kind").GetString().Should().Be(kind);
+			return constraint.GetProperty("values").EnumerateArray().Select(v => v.GetString()).ToArray();
+		}
 	}
 
 	[Test]
@@ -261,6 +276,46 @@ public class SchemaTests
 		var enumParam = enumCmd.GetProperty("parameters").EnumerateArray().FirstOrDefault(p => p.GetProperty("type").GetString() == "enum");
 		enumParam.ValueKind.Should().Be(JsonValueKind.Object);
 		enumParam.GetProperty("enumValues").EnumerateArray().Should().NotBeEmpty();
+	}
+
+	[Test]
+	[Arguments("enum-cmd", "colour", "flag", "red blue")]
+	[Arguments("enum-value-cmd", "palette", "flag", "fire-red ocean-blue green")]
+	[Arguments("copy-variadic", "mode", "positional", "red blue")]
+	[Arguments("hello", "severity", "flag", "trace information warning")]
+	[Arguments("as-params-referenced-dto", "source", "flag", "file remote")]
+	public void Schema_enum_parameter_lists_cli_values_in_declaration_order(string command, string parameter, string role, string expected)
+	{
+		var param = SchemaParameter(command, parameter);
+		param.GetProperty("role").GetString().Should().Be(role);
+		param.GetProperty("type").GetString().Should().Be("enum");
+		param.GetProperty("enumValues").EnumerateArray().Select(v => v.GetString()).Should().Equal(expected.Split(' '));
+	}
+
+	[Test]
+	public void Schema_enum_default_value_uses_cli_name()
+	{
+		var param = SchemaParameter("hello", "severity");
+		param.GetProperty("defaultValue").GetString().Should().Be("information");
+		param.GetProperty("required").GetBoolean().Should().BeFalse();
+	}
+
+	[Test]
+	public void Schema_nullable_cross_assembly_enum_is_optional_without_default()
+	{
+		var param = SchemaParameter("as-params-referenced-dto", "source");
+		param.GetProperty("required").GetBoolean().Should().BeFalse();
+		param.TryGetProperty("defaultValue", out _).Should().BeFalse();
+	}
+
+	// First: a global flag may share a positional's name (copy-variadic has both a positional and a global "mode").
+	private static JsonElement SchemaParameter(string command, string parameter)
+	{
+		var result = CliHostRunner.Run("__schema");
+		result.ExitCode.Should().Be(0);
+		using var doc = JsonDocument.Parse(CliHostRunner.StdoutText(result));
+		var cmd = doc.RootElement.GetProperty("commands").EnumerateArray().Single(c => c.GetProperty("name").GetString() == command);
+		return cmd.GetProperty("parameters").EnumerateArray().First(p => p.GetProperty("name").GetString() == parameter).Clone();
 	}
 
 	[Test]

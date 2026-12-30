@@ -274,7 +274,7 @@ public sealed partial class CliParserGenerator
 		if (p.IsDeprecated)
 			args.Add("Deprecated: " + SchemaDeprecationExpression(p.DeprecationMessage));
 
-		var validations = BuildConstraintsExpression(p.Validations, p.ExpandUserProfileBeforeBind);
+		var validations = BuildConstraintsExpression(p);
 		if (validations != "null")
 			args.Add($"Validations: {validations}");
 
@@ -313,13 +313,13 @@ public sealed partial class CliParserGenerator
 		};
 	}
 
-	private static string BuildConstraintsExpression(ImmutableArray<ValidationConstraint> validations, bool expandUserProfile)
+	private static string BuildConstraintsExpression(ParameterModel p)
 	{
 		var parts = new System.Collections.Generic.List<string>();
 
-		if (!validations.IsDefaultOrEmpty)
+		if (!p.Validations.IsDefaultOrEmpty)
 		{
-			foreach (var v in validations)
+			foreach (var v in p.Validations)
 			{
 				switch (v)
 				{
@@ -343,10 +343,10 @@ public sealed partial class CliParserGenerator
 						parts.Add($"new CliConstraintSchema(\"regex\", Pattern: {Quote(re.Pattern)})");
 						break;
 					case AllowedValuesConstraint av:
-						parts.Add($"new CliConstraintSchema(\"allowed\", Values: {InlineStringArray(av.Values)})");
+						parts.Add($"new CliConstraintSchema(\"allowed\", Values: {InlineStringArray(ConstantsAsTyped(p, av.Values))})");
 						break;
 					case DeniedValuesConstraint dv:
-						parts.Add($"new CliConstraintSchema(\"denied\", Values: {InlineStringArray(dv.Values)})");
+						parts.Add($"new CliConstraintSchema(\"denied\", Values: {InlineStringArray(ConstantsAsTyped(p, dv.Values))})");
 						break;
 					case EmailConstraint:
 						parts.Add("new CliConstraintSchema(\"email\")");

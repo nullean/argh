@@ -127,6 +127,40 @@ public class ValidationAnnotationTests
 		ConsoleOutput.Normalize(CliHostRunner.StdoutText(r)).Should().Contain("[allowed: dev|staging|prod]");
 	}
 
+	[Test]
+	[Arguments("say \"hi\"")]
+	[Arguments(@"C:\temp\")]
+	[Arguments("it's")]
+	public void AllowedValues_value_with_quotes_or_backslashes_succeeds(string value)
+	{
+		var r = CliHostRunner.Run(NoColor, "schema-quoted-values", "--quote", value);
+		r.ExitCode.Should().Be(0);
+		ConsoleOutput.Normalize(CliHostRunner.StdoutText(r)).Should().Contain($"quote:{value}");
+	}
+
+	[Test]
+	[Arguments("--quote", "nope", @"Error: --quote: value must be one of: plain, say ""hi"", C:\temp\, it's.")]
+	[Arguments("--other", "\"quoted\"", @"Error: --other: value must not be: ""quoted"".")]
+	[Arguments("--tone", "ocean-blue", "Error: --tone: value must be one of: fire-red, green.")]
+	public void AllowedValues_and_DeniedValues_errors_list_values_as_typed(string flag, string value, string expected)
+	{
+		string[] valid = flag == "--quote" ? [] : ["--quote", "plain"];
+		var r = CliHostRunner.Run(NoColor, ["schema-quoted-values", .. valid, flag, value]);
+		r.ExitCode.Should().Be(2);
+		ConsoleOutput.Normalize(CliHostRunner.StderrText(r)).Should().Contain(expected);
+	}
+
+	[Test]
+	public void AllowedValues_and_DeniedValues_help_shows_values_as_typed()
+	{
+		var r = CliHostRunner.Run(NoColor, "schema-quoted-values", "--help");
+		r.ExitCode.Should().Be(0);
+		var help = ConsoleOutput.Normalize(CliHostRunner.StdoutText(r));
+		help.Should().Contain(@"[allowed: plain|say ""hi""|C:\temp\|it's]");
+		help.Should().Contain(@"[denied: ""quoted""]");
+		help.Should().Contain("[allowed: fire-red|green]");
+	}
+
 	// ── [EmailAddress] ───────────────────────────────────────────────────────
 
 	[Test]

@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Nullean.Argh;
 using Nullean.Argh.Documentation;
 
@@ -9,6 +10,17 @@ internal static class SchemaSpecificHandlers
 	/// <param name="level">Verbosity level.</param>
 	[NoOptionsInjection]
 	public static void SchemaDefaultValue(int level = 3) => Console.Out.WriteLine($"level:{level}");
+
+	/// <summary>Schema test: allowed and denied values containing quotes, a backslash and an apostrophe.</summary>
+	/// <param name="quote">One of a fixed list.</param>
+	/// <param name="other">Anything but a quoted word.</param>
+	/// <param name="tone">An enum narrowed to two of its members.</param>
+	[NoOptionsInjection]
+	public static void SchemaQuotedValues(
+		[AllowedValues("plain", "say \"hi\"", @"C:\temp\", "it's")] string quote,
+		[DeniedValues("\"quoted\"")] string? other = null,
+		[AllowedValues(TestPalette.FireRed, TestPalette.Green)] TestPalette tone = TestPalette.Green
+	) => Console.Out.WriteLine($"quote:{quote}");
 
 	/// <summary>Schema test: command with a separator-based collection on --ids.</summary>
 	/// <param name="ids">-i, Comma-separated IDs.</param>
