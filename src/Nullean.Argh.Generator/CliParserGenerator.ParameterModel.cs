@@ -583,7 +583,7 @@ public sealed partial class CliParserGenerator
 			if (IsInjectedType(cp.Type))
 			{
 				var injCli = namePrefix + Naming.ToCliLongName(cp.Name);
-				var injLocal = SafeLocalName(methodParamName + "_" + cp.Name);
+				var injLocal = SafeLocalName(methodParamName + "__" + cp.Name);
 				return new ParameterModel(
 					cp.Name,
 					injLocal,
@@ -613,7 +613,7 @@ public sealed partial class CliParserGenerator
 			var kind = isArg ? ParameterKind.Positional : ParameterKind.Flag;
 			var bs = ClassifyBool(cp.Type);
 			var cli = namePrefix + Naming.ToCliLongName(cp.Name);
-			var local = SafeLocalName(methodParamName + "_" + cp.Name);
+			var local = SafeLocalName(methodParamName + "__" + cp.Name);
 			var desc = Documentation.GetParamDocFromType(containingType, cp.Name, compilation, TryExtractFullDocumentationFromTypeTrivia(containingType));
 			if (string.IsNullOrWhiteSpace(desc))
 			{
@@ -727,7 +727,7 @@ public sealed partial class CliParserGenerator
 			if (IsInjectedType(prop.Type))
 			{
 				var injCli = namePrefix + Naming.ToCliLongName(prop.Name);
-				var injLocal = SafeLocalName(methodParamName + "_" + prop.Name);
+				var injLocal = SafeLocalName(methodParamName + "__" + prop.Name);
 				return new ParameterModel(
 					prop.Name,
 					injLocal,
@@ -756,7 +756,7 @@ public sealed partial class CliParserGenerator
 			var isArg = HasArgumentAttribute(prop);
 			var kind = isArg ? ParameterKind.Positional : ParameterKind.Flag;
 			var bs = ClassifyBool(prop.Type);
-			var local = SafeLocalName(methodParamName + "_" + prop.Name);
+			var local = SafeLocalName(methodParamName + "__" + prop.Name);
 			var rawSummary = Documentation.GetPropertySummaryLine(prop, compilation, TryExtractFullDocumentationFromPropertyTrivia(prop));
 			var doc = ParseOptionsFlagDocumentation(rawSummary);
 			var derivedCli = namePrefix + Naming.ToCliLongName(prop.Name);
@@ -1329,6 +1329,8 @@ public sealed partial class CliParserGenerator
 						return "DateOnly";
 					case "global::System.Guid":
 						return "Guid";
+					case "global::System.TimeOnly":
+						return "TimeOnly";
 				}
 			}
 
@@ -1402,97 +1404,20 @@ public sealed partial class CliParserGenerator
 			_ => null,
 		};
 
-		private static string SafeLocalName(string name)
-		{
-			var k = Naming.ToCliLongName(name).Replace("-", "_");
-			if (k.Length == 0)
-				return "arg";
-			if (!char.IsLetter(k[0]) && k[0] != '_')
-				return "v_" + k;
-			if (CSharpKeywords.Contains(k))
-				return "@" + k;
-			return k;
-		}
-
-		private static readonly HashSet<string> CSharpKeywords = new HashSet<string>(StringComparer.Ordinal)
-		{
-			"abstract",
-			"as",
-			"base",
-			"bool",
-			"break",
-			"byte",
-			"case",
-			"catch",
-			"char",
-			"checked",
-			"class",
-			"const",
-			"continue",
-			"decimal",
-			"default",
-			"delegate",
-			"do",
-			"double",
-			"else",
-			"enum",
-			"event",
-			"explicit",
-			"extern",
-			"false",
-			"finally",
-			"fixed",
-			"float",
-			"for",
-			"foreach",
-			"goto",
-			"if",
-			"implicit",
-			"in",
-			"int",
-			"interface",
-			"internal",
-			"is",
-			"lock",
-			"long",
-			"namespace",
-			"new",
-			"null",
-			"object",
-			"operator",
-			"out",
-			"override",
-			"params",
-			"private",
-			"protected",
-			"public",
-			"readonly",
-			"ref",
-			"return",
-			"sbyte",
-			"sealed",
-			"short",
-			"sizeof",
-			"stackalloc",
-			"static",
-			"string",
-			"struct",
-			"switch",
-			"this",
-			"throw",
-			"true",
-			"try",
-			"typeof",
-			"uint",
-			"ulong",
-			"unchecked",
-			"unsafe",
-			"ushort",
-			"using",
-			"virtual",
-			"void",
-			"volatile",
-			"while"
-		};
+		/// <summary>
+		/// The generated local for a user parameter or member. The prefix keeps it apart from the generator's own locals
+		/// (<c>args</c>, <c>flags</c>, <c>i</c>) and from keywords, and the unchanged C# name keeps <c>fooBar</c> apart from <c>foo_bar</c>.
+		/// </summary>
+		private static string SafeLocalName(string name) => UserLocalPrefix + name;
 	}
+
+	/// <summary>Prefix of every generated local that holds a user parameter or member; no other generated local starts with it.</summary>
+	private const string UserLocalPrefix = "__p_";
+
+	/// <summary>
+	/// A temporary the generated code needs for <paramref name="p"/>, such as its flag text or a <c>TryParse</c> out value. The role comes first
+	/// and the parameter's whole local last, so a temporary is never another parameter's temporary or local. Never append to a local instead:
+	/// <c>foo</c> + <c>Text</c> is also the parameter <c>fooText</c>.
+	/// </summary>
+	private static string ParamTemp(ParameterModel p, string role) => "__" + role + "_" + p.LocalVarName;
 }

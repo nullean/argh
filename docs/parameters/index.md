@@ -20,7 +20,7 @@ Nullean.Argh supports several parameter binding modes:
 | Category | Types |
 |----------|-------|
 | Primitives | `string`, `bool`, `byte`, `char`, `int`, `long`, `float`, `double`, `decimal`, and the nullable form of each |
-| System | `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan`, `DateOnly` (nullable too), `enum`, `FileInfo`, `DirectoryInfo`, `FileSystemInfo`, `Uri` |
+| System | `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan`, `DateOnly`, `TimeOnly` (nullable too), `enum`, `FileInfo`, `DirectoryInfo`, `FileSystemInfo`, `Uri` |
 | Filesystem patterns | [`Glob`](globs.md) |
 | Collections | `T[]`, `List<T>`, `IList<T>`, `ICollection<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `IEnumerable<T>`, `ImmutableArray<T>`, `HashSet<T>`, `ISet<T>`, `IReadOnlySet<T>` |
 

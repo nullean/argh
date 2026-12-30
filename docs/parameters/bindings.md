@@ -23,6 +23,7 @@ All numeric and date parsing uses the invariant culture, whatever the machine's 
 | `bool?` | `--verbose` or `--no-verbose` | absent means `null` |
 | `DateTime`, `DateTimeOffset` | anything `TryParse` accepts, such as `2026-01-31T10:00:00Z` | round-trip kind, surrounding whitespace allowed |
 | `DateOnly` | `2026-01-31` | |
+| `TimeOnly` | `14:30`, `14:30:15` | |
 | `TimeSpan` | `30s`, `5m`, `2h`, `7d`, or `1.02:03:04`, `00:30:00` | see [TimeSpan](#timespan) |
 | `enum` | a member name, case-insensitive | numeric values are rejected; `[EnumValue("x")]` renames a member |
 | `Uri` | absolute or relative | restrict with `[UriScheme]` or `[Url]` |
