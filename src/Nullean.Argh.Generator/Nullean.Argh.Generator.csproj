@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <!-- Core's help renderer uses this at run time; the generator can't reference Core. -->
+    <Compile Include="..\Nullean.Argh.Core\Help\TextWidth.cs" Link="TextWidth.cs" />
     <Compile Include="..\Nullean.Argh.Core\Help\XmlDocText.cs" Link="XmlDocText.cs" />
   </ItemGroup>
 

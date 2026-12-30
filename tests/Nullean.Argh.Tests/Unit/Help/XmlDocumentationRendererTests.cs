@@ -1,4 +1,6 @@
 using System.IO;
+using System.Reflection;
+using System.Text.RegularExpressions;
 using AwesomeAssertions;
 using Nullean.Argh.Help;
 
@@ -48,5 +50,60 @@ public class XmlDocumentationRendererTests
 		s.Should().NotContain("\x1b[7m");
 		if (CliHelpFormatting.UseAnsiColors)
 			s.Should().Contain("\x1b[1mExample:");
+	}
+
+	private static readonly FieldInfo ColorsOverride =
+		typeof(CliHelpFormatting).GetField("UseAnsiColorsOverride", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+	/// <summary>What <paramref name="inner"/> gives as remarks, with or without ANSI codes.</summary>
+	private static string Render(string inner, bool colors)
+	{
+		ColorsOverride.SetValue(null, colors);
+		try
+		{
+			using var sw = new StringWriter();
+			XmlDocumentationRenderer.WriteIndentedDoc(sw, "", inner, isRemarks: true);
+			return sw.ToString().ReplaceLineEndings("\n");
+		}
+		finally
+		{
+			ColorsOverride.SetValue(null, null);
+		}
+	}
+
+	[Test]
+	[Arguments("<c>x</c>", "\x1b[1m")]
+	[Arguments("<b>x</b>", "\x1b[1m")]
+	[Arguments("<i>x</i>", "\x1b[3m")]
+	[Arguments("<u>x</u>", "\x1b[4m")]
+	[Arguments("<see langword=\"x\"/>", "\x1b[1m")]
+	public void Style_ends_with_its_element(string element, string style) =>
+		Render($"Before {element} after", colors: true).Should().Contain(style + "x\x1b[0m");
+
+	[Test]
+	public void Colors_do_not_change_the_lines()
+	{
+		const string inner =
+			"""
+
+			First.
+
+			Second with <c>code</c>
+			<para>Third.</para>
+
+			<para><see langword="null"/></para>
+			<code>
+			one
+
+			  two
+			</code>
+			<list type="bullet"><item>item</item></list>
+
+			""";
+
+		var plain = Render(inner, colors: false);
+
+		Regex.Replace(Render(inner, colors: true), @"\x1b\[[0-9;]*m", "").Should().Be(plain);
+		plain.Should().Be("First.\nSecond with code\nThird.\nnull\n  one\n    two\n  - item\n");
 	}
 }

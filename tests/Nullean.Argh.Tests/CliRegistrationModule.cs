@@ -107,6 +107,7 @@ internal static class CliRegistrationModule
 		});
 		app.MapNamespace<XmlDocCommands>("xml-docs", _ =>
 		{ });
+		app.MapNamespace<HelpTextCommands>("help-text");
 		app.MapNamespace("env-ns", "Env binding namespace options tests.", g =>
 		{
 			g.UseNamespaceOptions<EnvTestNamespaceOptions>();

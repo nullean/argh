@@ -3,6 +3,8 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
 using System.Xml.Linq;
+using Microsoft.CodeAnalysis.CSharp;
+using Nullean.Argh.Help;
 
 namespace Nullean.Argh;
 
@@ -44,12 +46,15 @@ public sealed partial class CliParserGenerator
 
 	/// <summary>A built-in option row such as <c>-h, --help</c>: the name padded to the option column, then its description.</summary>
 	private static string HelpBuiltInRow(string name, int maxOptWidth, string description) =>
-		$"Console.Out.WriteLine(\"  \" + CliHelpFormatting.Placeholder({Quote(name.PadRight(maxOptWidth))}) + \"  {description}\");";
+		$"Console.Out.WriteLine(\"  \" + CliHelpFormatting.Placeholder({Quote(TextWidth.PadRight(name, maxOptWidth))}) + \"  {description}\");";
 
-	/// <summary>The rows of a <c>Namespaces:</c> or <c>Commands:</c> listing, names padded to the longest.</summary>
+	/// <summary>The widest column of names or options in help; a longer one doesn't widen it.</summary>
+	private const int MaxHelpColumnWidth = 40;
+
+	/// <summary>The rows of a <c>Namespaces:</c> or <c>Commands:</c> listing, names padded to the longest that fits the column.</summary>
 	private static void EmitHelpListing(CodeWriter w, bool namespaces, IReadOnlyList<(string Name, string Summary)> rows)
 	{
-		var width = rows.Max(r => r.Name.Length);
+		var width = rows.Select(static r => TextWidth.Of(r.Name)).Where(static l => l <= MaxHelpColumnWidth).DefaultIfEmpty().Max();
 		foreach ((var name, var summary) in rows)
 			w.Line($"CliHelpFormatting.WriteHelpListNameAndDescription({BoolLiteral(namespaces)}, {Quote(name)}, {QuoteOrNull(summary)}, {width});");
 	}
@@ -116,23 +121,30 @@ public sealed partial class CliParserGenerator
 
 	/// <summary>
 	/// Emits the Notes: section for command/namespace help.
-	/// Single-line remarks are inlined on the same line as "Notes:";
+	/// Single-line remarks are inlined on the same line as "Notes:", unless they are an example, which has a title;
 	/// multi-line remarks follow on the next line with 2-space indent to align with Commands/Options above.
 	/// </summary>
 	private static void EmitNotesSection(CodeWriter w, string? innerXml, string plainRendered)
 	{
-		var flat = string.IsNullOrWhiteSpace(plainRendered) ? FlattenRemarksXml(innerXml) : plainRendered.Replace("\r\n", "\n").Trim();
+		var hasXml = !string.IsNullOrWhiteSpace(innerXml);
+		var flat = hasXml ? FlattenRemarksXml(innerXml) : plainRendered.Replace("\r\n", "\n").Trim();
 		if (string.IsNullOrWhiteSpace(flat))
 			return;
 
-		if (!flat.Contains('\n'))
+		if (!flat.Contains('\n') && !(hasXml && innerXml!.Contains("<example")))
 		{
-			w.Line($"Console.Out.WriteLine(CliHelpFormatting.Section(\"Notes:\") + \"  \" + CliHelpFormatting.DocRemarksLine({Quote(flat)}));");
+			if (hasXml)
+			{
+				w.Line("Console.Out.Write(CliHelpFormatting.Section(\"Notes:\") + \"  \");");
+				w.Line(WriteIndentedDocCall("", innerXml!, remarks: true));
+			}
+			else
+				w.Line($"Console.Out.WriteLine(CliHelpFormatting.Section(\"Notes:\") + \"  \" + CliHelpFormatting.DocRemarksLine({Quote(flat)}));");
 			return;
 		}
 
 		w.Line(HelpSection("Notes:"));
-		if (!string.IsNullOrWhiteSpace(innerXml))
+		if (hasXml)
 		{
 			w.Line(WriteIndentedDocCall("  ", innerXml!, remarks: true));
 			return;
@@ -158,13 +170,13 @@ public sealed partial class CliParserGenerator
 		var rootFlags = rootCmd.Parameters.Where(static p => p.Kind == ParameterKind.Flag).ToList();
 		if (includeScopedDefaultHelpOptions && rootFlags.Count > 0)
 		{
-			var mw = Math.Min(Math.Max(rootFlags.Max(p => HelpLayout.FormatOptionLeftCell(p).Length), "-h, --help".Length), 40);
+			var mw = OptionColumnWidth(rootFlags);
 			w.Line(HelpBlankLine);
 			w.Line(HelpSection("Options for this default:"));
 			foreach (var p in rootFlags)
 			{
 				var desc = BuildDescriptionSuffix(p, forPositional: false, app.EnvironmentPrefix);
-				w.Lines(HelpRowStatements("Out", HelpNameCell("Accent", HelpLayout.FormatOptionLeftCell(p).PadRight(mw)), desc, null, null));
+				w.Lines(HelpRowStatements("Out", new HelpNameCell("Accent", HelpLayout.FormatOptionLeftCell(p), mw), desc, null, null));
 			}
 		}
 
@@ -460,18 +472,31 @@ public sealed partial class CliParserGenerator
 		p.ScalarKind == CliScalarKind.Enum || (p.ScalarKind == CliScalarKind.Union && p.Kind == ParameterKind.Flag) ||
 			(p.IsCollection && p.ElementScalarKind == CliScalarKind.Enum && !p.ElementEnumMemberNames.IsDefaultOrEmpty);
 
-	/// <summary>The start of a help row as interpolated-string text: two spaces, the styled name cell, two spaces.</summary>
-	private static string HelpNameCell(string style, string paddedName) => $"  {{CliHelpFormatting.{style}({Quote(paddedName)})}}  ";
+	/// <summary>The width of the option column: that of <c>-h, --help</c> or the widest of <paramref name="flags"/>, up to <see cref="MaxHelpColumnWidth"/>.</summary>
+	private static int OptionColumnWidth(IEnumerable<ParameterModel> flags) =>
+		Math.Min(
+			Math.Max("-h, --help".Length, flags.Select(static p => TextWidth.Of(HelpLayout.FormatOptionLeftCell(p))).DefaultIfEmpty().Max()),
+			MaxHelpColumnWidth
+		);
+
+	/// <summary>The start of a help row: two spaces, then the styled name.</summary>
+	private sealed record HelpNameCell(string Style, string Name, int Width)
+	{
+		/// <summary>As interpolated-string text, padded and with two more spaces when something follows it.</summary>
+		public string Text(bool isAlone) =>
+			$"  {{CliHelpFormatting.{Style}({Quote(isAlone ? Name : TextWidth.PadRight(Name, Width))})}}" + (isAlone ? "" : "  ");
+	}
 
 	/// <summary>
 	/// Statements writing one help row to <c>Console.{stream}</c>: <paramref name="nameCell"/>, the description, then the
 	/// validation summary in gray. With a <paramref name="continuationIndent"/> the validation summary goes on a line of its own.
 	/// </summary>
-	private static IEnumerable<string> HelpRowStatements(string stream, string nameCell, string desc, string? validationLine, string? continuationIndent)
+	private static IEnumerable<string> HelpRowStatements(string stream, HelpNameCell name, string desc, string? validationLine, string? continuationIndent)
 	{
 		string WriteLine(string interpolated) => $"Console.{stream}.WriteLine($\"{interpolated}\");";
 
 		var text = EscapeForHelpInterpolation(desc);
+		var nameCell = name.Text(isAlone: desc.Length == 0 && (validationLine is null || continuationIndent is not null));
 		if (validationLine is null)
 		{
 			yield return WriteLine(nameCell + text);
@@ -497,7 +522,7 @@ public sealed partial class CliParserGenerator
 		var continuationIndent = validationLine != null && HelpUsesEnumChoiceContinuationLayout(p) ? new string(' ', maxOptWidth + 4) : null;
 		return HelpRowStatements(
 			stream,
-			HelpNameCell("Accent", HelpLayout.FormatOptionLeftCell(p).PadRight(maxOptWidth)),
+			new HelpNameCell("Accent", HelpLayout.FormatOptionLeftCell(p), maxOptWidth),
 			BuildDescriptionSuffix(p, forPositional: false, environmentPrefix),
 			validationLine,
 			continuationIndent
@@ -657,16 +682,9 @@ public sealed partial class CliParserGenerator
 			cmd.Parameters
 		);
 
-		var widthCandidates = new List<int> { "-h, --help".Length };
-		widthCandidates.AddRange(
-			globalFlagMembers
-				.Concat(namespaceOptionSections.SelectMany(static s => s.Rows))
-				.Concat(commandOnlyFlags)
-				.Where(p => countHidden || !p.IsHidden)
-				.Select(static p => HelpLayout.FormatOptionLeftCell(p).Length)
+		var maxOptWidth = OptionColumnWidth(
+			globalFlagMembers.Concat(namespaceOptionSections.SelectMany(static s => s.Rows)).Concat(commandOnlyFlags).Where(p => countHidden || !p.IsHidden)
 		);
-		var maxOptWidth = Math.Min(widthCandidates.Max(), 40);
-		maxOptWidth = Math.Max(maxOptWidth, "-h, --help".Length);
 		return new CommandHelpLayout(globalFlagMembers, namespaceOptionSections, commandOnlyFlags, maxOptWidth);
 	}
 
@@ -689,7 +707,7 @@ public sealed partial class CliParserGenerator
 
 		using (w.Block($"private static void PrintHelp_{cmd.RunMethodName}()"))
 		{
-			w.Line(HelpUsageLine(input.AssemblyName, $" {routeUsage}{cmd.CommandName} {cmd.UsageHints}"));
+			w.Line(HelpUsageLine(input.AssemblyName, $" {routeUsage}{cmd.CommandName} {cmd.UsageHints}".TrimEnd()));
 			w.Line(HelpBlankLine);
 
 			EmitHelpDocLines(w, cmd.SummaryInnerXml, cmd.SummaryOneLiner, remarks: false);
@@ -698,11 +716,11 @@ public sealed partial class CliParserGenerator
 
 			if (positionals.Count > 0)
 			{
-				var maxArgWidth = Math.Min(positionals.Max(p => PositionalNameCell(p).Length), 40);
+				var maxArgWidth = Math.Min(positionals.Max(static p => TextWidth.Of(PositionalNameCell(p))), MaxHelpColumnWidth);
 				w.Line(HelpSection("Arguments:"));
 				foreach (var p in positionals)
 				{
-					var nameCell = HelpNameCell("Placeholder", PositionalNameCell(p).PadRight(maxArgWidth));
+					var nameCell = new HelpNameCell("Placeholder", PositionalNameCell(p), maxArgWidth);
 					w.Lines(HelpRowStatements("Out", nameCell, BuildDescriptionSuffix(p, forPositional: true), BuildValidationLine(p), null));
 				}
 
@@ -723,29 +741,39 @@ public sealed partial class CliParserGenerator
 				w.Line(HelpBlankLine);
 			}
 
+			// The sections so far end in a blank line; those from here on are separated by one.
+			var needsBlankLine = false;
+
+			void StartSection()
+			{
+				if (needsBlankLine)
+					w.Line(HelpBlankLine);
+				needsBlankLine = true;
+			}
+
 			if (layout.CommandFlags.Any(static p => !p.IsHidden))
 			{
+				StartSection();
 				w.Line(HelpSection("Options:"));
 				EmitHelpOptionRows(w, layout.CommandFlags, maxOptWidth, input.EnvironmentPrefix);
 			}
 
 			if (environmentOnly.Count > 0)
 			{
-				if (layout.CommandFlags.Any(static p => !p.IsHidden))
-					w.Line(HelpBlankLine);
+				StartSection();
 				EmitEnvironmentVariablesSection(w, environmentOnly);
 			}
 
 			var remarksXml = input.HelpRemarksXml;
 			if (!string.IsNullOrWhiteSpace(cmd.RemarksRendered) || !string.IsNullOrWhiteSpace(remarksXml))
 			{
-				w.Line(HelpBlankLine);
+				StartSection();
 				EmitNotesSection(w, remarksXml, cmd.RemarksRendered);
 			}
 
 			if (!string.IsNullOrWhiteSpace(cmd.ExamplesRendered))
 			{
-				w.Line(HelpBlankLine);
+				StartSection();
 				w.Line(HelpSection("Examples:"));
 				foreach (var line in cmd.ExamplesRendered.Split('\n'))
 				{
@@ -820,9 +848,16 @@ public sealed partial class CliParserGenerator
 	private static bool HasShownDefault(ParameterModel p) =>
 		p.Kind != ParameterKind.EnvironmentOnly && p.DefaultValueLiteral is not (null or "null" or "default");
 
-	/// <summary>The default as help shows it: a number in the parsing culture (see <see cref="CultureText"/>). <c>__schema</c> stays invariant.</summary>
+	/// <summary>
+	/// The default as help shows it: a number in the parsing culture (see <see cref="CultureText"/>), and control characters escaped.
+	/// <c>__schema</c> has the invariant number and the text itself.
+	/// </summary>
 	private static string FormatDefaultForHelpText(ParameterModel p) =>
-		IsNumber(p) && p.DefaultValueLiteral is { } literal ? CultureText($"({p.TypeName.TrimEnd('?')})({literal})") : FormatDefaultForHelp(p);
+		IsNumber(p) && p.DefaultValueLiteral is { } literal
+			? CultureText($"({p.TypeName.TrimEnd('?')})({literal})")
+			: string.Concat(
+				FormatDefaultForHelp(p).Select(static c => char.IsControl(c) ? SymbolDisplay.FormatLiteral(c.ToString(), quote: false) : c.ToString())
+			);
 
 	private static string FormatDefaultForHelp(ParameterModel p)
 	{
@@ -846,10 +881,16 @@ public sealed partial class CliParserGenerator
 
 		return p.TypeName switch
 		{
-			"string" => p.DefaultValueLiteral.Trim('"'),
-			"char" or "char?" => p.DefaultValueLiteral.Trim('\''),
+			"string" or "char" or "char?" => TextLiteralValue(p.DefaultValueLiteral),
 			_ => NumericLiteralText(p.DefaultValueLiteral)
 		};
+	}
+
+	/// <summary>The value of a string or character literal; any other expression as it is.</summary>
+	private static string TextLiteralValue(string expression)
+	{
+		var token = SyntaxFactory.ParseToken(expression);
+		return token.Value is string or char && token.FullSpan.Length == expression.Length ? token.ValueText : expression;
 	}
 
 	private static class UsageSynopsis

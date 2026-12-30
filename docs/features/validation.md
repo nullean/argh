@@ -35,7 +35,7 @@ Options:
 :::{dropdown} Full attribute reference table
 | Attribute | Applies to | Validates | Help token |
 |-----------|------------|-----------|-----------|
-| `[Range(min, max)]` | numeric | value within bounds | `[range: min-max]`, or `[min: n]` / `[max: n]` when one side has no limit |
+| `[Range(min, max)]` | numeric | value within bounds | `[range: min-max]`, `[range: min..max]` with a negative limit, or `[min: n]` / `[max: n]` when one side has no limit |
 | `[StringLength(max)]` | `string` | string length | `[max-length: n]` |
 | `[StringLength(max, MinimumLength = min)]` | `string` | string length | `[length: min-max]` |
 | `[MinLength(n)]` / `[MaxLength(n)]` | `string` | string length | `[min-length: n]` / `[max-length: n]` |
@@ -77,7 +77,7 @@ public static void Archive([Argument][MinLength(2)][MaxLength(10)] string[] file
 ```
 
 :::{note}
-Enum parameters automatically show `[allowed: Member1|Member2]` in help. The enum type itself enforces the constraint with no extra attribute needed.
+Enum parameters automatically show `One of: <member1|member2>` in help, followed by the `<summary>` of each documented member (not for `System` enums). The enum type itself enforces the constraint with no extra attribute needed.
 :::
 
 ## Filesystem path validation

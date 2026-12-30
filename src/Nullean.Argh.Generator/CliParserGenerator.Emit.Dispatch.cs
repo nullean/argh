@@ -269,9 +269,9 @@ public sealed partial class CliParserGenerator
 			return;
 
 		var entries = new List<(string Name, string Summary, string HelpPrinter)>();
-		foreach (var cmd in node.Commands)
+		foreach (var cmd in node.Commands.Where(static c => !c.IsHidden))
 			entries.Add((cmd.CommandName, cmd.SummaryOneLiner, $"PrintHelp_{cmd.RunMethodName}"));
-		foreach (var ch in node.Children)
+		foreach (var ch in node.Children.Where(static ch => !ch.IsHidden))
 		{
 			var childPath = AppendSegment(path, ch.Segment);
 			var gk = CommandNamespacePathKey(childPath);
@@ -646,10 +646,7 @@ public sealed partial class CliParserGenerator
 			}
 		}
 
-		var widthCandidatesGlobalRoot = new List<int> { "-h, --help".Length, "--version".Length };
-		widthCandidatesGlobalRoot.AddRange(rootGlobalFlags.Select(p => HelpLayout.FormatOptionLeftCell(p).Length));
-		var maxOptWidthRoot = Math.Min(widthCandidatesGlobalRoot.Max(), 40);
-		maxOptWidthRoot = Math.Max(maxOptWidthRoot, "-h, --help".Length);
+		var maxOptWidthRoot = OptionColumnWidth(rootGlobalFlags);
 
 		var showsGlobals = app.Root.RootCommand is not null || app.Root.RootAlias is not null;
 		var environmentOnly = EnvironmentOnlyRows(
@@ -732,17 +729,10 @@ public sealed partial class CliParserGenerator
 		var hasNsDoc = !string.IsNullOrWhiteSpace(node.SummaryInnerXml);
 		var showGlobalFlagsInNs = (node.RootCommand is not null || hasNsDoc) && globalFlagMembers.Count > 0;
 		var showNamespaceScopedOptionSections = node.RootCommand is not null || hasNsDoc;
-		var widthCandidatesNs = new List<int> { "-h, --help".Length };
-		if (showGlobalFlagsInNs)
-			widthCandidatesNs.AddRange(globalFlagMembers.Select(p => HelpLayout.FormatOptionLeftCell(p).Length));
+		var shownFlags = showGlobalFlagsInNs ? globalFlagMembers.AsEnumerable() : [];
 		if (showNamespaceScopedOptionSections)
-		{
-			foreach ((_, var rows) in namespaceOptionSections)
-				widthCandidatesNs.AddRange(rows.Select(p => HelpLayout.FormatOptionLeftCell(p).Length));
-		}
-
-		var maxOptWidth = Math.Min(widthCandidatesNs.Max(), 40);
-		maxOptWidth = Math.Max(maxOptWidth, "-h, --help".Length);
+			shownFlags = shownFlags.Concat(namespaceOptionSections.SelectMany(static s => s.Rows));
+		var maxOptWidth = OptionColumnWidth(shownFlags);
 
 		// Shown where the option sections are: with a default command or a documented namespace.
 		var environmentOnly = EnvironmentOnlyRows(
@@ -806,7 +796,9 @@ public sealed partial class CliParserGenerator
 
 			if (node.RootCommand is null && !string.IsNullOrWhiteSpace(node.RemarksInnerXml))
 			{
-				w.Line(HelpBlankLine);
+				// The sections above end in a blank line, except the commands.
+				if (childCmdRows.Count > 0)
+					w.Line(HelpBlankLine);
 				EmitNotesSection(w, node.RemarksInnerXml, "");
 			}
 		}

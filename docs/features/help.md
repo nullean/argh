@@ -82,12 +82,12 @@ In **remarks**, two tags follow your CLI, and `<example>` gets a section:
 - `<see cref="OtherHandler"/>` → that command's usage synopsis
 :::
 
-## Cross-assembly DTO types
+## Handlers and types in another assembly
 
-If an `[AsParameters]` DTO lives in a **separate project** from the CLI entry point, the generator cannot access its source syntax at analysis time. It falls back to loading the companion `.xml` documentation file.
+If a handler, an `[AsParameters]` DTO or an enum lives in a **separate project** from the CLI entry point, the generator cannot access its source syntax at analysis time. It falls back to loading the companion `.xml` documentation file.
 
 :::{warning}
-The DTO project **must** enable `<GenerateDocumentationFile>true</GenerateDocumentationFile>` for short-alias declarations and member descriptions to flow into `--help`.
+That project **must** enable `<GenerateDocumentationFile>true</GenerateDocumentationFile>` for short-alias declarations and member descriptions to flow into `--help`.
 :::
 
 Handler parameters and `[AsParameters]` types defined in the **same project** as the CLI are always resolved from source and are not affected.

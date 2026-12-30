@@ -493,6 +493,10 @@ public sealed partial class CliParserGenerator
 		return null;
 	}
 
+	/// <summary><c>1-5</c>, but <c>-5..5</c> with a negative limit, where a hyphen reads as another sign.</summary>
+	private static string RangeSeparator(string min, string max) =>
+		min.StartsWith("-", StringComparison.Ordinal) || max.StartsWith("-", StringComparison.Ordinal) ? ".." : "-";
+
 	private static string? BuildValidationLine(ParameterModel p)
 	{
 		var tokens = new List<string>();
@@ -545,8 +549,8 @@ public sealed partial class CliParserGenerator
 			{
 				switch (v)
 				{
-					case RangeConstraint { MinHelpText: { } min, MaxHelpText: { } max }:
-						tokens.Add($"[range: {min}-{max}]");
+					case RangeConstraint { MinHelpText: { } min, MaxHelpText: { } max } range:
+						tokens.Add($"[range: {min}{RangeSeparator(range.MinText!, range.MaxText!)}{max}]");
 						break;
 					case RangeConstraint { MinHelpText: { } min }:
 						tokens.Add($"[min: {min}]");
@@ -618,7 +622,8 @@ public sealed partial class CliParserGenerator
 						tokens.Add($"[max-matches: {gm.Max}]");
 						break;
 					case TimeSpanRangeConstraint ts:
-						tokens.Add($"[time-span-range: {ts.MinLiteral.Trim('"')}-{ts.MaxLiteral.Trim('"')}]");
+						var (from, to) = (ts.MinLiteral.Trim('"'), ts.MaxLiteral.Trim('"'));
+						tokens.Add($"[time-span-range: {from}{RangeSeparator(from, to)}{to}]");
 						break;
 				}
 			}

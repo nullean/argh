@@ -81,10 +81,11 @@ public sealed partial class CliParserGenerator
 		return arg.Value is string s ? SplitAliasPath(new[] { s }) : ImmutableArray<string>.Empty;
 	}
 
-	/// <summary>Reads <c>[Alias]</c>, <c>[Shortcut]</c> and the extra names of <c>[CommandName]</c> from a command method.</summary>
+	/// <summary>Reads <c>[Alias]</c>, <c>[Shortcut]</c> and the extra names of <c>[CommandName]</c> from a command method. Those of a hidden command are hidden too.</summary>
 	private static ImmutableArray<AliasSpec> ReadAliasSpecs(IMethodSymbol method)
 	{
 		var b = ImmutableArray.CreateBuilder<AliasSpec>();
+		var isVisible = !GetHiddenFlags(method).HideHelp;
 		foreach (var ad in method.GetAttributes())
 		{
 			if (ad.AttributeClass?.ContainingNamespace?.ToDisplayString() != "Nullean.Argh")
@@ -109,7 +110,7 @@ public sealed partial class CliParserGenerator
 					{
 						var path = ReadStringArrayArg(ad.ConstructorArguments[0]);
 						if (!path.IsDefaultOrEmpty)
-							b.Add(new AliasSpec(path, true, false));
+							b.Add(new AliasSpec(path, isVisible, false));
 						break;
 					}
 				case "CommandNameAttribute" when ad.ConstructorArguments.Length >= 2:
@@ -117,7 +118,7 @@ public sealed partial class CliParserGenerator
 						foreach (var extra in ad.ConstructorArguments[1].Values)
 						{
 							if (extra.Value is string s && !string.IsNullOrWhiteSpace(s))
-								b.Add(new AliasSpec(SplitAliasPath(new[] { s }), true, false));
+								b.Add(new AliasSpec(SplitAliasPath(new[] { s }), isVisible, false));
 						}
 
 						break;
