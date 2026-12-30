@@ -13,4 +13,9 @@ internal static class CliHostPaths
 
 	/// <summary>The host for <c>[Alias]</c>, <c>[Shortcut]</c>, <c>MapAlias</c> and <c>MapShortcut</c> (issue #164).</summary>
 	internal const string AliasHostDllFileName = "Nullean.Argh.Tests.AliasHost.dll";
+
+	/// <summary>The host for <c>bool</c> parameters and options.</summary>
+	internal const string BoolHostDllFileName = BoolHostAssemblyName + ".dll";
+
+	internal const string BoolHostAssemblyName = "Nullean.Argh.Tests.BoolHost";
 }

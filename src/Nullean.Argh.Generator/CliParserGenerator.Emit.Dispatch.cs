@@ -544,14 +544,6 @@ public sealed partial class CliParserGenerator
 		EmitDispatchForNode(w, app, app.Root, ImmutableArray<string>.Empty, "DispatchRoot", isRoot: true, entryAssemblyName);
 		if (app.Aliases.Count > 0)
 			EmitApplyAliases(w, app, entryAssemblyName);
-		using (w.Block("private static bool? ParseNullableBool(string? raw, bool fromYesSwitch)"))
-		{
-			w.Line("if (string.IsNullOrEmpty(raw)) return fromYesSwitch;");
-			w.Line("if (bool.TryParse(raw, out var b)) return b;");
-			w.Return("fromYesSwitch");
-		}
-
-		w.Line();
 		using (w.Block("private static string[] TailFrom(string[] args, int start)"))
 		{
 			w.Line("if (start >= args.Length) return Array.Empty<string>();");

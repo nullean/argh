@@ -33,6 +33,14 @@ internal static class CliHostRunner
 			cliArgs
 		);
 
+	/// <summary>Runs <see cref="CliHostPaths.BoolHostDllFileName"/>.</summary>
+	internal static ProcessCaptureResult RunBoolHost(IReadOnlyDictionary<string, string>? environment, params string[] cliArgs) =>
+		RunHost(
+			CliHostPaths.BoolHostDllFileName,
+			new Dictionary<string, string>(environment ?? new Dictionary<string, string>()) { ["NO_COLOR"] = "1" },
+			cliArgs
+		);
+
 	private static ProcessCaptureResult RunHost(string dllFileName, IReadOnlyDictionary<string, string>? environment, string[] cliArgs)
 	{
 		var dll = Path.Combine(AppContext.BaseDirectory, dllFileName);
