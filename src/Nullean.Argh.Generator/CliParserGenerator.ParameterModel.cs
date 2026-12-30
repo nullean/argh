@@ -340,6 +340,7 @@ public sealed partial class CliParserGenerator
 						p.Name,
 						p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
 					);
+				ReportRangeAttributeIssues(p, reportAcc, reportFallbackLocation);
 			}
 
 			var required = ComputeRequired(p, bs);
@@ -394,6 +395,8 @@ public sealed partial class CliParserGenerator
 				UnionCases: unionCases,
 				UnionIsArgument: unionIsArg,
 				IsOptionsInjectionCandidate: isOIC,
+				// Level? keeps its ? even with a default, so an unset value binds null rather than the enum's zero
+				IsNullableAnnotated: IsNullableValueType(p.Type),
 				EnvVarName: _paramEnvVar,
 				EnvTreatEmptyAsUnset: _paramEnvEmpty
 			);
@@ -667,6 +670,7 @@ public sealed partial class CliParserGenerator
 			);
 			if (reportAcc is not null)
 				ReportFilesystemPathAttributeIssues(cp, sk, cp.Name, reportAcc, cp.Locations.FirstOrDefault() ?? reportFallbackLocation);
+			ReportRangeAttributeIssues(cp, reportAcc, reportFallbackLocation);
 
 			var required = ComputeRequired(cp, bs);
 			var defLit = TryGetDefaultLiteral(cp, bs);
@@ -707,6 +711,7 @@ public sealed partial class CliParserGenerator
 				CommandOutputExplicitFormats: outputFormatsCp,
 				IsDeprecated: isDeprecatedCp,
 				DeprecationMessage: deprecationMsgCp,
+				IsNullableAnnotated: IsNullableValueType(cp.Type),
 				EnvVarName: cpEnvVar,
 				EnvTreatEmptyAsUnset: cpEnvEmpty
 			);
@@ -799,6 +804,7 @@ public sealed partial class CliParserGenerator
 			);
 			if (reportAcc is not null)
 				ReportFilesystemPathAttributeIssues(prop, sk, prop.Name, reportAcc, prop.Locations.FirstOrDefault() ?? reportFallbackLocation);
+			ReportRangeAttributeIssues(prop, reportAcc, reportFallbackLocation);
 
 			var defaultValueLiteral = compilation is not null ? TryGetOptionsPropertyDefaultLiteral(prop, compilation) : null;
 			// Cross-assembly [AsParameters] types: syntax refs empty, can't read initializer.
@@ -1210,7 +1216,7 @@ public sealed partial class CliParserGenerator
 				if (param.Type is INamedTypeSymbol)
 					ClassifyScalar(param, bs, out sk, out typeName, out enumFq, out enumMembers, out _, out _);
 				var supported = IsSupportedUnionCasePropType(sk, bs, typeName, param.Type);
-				var defLit = supported ? UnionCasePropDefaultLiteral(param, sk, bs, typeName, enumFq) : null;
+				var defLit = supported ? UnionCasePropDefaultLiteral(param, sk, bs, enumFq) : null;
 				b.Add(
 					new UnionCasePropInfo(
 						param.Name,
@@ -1394,10 +1400,11 @@ public sealed partial class CliParserGenerator
 				string s => SymbolDisplay.FormatPrimitive(s, quoteStrings: true, useHexadecimalNumbers: false),
 				char ch => SymbolDisplay.FormatPrimitive(ch, quoteStrings: true, useHexadecimalNumbers: false),
 				bool b => b ? "true" : "false",
-				IFormattable => Convert.ToString(v, CultureInfo.InvariantCulture) ?? "default",
-				_ => "default"
+				_ => FormatNumericLiteral(v) ?? "default"
 			};
 		}
+
+		private static bool IsNullableValueType(ITypeSymbol type) => type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
 
 		private static INamedTypeSymbol? EnumTypeOf(ITypeSymbol type) => type switch
 		{

@@ -36,6 +36,7 @@ public class RootHelpFullTextTests
 			  bind            Binding type coverage
 			  env-ns          Env binding namespace options tests.
 			  glob            Glob binding tests.
+			  numbers         Numeric defaults and limits.
 			  scalars-ns      Special scalar types as namespace options.
 			  storage         Commands under storage. Nested BlobCommands must be registered
 			                  explicitly via MapNamespace<BlobCommands>.

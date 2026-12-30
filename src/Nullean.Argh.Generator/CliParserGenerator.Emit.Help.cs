@@ -827,7 +827,7 @@ public sealed partial class CliParserGenerator
 		// A switch is off unless given, so only one that starts on shows its default.
 		if (p.Special == BoolSpecialKind.None || p.DefaultValueLiteral == "true")
 		{
-			if (p.DefaultValueLiteral is not null)
+			if (HasShownDefault(p))
 				parts.Add($"[default: {FormatDefaultForHelp(p)}]");
 		}
 
@@ -837,6 +837,9 @@ public sealed partial class CliParserGenerator
 
 		return string.Join(" ", parts.Where(s => !string.IsNullOrWhiteSpace(s)));
 	}
+
+	/// <summary>A <c>null</c> or <c>default</c> default, as in <c>int? n = null</c>, means "not given": help and <c>__schema</c> leave it out.</summary>
+	private static bool HasShownDefault(ParameterModel p) => p.DefaultValueLiteral is not (null or "null" or "default");
 
 	private static string FormatDefaultForHelp(ParameterModel p)
 	{
@@ -852,13 +855,17 @@ public sealed partial class CliParserGenerator
 				if (string.Equals(lit, member, StringComparison.Ordinal) || lit.EndsWith("." + member, StringComparison.Ordinal))
 					return ResolveEnumMemberCliName(p.EnumMemberCliNames, i, member);
 			}
+
+			// A [Flags] combination without a name of its own is a cast, (global::Access)(3)
+			if (lit.StartsWith("(", StringComparison.Ordinal))
+				return lit.Substring(lit.LastIndexOf('(') + 1).TrimEnd(')');
 		}
 
 		return p.TypeName switch
 		{
 			"string" => p.DefaultValueLiteral.Trim('"'),
 			"char" or "char?" => p.DefaultValueLiteral.Trim('\''),
-			_ => p.DefaultValueLiteral
+			_ => NumericLiteralText(p.DefaultValueLiteral)
 		};
 	}
 

@@ -197,10 +197,20 @@ public sealed partial class CliParserGenerator
 	}
 
 	/// <summary>A <c>GlobalOptions&lt;T&gt;()</c> invocation — only valid at root scope.</summary>
-	private sealed record AIUseGlobalOptions(string FilePath, int SpanStart, OptionsTypeModel Model) : AnalyzedInvocation(FilePath, SpanStart);
+	private sealed record AIUseGlobalOptions(
+		string FilePath,
+		int SpanStart,
+		OptionsTypeModel Model,
+		EquatableArray<PendingDiagnostic> EmbeddedDiagnostics
+	) : AnalyzedInvocation(FilePath, SpanStart);
 
 	/// <summary>A <c>CommandNamespaceOptions&lt;T&gt;()</c> invocation — only valid inside a namespace.</summary>
-	private sealed record AIUseNamespaceOptions(string FilePath, int SpanStart, OptionsTypeModel Model) : AnalyzedInvocation(FilePath, SpanStart);
+	private sealed record AIUseNamespaceOptions(
+		string FilePath,
+		int SpanStart,
+		OptionsTypeModel Model,
+		EquatableArray<PendingDiagnostic> EmbeddedDiagnostics
+	) : AnalyzedInvocation(FilePath, SpanStart);
 
 	/// <summary>A <c>UseMiddleware&lt;T&gt;()</c> invocation — only valid at root scope.</summary>
 	private sealed record AIUseMiddleware(string FilePath, int SpanStart, GlobalMiddlewareRegistration Registration) : AnalyzedInvocation(FilePath, SpanStart);

@@ -46,7 +46,7 @@ public sealed partial class CliParserGenerator
 					var model = BuildOptionsTypeModel(go, semanticModel.Compilation);
 					if (model is null)
 						return null;
-					return new AIUseGlobalOptions(filePath, spanStart, model);
+					return new AIUseGlobalOptions(filePath, spanStart, model, ReportOptionsMemberIssues(go, invocation.GetLocation()));
 				}
 			case "UseNamespaceOptions" when method.IsGenericMethod && method.TypeArguments.Length > 0:
 				{
@@ -55,7 +55,7 @@ public sealed partial class CliParserGenerator
 					var model = BuildOptionsTypeModel(gt, semanticModel.Compilation);
 					if (model is null)
 						return null;
-					return new AIUseNamespaceOptions(filePath, spanStart, model);
+					return new AIUseNamespaceOptions(filePath, spanStart, model, ReportOptionsMemberIssues(gt, invocation.GetLocation()));
 				}
 			case "UseMiddleware" when method.IsGenericMethod && method.TypeArguments.Length == 1:
 				{
@@ -599,12 +599,16 @@ public sealed partial class CliParserGenerator
 			switch (ai)
 			{
 				case AIUseGlobalOptions g when isRoot:
+					foreach (var pd in g.EmbeddedDiagnostics)
+						context.ReportDiagnostic(DiagnosticInfo.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
 					app.GlobalOptionsModel = g.Model;
 					break;
 				case AIUseGlobalOptions when !isRoot:
 					context.ReportDiagnostic(DiagnosticInfo.Create(CommandNamespaceOptionsRequiresParent, Location.None, "T"));
 					break;
 				case AIUseNamespaceOptions ns when !isRoot:
+					foreach (var pd in ns.EmbeddedDiagnostics)
+						context.ReportDiagnostic(DiagnosticInfo.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
 					node.CommandNamespaceOptionsModel = ns.Model;
 					node.CommandNamespaceOptionsLocation = Location.None;
 					break;

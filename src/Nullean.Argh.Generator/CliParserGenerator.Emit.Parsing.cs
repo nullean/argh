@@ -653,6 +653,27 @@ public sealed partial class CliParserGenerator
 
 	private static string AsParametersConstructedVarName(string methodParameterName) => "__as_" + Naming.SanitizeIdentifier(methodParameterName);
 
+	/// <summary>
+	/// Checks the options members that a command binds, once the values given before and after the command and in environment
+	/// variables are merged into the <c>__ropt_</c> locals. Same checks and errors as for method parameters.
+	/// </summary>
+	private static void EmitOptionsMemberValidation(
+		CodeWriter w,
+		CommandModel cmd,
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> chain,
+		ParseFailure failure
+	)
+	{
+		if (chain.IsDefaultOrEmpty)
+			return;
+		var members = chain
+			.SelectMany(static o => o.FlatMembers)
+			.Where(static m => m.Kind != ParameterKind.Injected)
+			.GroupBy(static m => m.LocalVarName, StringComparer.OrdinalIgnoreCase)
+			.Select(static g => g.First() with { LocalVarName = ParamTemp(g.First(), "ropt") });
+		EmitValidationChecks(w, cmd with { Parameters = members.ToImmutableArray() }, failure);
+	}
+
 	private static void EmitValidationChecks(CodeWriter w, CommandModel cmd, ParseFailure failure)
 	{
 		foreach (var p in cmd.Parameters)
@@ -744,19 +765,21 @@ public sealed partial class CliParserGenerator
 	/// <c>.HasValue</c> guard, and an unset value passes.
 	/// </summary>
 	private static bool IsNullableValueTypeCheck(ParameterModel p) =>
-		!p.IsRequired && p.Special == BoolSpecialKind.None && p.ScalarKind == CliScalarKind.Primitive && p.TypeName.EndsWith("?", StringComparison.Ordinal);
+		!p.IsRequired && p.Special == BoolSpecialKind.None &&
+			(p.ScalarKind == CliScalarKind.Primitive && p.TypeName.EndsWith("?", StringComparison.Ordinal) ||
+				p is { ScalarKind: CliScalarKind.Enum, IsNullableAnnotated: true });
 
-	/// <summary>Rejects a value below <paramref name="min"/> or above <paramref name="max"/>.</summary>
-	private static void EmitOutsideRangeCheck(CodeWriter w, ValidationTarget t, string min, string max, string errorStatement)
+	/// <summary>Rejects a value below <paramref name="min"/> or above <paramref name="max"/>; null means no limit on that side, for at most one of them.</summary>
+	private static void EmitOutsideRangeCheck(CodeWriter w, ValidationTarget t, string? min, string? max, string limits)
 	{
-		var condition = IsNullableValueTypeCheck(t.P)
-			? $"{t.VarName}.HasValue && ({t.VarName}.Value < {min} || {t.VarName}.Value > {max})"
-			: $"{t.VarName} < {min} || {t.VarName} > {max}";
-		EmitValidationFailure(w, t, condition, errorStatement);
+		var isNullableValueType = IsNullableValueTypeCheck(t.P);
+		var access = isNullableValueType ? $"{t.VarName}.Value" : t.VarName;
+		var outside = string.Join(
+			" || ",
+			new[] { min is null ? null : $"{access} < {min}", max is null ? null : $"{access} > {max}" }.Where(static c => c is not null)
+		);
+		EmitValidationFailure(w, t, isNullableValueType ? $"{t.VarName}.HasValue && ({outside})" : outside, FlagErrorLine(t, $"value must be {limits}."));
 	}
-
-	private static string RangeError(ValidationTarget t, string minLiteral, string maxLiteral) =>
-		FlagErrorLine(t, $"value must be between {Escape(minLiteral.Trim('"'))} and {Escape(maxLiteral.Trim('"'))}.");
 
 	/// <summary>
 	/// For a reference type: <c>value != null &amp;&amp; </c> when it may be unset, and how the check reads it. <paramref name="bangRequired"/>
@@ -767,7 +790,18 @@ public sealed partial class CliParserGenerator
 		t.P.IsRequired ? ("", bangRequired ? t.VarName + "!" : t.VarName) : ($"{t.VarName} != null && ", bangRequired ? t.VarName : t.VarName + "!");
 
 	private static void EmitRangeConstraintCheck(CodeWriter w, ValidationTarget t, RangeConstraint r) =>
-		EmitOutsideRangeCheck(w, t, r.MinLiteral, r.MaxLiteral, RangeError(t, r.MinLiteral, r.MaxLiteral));
+		EmitOutsideRangeCheck(
+			w,
+			t,
+			r.MinLiteral,
+			r.MaxLiteral,
+			r switch
+			{
+				{ MaxLiteral: null } => $"at least {r.MinText}",
+				{ MinLiteral: null } => $"at most {r.MaxText}",
+				_ => $"between {r.MinText} and {r.MaxText}",
+			}
+		);
 
 	private static void EmitTimeSpanRangeConstraintCheck(CodeWriter w, ValidationTarget t, TimeSpanRangeConstraint tsr)
 	{
@@ -779,7 +813,7 @@ public sealed partial class CliParserGenerator
 			$"!global::Nullean.Argh.ArghTimeSpan.TryParse({tsr.MinLiteral}, out var {tsMin}) || !global::Nullean.Argh.ArghTimeSpan.TryParse({tsr.MaxLiteral}, out var {tsMax})",
 			FlagErrorLine(t, "invalid TimeSpanRange bounds.")
 		);
-		EmitOutsideRangeCheck(w, t, tsMin, tsMax, RangeError(t, tsr.MinLiteral, tsr.MaxLiteral));
+		EmitOutsideRangeCheck(w, t, tsMin, tsMax, $"between {Escape(tsr.MinLiteral.Trim('"'))} and {Escape(tsr.MaxLiteral.Trim('"'))}");
 	}
 
 	/// <summary>The condition and message for a minimum and/or maximum on a length or count.</summary>
@@ -830,28 +864,31 @@ public sealed partial class CliParserGenerator
 
 	/// <summary>
 	/// The condition that <paramref name="t"/>'s value is (or, with <paramref name="negate"/>, isn't) one of
-	/// <paramref name="values"/>: ordinal for strings, <c>==</c> or <c>!=</c> otherwise.
+	/// <paramref name="values"/>, C# literals of its type: ordinal for strings, <c>.Equals</c> for floating-point numbers, where
+	/// <c>NaN == NaN</c> is false, and <c>==</c> otherwise.
 	/// </summary>
 	private static string MembershipCondition(ValidationTarget t, IEnumerable<string> values, bool negate)
 	{
 		var join = negate ? " && " : " || ";
+		var not = negate ? "!" : "";
 		if (t.P.TypeName == "string")
 		{
 			var (nullGuard, access) = ReferenceCheckAccess(t, bangRequired: true);
-			return $"{nullGuard}({string.Join(join, values.Select(v => $"{(negate ? "!" : "")}string.Equals({access}, {v}, global::System.StringComparison.Ordinal)"))})";
+			return $"{nullGuard}({string.Join(join, values.Select(v => $"{not}string.Equals({access}, {v}, global::System.StringComparison.Ordinal)"))})";
 		}
 
 		var isNullableValueType = IsNullableValueTypeCheck(t.P);
 		var guard = isNullableValueType ? $"{t.VarName}.HasValue && " : "";
 		var valueAccess = isNullableValueType ? $"{t.VarName}.Value" : t.VarName;
-		return $"{guard}({string.Join(join, values.Select(v => $"{valueAccess} {(negate ? "!=" : "==")} {v}"))})";
+		var isFloatingPoint = t.P.TypeName.TrimEnd('?') is "double" or "float";
+		return $"{guard}({string.Join(join, values.Select(v => not + (isFloatingPoint ? $"{valueAccess}.Equals({v})" : $"({valueAccess} == {v})")))})";
 	}
 
 	private static void EmitAllowedValuesConstraintCheck(CodeWriter w, ValidationTarget t, AllowedValuesConstraint av) =>
 		EmitValidationFailure(
 			w,
 			t,
-			MembershipCondition(t, av.Values, negate: true),
+			MembershipCondition(t, av.Literals, negate: true),
 			FlagErrorLine(t, $"value must be one of: {MembershipDisplay(t.P, av.Values)}.")
 		);
 
@@ -861,7 +898,7 @@ public sealed partial class CliParserGenerator
 		EmitValidationFailure(
 			w,
 			t,
-			MembershipCondition(t, dv.Values, negate: false),
+			MembershipCondition(t, dv.Literals, negate: false),
 			FlagErrorLine(t, $"value must not be: {MembershipDisplay(t.P, dv.Values)}.")
 		);
 

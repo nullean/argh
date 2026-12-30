@@ -35,7 +35,7 @@ Options:
 :::{dropdown} Full attribute reference table
 | Attribute | Applies to | Validates | Help token |
 |-----------|------------|-----------|-----------|
-| `[Range(min, max)]` | numeric | value within bounds | `[range: min-max]` |
+| `[Range(min, max)]` | numeric | value within bounds | `[range: min-max]`, or `[min: n]` / `[max: n]` when one side has no limit |
 | `[StringLength(max)]` | `string` | string length | `[max-length: n]` |
 | `[StringLength(max, MinimumLength = min)]` | `string` | string length | `[length: min-max]` |
 | `[MinLength(n)]` / `[MaxLength(n)]` | `string` | string length | `[min-length: n]` / `[max-length: n]` |
@@ -51,6 +51,20 @@ Options:
 | `[FileExtensions(Extensions="json,yaml")]` | `FileInfo` (incl. collections) | file extension | `[extensions: json\|yaml]` |
 | `[UriScheme("https")]` | `Uri` | URI scheme | `[schemes: https]` |
 :::
+
+## Unbounded `[Range]` limits
+
+A bound at the parameter type's own `MinValue` or `MaxValue`, or an infinity, means "no limit":
+
+```csharp
+public static void Fetch([Range(1, int.MaxValue)] int retries) { … } // at least 1
+```
+
+Help shows `[min: 1]`, and `0` fails with "value must be at least 1."
+
+`RangeAttribute` has no `decimal` constructor. On a `decimal` parameter, `[Range(0.1, 0.3)]` checks against exactly `0.1m` and `0.3m`. `[Range(typeof(decimal), "0.1", "0.3")]` works too. The text is read at build time with the invariant culture, and `AGH0047` reports a bound that isn't a number.
+
+The same attributes also work on members of global and namespace options types.
 
 ## Collection validation
 
