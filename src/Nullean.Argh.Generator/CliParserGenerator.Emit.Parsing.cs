@@ -502,7 +502,8 @@ public sealed partial class CliParserGenerator
 			{
 				var sepLocal = "__sep_" + p.LocalVarName;
 				w.Line($"var {sepLocal} = {Quote(sep)};");
-				using (w.Foreach($"var __part in {joined}.Split({sepLocal}, StringSplitOptions.None)"))
+				// netstandard2.0 has only the array overload of Split, and its IsNullOrEmpty isn't annotated, hence the '!'.
+				using (w.Foreach($"var __part in {joined}!.Split(new[] {{ {sepLocal} }}, StringSplitOptions.None)"))
 				{
 					w.Line("if (string.IsNullOrEmpty(__part)) continue;");
 					AddElement();

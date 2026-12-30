@@ -41,7 +41,8 @@ internal static class CliHostRunner
 			cliArgs
 		);
 
-	private static ProcessCaptureResult RunHost(string dllFileName, IReadOnlyDictionary<string, string>? environment, string[] cliArgs)
+	/// <summary>Runs a host next to the tests, or at a full path. A <c>.exe</c> (a .NET Framework host) runs directly.</summary>
+	internal static ProcessCaptureResult RunHost(string dllFileName, IReadOnlyDictionary<string, string>? environment, string[] cliArgs)
 	{
 		var dll = Path.Combine(AppContext.BaseDirectory, dllFileName);
 		if (!File.Exists(dll))
@@ -53,8 +54,11 @@ internal static class CliHostRunner
 		for (var i = 0; i < cliArgs.Length; i++)
 			allArgs[2 + i] = cliArgs[i];
 
+		var isExe = dll.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+		var start = isExe ? new StartArguments(dll, cliArgs) : new StartArguments("dotnet", allArgs);
+		start.Timeout = s_timeout;
 		// The default 10-second wait for the output readers to drain is too short when many tests run in parallel on Windows.
-		var start = new StartArguments("dotnet", allArgs) { Timeout = s_timeout, WaitForStreamReadersTimeout = s_timeout };
+		start.WaitForStreamReadersTimeout = s_timeout;
 		if (environment is { Count: > 0 })
 			start.Environment = MergeProcessEnvironment(environment);
 

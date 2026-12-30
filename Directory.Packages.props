@@ -20,6 +20,7 @@
     <!-- tests -->
     <PackageVersion Include="TUnit" Version="1.90.6" />
     <PackageVersion Include="AwesomeAssertions" Version="9.6.0" />
+    <PackageVersion Include="System.ComponentModel.Annotations" Version="5.0.0" />
   </ItemGroup>
   <!--
     Microsoft.Extensions.* 11 dropped net8.0 and net9.0 (it warns that they are unsupported), so Nullean.Argh.Hosting's
