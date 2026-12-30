@@ -68,10 +68,7 @@ public sealed partial class CliParserGenerator
 		)
 		{
 			var parameters = BuildParameterModels(method, parseOptions, acc, diagnosticLocation, compilation);
-			ReportDuplicateCliNamesAcc(acc, diagnosticLocation, parameters);
-			ReportUnionFlagCollisionsAcc(acc, diagnosticLocation, parameters);
 			ReportUnsupportedUnionCasePropsAcc(acc, diagnosticLocation, parameters);
-			ReportBoolNegationSwitchConflictsAcc(acc, diagnosticLocation, parameters, method);
 			ValidateExpandedParameterLayoutAcc(acc, diagnosticLocation, parameters);
 			ValidateVariadicPositionalIsLastAcc(acc, diagnosticLocation, parameters);
 			foreach (var p in parameters)
@@ -86,6 +83,7 @@ public sealed partial class CliParserGenerator
 			var docs = MergeMethodDocumentationFromTrivia(method, Documentation.ParseMethod(method.GetDocumentationCommentXml(), parseOptions), parseOptions);
 			var withDocs = ApplyParamDocumentation(parameters, method, docs.ParamDocsRaw);
 			withDocs = ApplyCollectionSeparatorsFromDocumentation(withDocs, method, docs.ParamSeparators);
+			ReportFlagNames(acc, diagnosticLocation, withDocs, method);
 			var usage = UsageSynopsis.Build(withDocs);
 			var runName = BuildRootDefaultRunMethodName(routePrefix);
 			var containingFq = method.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
@@ -133,10 +131,7 @@ public sealed partial class CliParserGenerator
 		)
 		{
 			var parameters = BuildParameterModels(method, parseOptions, acc, diagnosticLocation, compilation);
-			ReportDuplicateCliNamesAcc(acc, diagnosticLocation, parameters);
-			ReportUnionFlagCollisionsAcc(acc, diagnosticLocation, parameters);
 			ReportUnsupportedUnionCasePropsAcc(acc, diagnosticLocation, parameters);
-			ReportBoolNegationSwitchConflictsAcc(acc, diagnosticLocation, parameters, method);
 			ValidateExpandedParameterLayoutAcc(acc, diagnosticLocation, parameters);
 			ValidateVariadicPositionalIsLastAcc(acc, diagnosticLocation, parameters);
 			foreach (var p in parameters)
@@ -151,6 +146,7 @@ public sealed partial class CliParserGenerator
 			var docs = MergeMethodDocumentationFromTrivia(method, Documentation.ParseMethod(method.GetDocumentationCommentXml(), parseOptions), parseOptions);
 			var withDocs = ApplyParamDocumentation(parameters, method, docs.ParamDocsRaw);
 			withDocs = ApplyCollectionSeparatorsFromDocumentation(withDocs, method, docs.ParamSeparators);
+			ReportFlagNames(acc, diagnosticLocation, withDocs, method);
 			var usage = UsageSynopsis.Build(withDocs);
 			var runName = BuildRunMethodName(routePrefix, commandName);
 			var containingFq = method.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);

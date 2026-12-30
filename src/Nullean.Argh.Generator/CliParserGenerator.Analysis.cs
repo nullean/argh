@@ -20,16 +20,92 @@ public sealed partial class CliParserGenerator
 	{
 		if (semanticModel.GetSymbolInfo(invocation, ct).Symbol is not IMethodSymbol method)
 			return null;
-		if (AnalyzeInvocationCore(invocation, method, semanticModel, ct) is not { } analyzed)
+		var acc = new DiagnosticAccumulator();
+		var analyzed = AnalyzeInvocationCore(invocation, method, semanticModel, acc, ct);
+		var diagnostics = acc.ToImmutable();
+		// The app's own method may only share the name, and take something else.
+		if (analyzed is null or AIMapNamespace { SegmentName: null } && !IsArghType(method.ContainingType))
 			return null;
-		var usages = CollectSymbolUsages(invocation, method, semanticModel, ct);
-		return usages.IsEmpty ? analyzed : analyzed with { SymbolUsages = usages };
+		if (analyzed is null)
+		{
+			if (diagnostics.IsEmpty)
+				return null;
+			analyzed = new AIUnregistered(invocation.SyntaxTree.FilePath, invocation.SpanStart);
+		}
+		return analyzed with
+		{
+			Span = SourceSpanInfo.From(GetNameLocation(invocation)),
+			Diagnostics = diagnostics,
+			SymbolUsages = CollectSymbolUsages(invocation, method, semanticModel, ct)
+		};
+	}
+
+	/// <summary>The name of the called method. In a chain of calls, every call starts where the first one does.</summary>
+	private static Location GetNameLocation(InvocationExpressionSyntax invocation) =>
+		invocation.Expression is MemberAccessExpressionSyntax member ? member.Name.GetLocation() : invocation.GetLocation();
+
+	/// <summary>The argument for a parameter of <paramref name="method"/>, which can be given by position or by name.</summary>
+	private static ExpressionSyntax? GetArgument(InvocationExpressionSyntax invocation, IMethodSymbol method, string parameterName)
+	{
+		var args = invocation.ArgumentList.Arguments;
+		for (var i = 0; i < args.Count; i++)
+		{
+			var name = args[i].NameColon?.Name.Identifier.ValueText ?? (i < method.Parameters.Length ? method.Parameters[i].Name : null);
+			if (name == parameterName)
+				return args[i].Expression;
+		}
+
+		return null;
+	}
+
+	/// <summary>
+	/// Whether an argument is a parameter of a type that wraps a builder. Such a type only passes on what it is given: the
+	/// call on the wrapper is the registration.
+	/// </summary>
+	private static bool IsForwarded(SemanticModel semanticModel, ExpressionSyntax argument) =>
+		semanticModel.GetSymbolInfo(argument).Symbol is IParameterSymbol { ContainingSymbol.ContainingType: { } type } && IsArghType(type);
+
+	/// <summary>Reads a command name, namespace name or path. Null when it's missing, or reported because its value isn't known or empty.</summary>
+	private static string? ReadName(
+		InvocationExpressionSyntax invocation,
+		IMethodSymbol method,
+		string parameterName,
+		SemanticModel semanticModel,
+		DiagnosticAccumulator acc
+	)
+	{
+		if (GetArgument(invocation, method, parameterName) is not { } expression)
+			return null;
+		var name = TryGetStringConstant(semanticModel, expression);
+		if (!string.IsNullOrWhiteSpace(name))
+			return name;
+		if (!IsForwarded(semanticModel, expression))
+			acc.Add(NameNotConstant, expression.GetLocation(), parameterName);
+		return null;
+	}
+
+	/// <summary>Reads a description or setting. Null when it's missing, or reported because its value isn't known.</summary>
+	private static string? ReadText(
+		InvocationExpressionSyntax invocation,
+		IMethodSymbol method,
+		string parameterName,
+		SemanticModel semanticModel,
+		DiagnosticAccumulator acc
+	)
+	{
+		if (GetArgument(invocation, method, parameterName) is not { } expression)
+			return null;
+		var text = TryGetStringConstant(semanticModel, expression);
+		if (text is null && !IsForwarded(semanticModel, expression))
+			acc.Add(TextNotConstant, expression.GetLocation(), parameterName);
+		return text;
 	}
 
 	private static AnalyzedInvocation? AnalyzeInvocationCore(
 		InvocationExpressionSyntax invocation,
 		IMethodSymbol method,
 		SemanticModel semanticModel,
+		DiagnosticAccumulator acc,
 		CancellationToken ct
 	)
 	{
@@ -46,7 +122,9 @@ public sealed partial class CliParserGenerator
 					var model = BuildOptionsTypeModel(go, semanticModel.Compilation);
 					if (model is null)
 						return null;
-					return new AIUseGlobalOptions(filePath, spanStart, model, ReportOptionsMemberIssues(go, invocation.GetLocation()));
+					ReportOptionsMemberIssues(go, acc, invocation.GetLocation());
+					ReportHelpFlags(acc, invocation.GetLocation(), model.FlattenedMembers);
+					return new AIUseGlobalOptions(filePath, spanStart, model);
 				}
 			case "UseNamespaceOptions" when method.IsGenericMethod && method.TypeArguments.Length > 0:
 				{
@@ -55,7 +133,9 @@ public sealed partial class CliParserGenerator
 					var model = BuildOptionsTypeModel(gt, semanticModel.Compilation);
 					if (model is null)
 						return null;
-					return new AIUseNamespaceOptions(filePath, spanStart, model, ReportOptionsMemberIssues(gt, invocation.GetLocation()));
+					ReportOptionsMemberIssues(gt, acc, invocation.GetLocation());
+					ReportHelpFlags(acc, invocation.GetLocation(), model.Members);
+					return new AIUseNamespaceOptions(filePath, spanStart, model);
 				}
 			case "UseMiddleware" when method.IsGenericMethod && method.TypeArguments.Length == 1:
 				{
@@ -75,7 +155,6 @@ public sealed partial class CliParserGenerator
 					if (method.TypeArguments[0] is not INamedTypeSymbol named || named.TypeKind == TypeKind.Error)
 						return null;
 					// Always hoist: merge the type's methods directly into the current scope (root or namespace).
-					var acc = new DiagnosticAccumulator();
 					var wrapper = new RegistryNode();
 					ExpandTypeRegistrationAcc(
 						acc,
@@ -88,19 +167,12 @@ public sealed partial class CliParserGenerator
 						semanticModel.Compilation
 					);
 					var snap = BuildRegistryNodeSnapshot(wrapper);
-					return new AIMapCommand(
-						filePath,
-						spanStart,
-						ImmutableArray<CommandModel>.Empty,
-						TypeSnapshot: snap,
-						EmbeddedDiagnostics: acc.ToImmutable()
-					);
+					return new AIMapCommand(filePath, spanStart, ImmutableArray<CommandModel>.Empty, TypeSnapshot: snap);
 				}
 			case "MapAndRootAlias" when method.IsGenericMethod && method.TypeArguments.Length > 0:
 				{
 					if (method.TypeArguments[0] is not INamedTypeSymbol named || named.TypeKind == TypeKind.Error)
 						return null;
-					var acc = new DiagnosticAccumulator();
 					var wrapper = new RegistryNode();
 					AddMethodsFromTypeAccForAlias(
 						acc,
@@ -112,15 +184,14 @@ public sealed partial class CliParserGenerator
 						semanticModel.Compilation
 					);
 					var snap = BuildRegistryNodeSnapshot(wrapper);
-					return new AIMapAndRootAlias(filePath, spanStart, snap, acc.ToImmutable());
+					return new AIMapAndRootAlias(filePath, spanStart, snap);
 				}
 			case "Map" when invocation.ArgumentList.Arguments.Count >= 2:
 				{
-					var nameExpr = invocation.ArgumentList.Arguments[0].Expression;
-					var commandName = TryGetStringLiteral(nameExpr);
-					if (commandName is null || string.IsNullOrWhiteSpace(commandName))
+					if (ReadName(invocation, method, "name", semanticModel, acc) is not { } commandName)
 						return null;
-					var handlerExpr = invocation.ArgumentList.Arguments[1].Expression;
+					if (GetArgument(invocation, method, "handler") is not { } handlerExpr)
+						return null;
 					if (handlerExpr is LambdaExpressionSyntax)
 					{
 						var node = new RegistryNode();
@@ -129,62 +200,45 @@ public sealed partial class CliParserGenerator
 							return null;
 						return new AIMapCommand(filePath, spanStart, node.Commands.ToImmutableArray());
 					}
-					var handler = ResolveHandlerMethodForAnalyze(semanticModel, handlerExpr);
-					if (handler is null)
+					if (ReadHandler(semanticModel, handlerExpr, acc) is not { } handler)
 						return null;
-					var acc2 = new DiagnosticAccumulator();
 					var cmd = CommandModel.FromMethod(
 						commandName,
 						handler,
 						parseOpts,
 						ImmutableArray<string>.Empty,
-						acc2,
+						acc,
 						invocation.GetLocation(),
 						semanticModel.Compilation
 					);
-					return new AIMapCommand(filePath, spanStart, ImmutableArray.Create(cmd), EmbeddedDiagnostics: acc2.ToImmutable());
+					return new AIMapCommand(filePath, spanStart, ImmutableArray.Create(cmd));
 				}
 			case "UseCliDescription":
-				{
-					if (invocation.ArgumentList.Arguments.Count < 1)
-						return null;
-					var descExpr = invocation.ArgumentList.Arguments[0].Expression;
-					var desc = TryGetStringLiteral(descExpr) ?? "";
-					return new AIUseCliDescription(filePath, spanStart, desc);
-				}
+				return new AIUseCliDescription(filePath, spanStart, ReadText(invocation, method, "description", semanticModel, acc) ?? "");
 			case "UseSchemaVersion":
 				{
-					if (invocation.ArgumentList.Arguments.Count < 1)
-						return null;
-					var verExpr = invocation.ArgumentList.Arguments[0].Expression;
-					var ver = TryGetStringLiteral(verExpr);
-					if (string.IsNullOrWhiteSpace(ver))
-						return null;
-					return new AIUseSchemaVersion(filePath, spanStart, ver!);
+					var version = ReadText(invocation, method, "version", semanticModel, acc);
+					return string.IsNullOrWhiteSpace(version) ? null : new AIUseSchemaVersion(filePath, spanStart, version!);
 				}
 			case "UseEnvironmentPrefix":
-				{
-					if (invocation.ArgumentList.Arguments.Count < 1)
-						return null;
-					var prefixExpr = invocation.ArgumentList.Arguments[0].Expression;
-					var prefix = TryGetStringLiteral(prefixExpr);
-					if (prefix is null)
-						return null;
-					return new AIUseEnvironmentPrefix(filePath, spanStart, prefix);
-				}
+				return ReadText(invocation, method, "prefix", semanticModel, acc) is { } prefix
+					? new AIUseEnvironmentPrefix(filePath, spanStart, prefix)
+					: null;
 			case "DocumentEnvironmentVariables":
 				return AnalyzeDocumentEnvironmentVariables(invocation, semanticModel, filePath, spanStart);
 			case "MapRoot":
-				{
-					if (invocation.ArgumentList.Arguments.Count < 1)
-						return null;
-					var isNs = IsInvocationInsideMapNamespaceConfigure(invocation);
-					return AnalyzeMapRootInvocation(invocation, semanticModel, filePath, spanStart, parseOpts, isNamespaceRoot: isNs);
-				}
+				return AnalyzeMapRootInvocation(
+					invocation,
+					method,
+					semanticModel,
+					acc,
+					parseOpts,
+					isNamespaceRoot: IsInvocationInsideMapNamespaceConfigure(invocation)
+				);
 			case "MapAlias" or "MapShortcut":
-				return AnalyzeMapAliasInvocation(invocation, method, semanticModel, filePath, spanStart);
+				return AnalyzeMapAliasInvocation(invocation, method, semanticModel, acc);
 			case "MapNamespace":
-				return AnalyzeMapNamespaceInvocation(invocation, semanticModel, filePath, spanStart, parseOpts, ct);
+				return AnalyzeMapNamespaceInvocation(invocation, method, semanticModel, acc, parseOpts);
 			default:
 				return null;
 		}
@@ -203,37 +257,60 @@ public sealed partial class CliParserGenerator
 
 	private static AIMapRootCommand? AnalyzeMapRootInvocation(
 		InvocationExpressionSyntax invocation,
+		IMethodSymbol method,
 		SemanticModel semanticModel,
-		string filePath,
-		int spanStart,
+		DiagnosticAccumulator acc,
 		CSharpParseOptions parseOpts,
 		bool isNamespaceRoot
 	)
 	{
-		if (invocation.ArgumentList.Arguments.Count < 1)
+		if (GetArgument(invocation, method, "handler") is not { } handlerExpr)
 			return null;
-		var handlerExpr = invocation.ArgumentList.Arguments[0].Expression;
+		CommandModel? command;
 		if (handlerExpr is LambdaExpressionSyntax)
 		{
 			var node = new RegistryNode();
 			TryExpandLambdaRootCommandAcc(semanticModel, invocation, handlerExpr, ImmutableArray<string>.Empty, node);
-			if (node.RootCommand is null)
-				return null;
-			return new AIMapRootCommand(filePath, spanStart, node.RootCommand, isNamespaceRoot);
+			command = node.RootCommand;
 		}
-		var handler = ResolveHandlerMethodForAnalyze(semanticModel, handlerExpr);
-		if (handler is null)
-			return null;
-		var acc = new DiagnosticAccumulator();
-		var cmd = CommandModel.FromRootMethod(handler, parseOpts, ImmutableArray<string>.Empty, acc, invocation.GetLocation(), semanticModel.Compilation);
-		return new AIMapRootCommand(filePath, spanStart, cmd, isNamespaceRoot);
+		else
+			command = ReadHandler(semanticModel, handlerExpr, acc) is { } handler
+				? CommandModel.FromRootMethod(handler, parseOpts, ImmutableArray<string>.Empty, acc, invocation.GetLocation(), semanticModel.Compilation)
+				: null;
+		return command is null ? null : new AIMapRootCommand(invocation.SyntaxTree.FilePath, invocation.SpanStart, command, isNamespaceRoot);
 	}
 
-	/// <summary>Resolves a method from a handler expression without reporting diagnostics — returns null on failure.</summary>
+	/// <summary>The method a handler argument names. Null, and reported, when the generated code can't call it.</summary>
+	private static IMethodSymbol? ReadHandler(SemanticModel semanticModel, ExpressionSyntax handlerExpr, DiagnosticAccumulator acc)
+	{
+		if (ResolveHandlerMethodForAnalyze(semanticModel, handlerExpr) is { } handler && IsCallable(semanticModel, handler))
+			return handler;
+		if (!IsForwarded(semanticModel, handlerExpr))
+			acc.Add(HandlerMustBeMethod, handlerExpr.GetLocation());
+		return null;
+	}
+
+	/// <summary>Whether generated code can call a method: not a local function, and not hidden in a private or file-local type.</summary>
+	private static bool IsCallable(SemanticModel semanticModel, IMethodSymbol method)
+	{
+		if (
+			method.MethodKind is MethodKind.LocalFunction or MethodKind.AnonymousFunction ||
+			!semanticModel.Compilation.IsSymbolAccessibleWithin(method, semanticModel.Compilation.Assembly)
+		)
+			return false;
+		for (var type = method.ContainingType; type is not null; type = type.ContainingType)
+		{
+			if (type.IsFileLocal)
+				return false;
+		}
+
+		return true;
+	}
+
+	/// <summary>Resolves the method that a handler expression names. Null for anything else, such as a variable or a call that returns a delegate.</summary>
 	private static IMethodSymbol? ResolveHandlerMethodForAnalyze(SemanticModel model, ExpressionSyntax handlerExpr)
 	{
-		var symbol = model.GetSymbolInfo(handlerExpr).Symbol;
-		if (symbol is IMethodSymbol m)
+		if (handlerExpr is NameSyntax or MemberAccessExpressionSyntax && model.GetSymbolInfo(handlerExpr).Symbol is IMethodSymbol m)
 			return m;
 
 		var op = model.GetOperation(handlerExpr);
@@ -245,107 +322,81 @@ public sealed partial class CliParserGenerator
 		if (op is IDelegateCreationOperation del && del.Target is IMethodReferenceOperation reference)
 			return reference.Method;
 
-		return null; // handler not a method — diagnostic will be reported by old path / TryBuildAppEmitModel
+		return null;
 	}
 
+	/// <remarks>
+	/// A namespace that can't be registered comes back without a name: it still holds the span of its callback, so the
+	/// registrations in there don't end up in the scope around it.
+	/// </remarks>
 	private static AIMapNamespace? AnalyzeMapNamespaceInvocation(
 		InvocationExpressionSyntax invocation,
+		IMethodSymbol method,
 		SemanticModel semanticModel,
-		string filePath,
-		int spanStart,
-		CSharpParseOptions parseOpts,
-		CancellationToken ct
+		DiagnosticAccumulator acc,
+		CSharpParseOptions parseOpts
 	)
 	{
-		if (invocation.ArgumentList.Arguments.Count < 1)
-			return null;
-
-		if (semanticModel.GetSymbolInfo(invocation, ct).Symbol is not IMethodSymbol addNsMethod || addNsMethod.Name != "MapNamespace")
-			return null;
-
-		var genericEntry = addNsMethod.IsGenericMethod && addNsMethod.TypeArguments.Length == 1;
-		var namespaceEntryType = genericEntry && addNsMethod.TypeArguments[0] is INamedTypeSymbol nt && nt.TypeKind != TypeKind.Error ? nt : null;
-
-		var argCount = invocation.ArgumentList.Arguments.Count;
-		string? segmentName = null;
-		var nsSummary = "";
-		var nsSummaryXml = "";
-		var nsRemarksXml = "";
-		var isArgless = false;
-
-		if (genericEntry && argCount == 1 && namespaceEntryType is not null)
+		INamedTypeSymbol? entryType = null;
+		if (method.IsGenericMethod)
 		{
-			var firstExpr = invocation.ArgumentList.Arguments[0].Expression;
-			var strOnly = TryGetStringLiteral(firstExpr) ?? TryGetStringConstant(semanticModel, firstExpr);
-			if (strOnly is not null && !string.IsNullOrWhiteSpace(strOnly))
-			{
-				// AddNamespace<T>("segment") — no configure callback
-				segmentName = strOnly;
-				nsSummary = GetTypeListingSummaryOneLiner(namespaceEntryType);
-			}
-			else
-			{
-				// AddNamespace<T>(Action<IArghNamespaceBuilder>) — segment from attribute/XML
-				if (!TryGetNamespaceSegmentAttribute(namespaceEntryType, out var attrSeg) && !TryGetFirstCodeInTypeSummary(namespaceEntryType, out attrSeg))
-					return null; // can't determine segment — will be caught as AGH0017 in old path
-				segmentName = attrSeg;
-				nsSummary = GetTypeListingSummaryOneLiner(namespaceEntryType);
-				isArgless = true;
-			}
-		}
-		else if (genericEntry && argCount >= 2 && namespaceEntryType is not null)
-		{
-			segmentName = TryGetStringLiteral(invocation.ArgumentList.Arguments[0].Expression);
-			if (string.IsNullOrWhiteSpace(segmentName))
+			entryType = method.TypeArguments[0] as INamedTypeSymbol;
+			if (entryType is null || entryType.TypeKind == TypeKind.Error)
 				return null;
-			nsSummary = GetTypeListingSummaryOneLiner(namespaceEntryType);
 		}
-		else if (!genericEntry && argCount >= 3)
+
+		string? segmentName;
+		var nameExpr = GetArgument(invocation, method, "name");
+		if (nameExpr is not null)
 		{
-			segmentName = TryGetStringLiteral(invocation.ArgumentList.Arguments[0].Expression);
-			if (string.IsNullOrWhiteSpace(segmentName))
+			if (IsForwarded(semanticModel, nameExpr))
 				return null;
-			var desc = TryGetStringConstant(semanticModel, invocation.ArgumentList.Arguments[1].Expression);
-			nsSummary = desc ?? "";
+			segmentName = ReadName(invocation, method, "name", semanticModel, acc);
+			if (
+				segmentName is not null && entryType is not null && TryGetNamespaceSegmentAttribute(entryType, out var declared) &&
+				!string.Equals(declared, segmentName, StringComparison.OrdinalIgnoreCase)
+			)
+				acc.Add(NamespaceSegmentConflict, nameExpr.GetLocation(), declared, segmentName);
 		}
+		else if (entryType is not null && (TryGetNamespaceSegmentAttribute(entryType, out var segment) || TryGetFirstCodeInTypeSummary(entryType, out segment)))
+			segmentName = segment;
 		else
 		{
-			return null; // AGH0014 emitted in old path
+			segmentName = null;
+			acc.Add(NamespaceSegmentUnresolved, GetNameLocation(invocation), entryType?.Name ?? "");
 		}
 
-		// Get XML docs if entry type is available.
-		if (namespaceEntryType is not null)
+		// The body of the callback identifies the registrations inside it.
+		var (bodyStart, bodyEnd) = (-1, -1);
+		if (GetArgument(invocation, method, "configure") is { } configure)
 		{
-			var typeXml = namespaceEntryType.GetDocumentationCommentXml();
-			if (string.IsNullOrWhiteSpace(typeXml))
-				typeXml = TryExtractFullDocumentationFromTypeTrivia(namespaceEntryType);
-			var (sx, rx) = Documentation.GetTypeDocumentation(typeXml);
-			nsSummaryXml = sx;
-			nsRemarksXml = rx;
+			if (configure is LambdaExpressionSyntax lambda)
+				(bodyStart, bodyEnd) = (lambda.Body.SpanStart, lambda.Body.Span.End);
+			else if (IsForwarded(semanticModel, configure))
+				return null;
+			else
+			{
+				acc.Add(NamespaceCallbackNotLambda, configure.GetLocation());
+				segmentName = null;
+			}
 		}
 
-		// Determine the lambda body span for positional child lookup.
-		var lambdaBodyStart = -1;
-		var lambdaBodyEnd = -1;
-		// The last argument is the configure lambda (if it exists)
-		var lastArg = invocation.ArgumentList.Arguments.LastOrDefault();
-		if (lastArg?.Expression is LambdaExpressionSyntax lambdaSyntax)
-		{
-			lambdaBodyStart = lambdaSyntax.Body.SpanStart;
-			lambdaBodyEnd = lambdaSyntax.Body.Span.End;
-		}
-
-		// Pre-compute entry type snapshot (commands from the type, nested classes as child namespaces).
+		var nsSummary = entryType is null ? ReadText(invocation, method, "description", semanticModel, acc) ?? "" : GetTypeListingSummaryOneLiner(entryType);
+		var (summaryXml, remarksXml) = ("", "");
 		RegistryNodeSnapshot? entryTypeSnapshot = null;
-		if (namespaceEntryType is not null)
+		if (segmentName is not null && entryType is not null)
 		{
-			var acc = new DiagnosticAccumulator();
+			var typeXml = entryType.GetDocumentationCommentXml();
+			if (string.IsNullOrWhiteSpace(typeXml))
+				typeXml = TryExtractFullDocumentationFromTypeTrivia(entryType);
+			(summaryXml, remarksXml) = Documentation.GetTypeDocumentation(typeXml);
+
+			// The type's own methods and nested classes.
 			var entryNode = new RegistryNode();
-			// Use mergeOuterTypeSegment=true — expand the type's own methods + nested classes
 			ExpandTypeRegistrationAcc(
 				acc,
 				invocation.GetLocation(),
-				namespaceEntryType,
+				entryType,
 				ImmutableArray<string>.Empty,
 				mergeOuterTypeSegment: true,
 				entryNode,
@@ -355,24 +406,22 @@ public sealed partial class CliParserGenerator
 			entryTypeSnapshot = BuildRegistryNodeSnapshot(entryNode);
 		}
 
-		var (_nsHideHelp, _nsHideSchema) = namespaceEntryType is not null ? GetHiddenFlags(namespaceEntryType) : (false, false);
+		var (hideInHelp, hideInSchema) = entryType is not null ? GetHiddenFlags(entryType) : (false, false);
 		return new AIMapNamespace(
-			filePath,
-			spanStart,
-			segmentName!,
-			lambdaBodyStart,
-			lambdaBodyEnd,
-			namespaceEntryType?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-			isArgless,
+			invocation.SyntaxTree.FilePath,
+			invocation.SpanStart,
+			segmentName,
+			bodyStart,
+			bodyEnd,
+			entryType?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+			IsArglessSegment: nameExpr is null,
 			nsSummary,
-			nsSummaryXml,
-			nsRemarksXml,
-			HasEntryType: namespaceEntryType is not null,
-			SourceSpanInfo.From(invocation.GetLocation()),
-			ImmutableArray<PendingDiagnostic>.Empty,
+			summaryXml,
+			remarksXml,
+			HasEntryType: entryType is not null,
 			entryTypeSnapshot,
-			NsIsHiddenFromHelp: _nsHideHelp,
-			NsIsHiddenFromSchema: _nsHideSchema
+			NsIsHiddenFromHelp: hideInHelp,
+			NsIsHiddenFromSchema: hideInSchema
 		);
 	}
 
@@ -436,14 +485,6 @@ public sealed partial class CliParserGenerator
 	{
 		model = null;
 
-		// Report any embedded diagnostics collected during AnalyzeInvocation.
-		foreach (var ai in allAnalyzed)
-		{
-			if (ai is AIMapNamespace ns)
-				foreach (var pd in ns.EmbeddedDiagnostics)
-					context.ReportDiagnostic(DiagnosticInfo.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
-		}
-
 		var sorted = allAnalyzed.OrderBy(a => a.FilePath, StringComparer.Ordinal).ThenBy(a => a.SpanStart).ToList();
 
 		// Identify root-level invocations: those NOT contained inside any AIMapNamespace lambda body.
@@ -463,9 +504,7 @@ public sealed partial class CliParserGenerator
 			if (ai is AIUseMiddleware { Registration: { TypeFq: { Length: > 0 } } reg })
 				mwBuilder.Add(reg);
 			else if (ai is AIUseMiddleware { Registration: { TypeFq: "" } })
-				context.ReportDiagnostic(
-					DiagnosticInfo.Create(UseMiddlewareDelegateNotSupported, ai.GetType() == typeof(AIUseMiddleware) ? Location.None : Location.None)
-				);
+				context.ReportDiagnostic(DiagnosticInfo.Create(UseMiddlewareDelegateNotSupported, ai.Span.ToLocation()));
 		}
 		app.GlobalMiddleware = mwBuilder.ToImmutable();
 
@@ -512,38 +551,23 @@ public sealed partial class CliParserGenerator
 
 		if (!string.IsNullOrWhiteSpace(app.RootSummary) && app.Root.RootCommand is not null)
 		{
-			var descAi = rootAnalyzed.OfType<AIUseCliDescription>().FirstOrDefault();
-			var loc = descAi is not null
-				? Location.Create(descAi.FilePath, new Microsoft.CodeAnalysis.Text.TextSpan(descAi.SpanStart, 0), default)
-				: Location.None;
-			context.ReportDiagnostic(DiagnosticInfo.Create(UseCliDescriptionConflictsWithMapRoot, loc));
+			var description = rootAnalyzed.OfType<AIUseCliDescription>().First();
+			context.ReportDiagnostic(DiagnosticInfo.Create(UseCliDescriptionConflictsWithMapRoot, description.Span.ToLocation()));
 		}
 
 		ValidateCommandNamespaceOptionsChain(context, app.Root, parentEffectiveOptionsMetadataName: app.GlobalOptionsModel?.TypeMetadataName);
-		if (!ValidateNamespaceSegmentSanitizationCollisions(context, app.Root))
+		if (!ValidateNamespaceNames(context, app.Root))
 			return false;
 
 		// OptionsModels are already set from AIUseGlobalOptions / AIUseNamespaceOptions via ProcessAnalyzedInvocationsForNode.
 
-		var flat = new List<CommandModel>();
-		CollectCommands(app.Root, flat);
+		var commands = ImmutableArray.CreateBuilder<CommandModel>();
+		CollectCommands(context, app.Root, new HashSet<string>(StringComparer.OrdinalIgnoreCase), commands);
 		model = app;
-		if (flat.Count == 0)
+		if (commands.Count == 0)
 			return false;
 
-		var dedup = new Dictionary<string, CommandModel>(StringComparer.OrdinalIgnoreCase);
-		foreach (var c in flat)
-		{
-			var key = string.Join("/", c.RoutePrefix) + "/" + c.CommandName;
-			if (dedup.ContainsKey(key))
-			{
-				context.ReportDiagnostic(DiagnosticInfo.Create(DuplicateCommandName, c.HandlerSpanInfo.ToLocation(), c.CommandName));
-				continue;
-			}
-			dedup[key] = c;
-		}
-
-		app.AllCommands = dedup.Values.ToImmutableArray();
+		app.AllCommands = commands.ToImmutable();
 		BuildAliases(context, app, sorted);
 		// GlobalOptionsModel is set during ProcessAnalyzedInvocationsForNode.
 
@@ -599,47 +623,39 @@ public sealed partial class CliParserGenerator
 			switch (ai)
 			{
 				case AIUseGlobalOptions g when isRoot:
-					foreach (var pd in g.EmbeddedDiagnostics)
-						context.ReportDiagnostic(DiagnosticInfo.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
 					app.GlobalOptionsModel = g.Model;
 					break;
 				case AIUseGlobalOptions when !isRoot:
-					context.ReportDiagnostic(DiagnosticInfo.Create(CommandNamespaceOptionsRequiresParent, Location.None, "T"));
+					context.ReportDiagnostic(DiagnosticInfo.Create(CommandNamespaceOptionsRequiresParent, ai.Span.ToLocation(), "T"));
 					break;
 				case AIUseNamespaceOptions ns when !isRoot:
-					foreach (var pd in ns.EmbeddedDiagnostics)
-						context.ReportDiagnostic(DiagnosticInfo.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
 					node.CommandNamespaceOptionsModel = ns.Model;
-					node.CommandNamespaceOptionsLocation = Location.None;
+					node.CommandNamespaceOptionsLocation = ns.Span.ToLocation();
 					break;
 				case AIUseNamespaceOptions when isRoot:
-					context.ReportDiagnostic(DiagnosticInfo.Create(CommandNamespaceOptionsRequiresParent, Location.None, "T"));
+					context.ReportDiagnostic(DiagnosticInfo.Create(CommandNamespaceOptionsRequiresParent, ai.Span.ToLocation(), "T"));
 					break;
-				case AIMapCommand { TypeSnapshot: { } typeSnap } mapCmd:
+				case AIMapCommand { TypeSnapshot: { } typeSnap }:
 					{
-						foreach (var pd in mapCmd.EmbeddedDiagnosticsOrEmpty)
-							context.ReportDiagnostic(DiagnosticInfo.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
 						// Map<T> always hoists: merge the snapshot's commands directly into the current node.
-						if (typeSnap.RootCommand is { } snapRc && node.RootCommand is not null)
+						if (typeSnap.RootCommand is { } snapRc && (node.RootCommand ?? node.RootAlias) is not null)
 							context.ReportDiagnostic(DiagnosticInfo.Create(DuplicateRootCommand, snapRc.HandlerSpanInfo.ToLocation()));
 						ApplyRegistryNodeSnapshot(typeSnap, node, currentPath);
+						ReportNames(context, typeSnap, isRoot);
 						break;
 					}
 				case AIMapAndRootAlias alias:
 					{
-						foreach (var pd in alias.EmbeddedDiagnostics)
-							context.ReportDiagnostic(DiagnosticInfo.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
 						if (node.RootAlias is not null || node.RootCommand is not null)
 						{
-							context.ReportDiagnostic(DiagnosticInfo.Create(DuplicateRootCommand, Location.None));
+							context.ReportDiagnostic(DiagnosticInfo.Create(DuplicateRootCommand, ai.Span.ToLocation()));
 							break;
 						}
 						ApplyRegistryNodeSnapshot(alias.TypeSnapshot, node, currentPath);
+						ReportNames(context, alias.TypeSnapshot, isRoot);
 						break;
 					}
 				case AIMapCommand ac:
-					foreach (var pd in ac.EmbeddedDiagnosticsOrEmpty)
-						context.ReportDiagnostic(DiagnosticInfo.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
 					foreach (var cmd in ac.Commands)
 					{
 						// Re-prefix with the current path (commands were analyzed with empty prefix).
@@ -647,8 +663,10 @@ public sealed partial class CliParserGenerator
 						{
 							RoutePrefix = currentPath,
 							RunMethodName = currentPath.IsDefaultOrEmpty ? cmd.RunMethodName : CommandModel.BuildRunMethodName(currentPath, cmd.CommandName),
-							UsageHints = cmd.UsageHints
+							UsageHints = cmd.UsageHints,
+							HandlerSpanInfo = cmd.IsLambda ? ai.Span : cmd.HandlerSpanInfo
 						};
+						ReportName(context, cmd.CommandName, isRoot, ai.Span);
 						if (cmd.IsRootDefault)
 							node.RootCommand = prefixed;
 						else
@@ -656,28 +674,34 @@ public sealed partial class CliParserGenerator
 					}
 					break;
 				case AIMapRootCommand rc when isRoot && rc.IsNamespaceRoot:
-					context.ReportDiagnostic(DiagnosticInfo.Create(AddNamespaceRootCommandOnlyInNamespace, Location.None));
+					context.ReportDiagnostic(DiagnosticInfo.Create(AddNamespaceRootCommandOnlyInNamespace, ai.Span.ToLocation()));
 					break;
 				case AIMapRootCommand rc when !isRoot && !rc.IsNamespaceRoot:
-					context.ReportDiagnostic(DiagnosticInfo.Create(AddRootCommandOnlyAtAppRoot, Location.None));
+					context.ReportDiagnostic(DiagnosticInfo.Create(AddRootCommandOnlyAtAppRoot, ai.Span.ToLocation()));
 					break;
 				case AIMapRootCommand rc:
 					{
-						if (node.RootCommand is not null)
+						if ((node.RootCommand ?? node.RootAlias) is not null)
 						{
-							context.ReportDiagnostic(DiagnosticInfo.Create(DuplicateRootCommand, Location.None));
+							context.ReportDiagnostic(DiagnosticInfo.Create(DuplicateRootCommand, ai.Span.ToLocation()));
 							break;
 						}
 						// Re-prefix with current path.
-						var prefixedRoot = rc.Cmd with { RoutePrefix = currentPath, RunMethodName = CommandModel.BuildRootDefaultRunMethodName(currentPath), };
+						var prefixedRoot = rc.Cmd with
+						{
+							RoutePrefix = currentPath,
+							RunMethodName = CommandModel.BuildRootDefaultRunMethodName(currentPath),
+							HandlerSpanInfo = rc.Cmd.IsLambda ? ai.Span : rc.Cmd.HandlerSpanInfo
+						};
 						node.RootCommand = prefixedRoot;
 						break;
 					}
 				case AIUseMiddleware:
 					// Handled at root level for global middleware (done before this method is called).
 					break;
-				case AIMapNamespace ns:
-					ProcessAnalyzedMapNamespace(context, allAnalyzed, ns, node, currentPath, app, isRoot);
+				case AIMapNamespace { SegmentName: { } segment } ns:
+					ReportName(context, segment, isRoot, ai.Span);
+					ProcessAnalyzedMapNamespace(context, allAnalyzed, ns, segment, node, currentPath, app);
 					break;
 			}
 		}
@@ -687,14 +711,14 @@ public sealed partial class CliParserGenerator
 		DiagnosticSink context,
 		List<AnalyzedInvocation> allAnalyzed,
 		AIMapNamespace ns,
+		string segment,
 		RegistryNode parentNode,
 		ImmutableArray<string> parentPath,
-		AppEmitModel app,
-		bool isRoot
+		AppEmitModel app
 	)
 	{
 		var childNode = new RegistryNode();
-		var childPath = AppendSegment(parentPath, ns.SegmentName);
+		var childPath = AppendSegment(parentPath, segment);
 
 		// Find child invocations positionally.
 		var childInvocations = new List<AnalyzedInvocation>();
@@ -722,6 +746,7 @@ public sealed partial class CliParserGenerator
 		if (ns.EntryTypeSnapshot is { } snap)
 		{
 			ApplyRegistryNodeSnapshot(snap, childNode, childPath);
+			ReportNames(context, snap, isRoot: false);
 			childNode.SummaryInnerXml = ns.NsSummaryInnerXml;
 			childNode.RemarksInnerXml = ns.NsRemarksInnerXml;
 		}
@@ -734,7 +759,7 @@ public sealed partial class CliParserGenerator
 				if (string.Equals(existing.TypeFq, arglessFq, StringComparison.Ordinal))
 					goto skipArglessAdd;
 			}
-			app.ArglessNamespaceCodegen.Add(new ArglessNamespaceCodegenEntry(arglessFq, ns.SegmentName));
+			app.ArglessNamespaceCodegen.Add(new ArglessNamespaceCodegenEntry(arglessFq, segment));
 		skipArglessAdd:
 			;
 		}
@@ -742,14 +767,14 @@ public sealed partial class CliParserGenerator
 		ProcessAnalyzedInvocationsForNode(context, allAnalyzed, childInvocations, childNode, childPath, app, isRoot: false);
 
 		if (IsRegistryNodeVacuous(childNode))
-			context.ReportDiagnostic(DiagnosticInfo.Create(VacuousNamespace, ns.DiagnosticSpanInfo.ToLocation()));
+			context.ReportDiagnostic(DiagnosticInfo.Create(VacuousNamespace, ns.Span.ToLocation()));
 
 		parentNode.Children.Add(new RegistryNode.NamedCommandNamespaceChild
 		{
-			Segment = ns.SegmentName,
+			Segment = segment,
 			Node = childNode,
 			SummaryOneLiner = ns.NsSummary,
-			Location = ns.DiagnosticSpanInfo.ToLocation(),
+			Location = ns.Span.ToLocation(),
 			IsHidden = ns.NsIsHiddenFromHelp,
 			IsHiddenInSchema = ns.NsIsHiddenFromSchema
 		});
@@ -815,8 +840,6 @@ public sealed partial class CliParserGenerator
 				IsHiddenInSchema = childSnap.IsHiddenInSchema
 			});
 		}
-		target.SummaryInnerXml = snap.SummaryInnerXml;
-		target.RemarksInnerXml = snap.RemarksInnerXml;
 	}
 
 	private static void ValidateCommandNamespaceOptionsChain(DiagnosticSink context, RegistryNode node, string? parentEffectiveOptionsMetadataName)
@@ -860,12 +883,19 @@ public sealed partial class CliParserGenerator
 		return dot >= 0 ? metadataName.Substring(dot + 1) : metadataName;
 	}
 
-	private static bool ValidateNamespaceSegmentSanitizationCollisions(DiagnosticSink context, RegistryNode node)
+	/// <summary>False when the generated code wouldn't compile, because a namespace has the name of another one or of a command next to it.</summary>
+	private static bool ValidateNamespaceNames(DiagnosticSink context, RegistryNode node)
 	{
 		var seen = new Dictionary<string, string>(StringComparer.Ordinal);
 		var ok = true;
 		foreach (var child in node.Children)
 		{
+			if (node.Commands.Any(c => string.Equals(c.CommandName, child.Segment, StringComparison.OrdinalIgnoreCase)))
+			{
+				context.ReportDiagnostic(DiagnosticInfo.Create(CommandAndNamespaceSameName, child.Location, child.Segment));
+				ok = false;
+			}
+
 			var sanitized = Naming.SanitizeIdentifier(child.Segment);
 			if (seen.TryGetValue(sanitized, out var first))
 			{
@@ -879,10 +909,38 @@ public sealed partial class CliParserGenerator
 		}
 		foreach (var child in node.Children)
 		{
-			if (!ValidateNamespaceSegmentSanitizationCollisions(context, child.Node))
+			if (!ValidateNamespaceNames(context, child.Node))
 				ok = false;
 		}
 		return ok;
+	}
+
+	/// <summary>Reports the names of the commands that <paramref name="snap"/> adds to a scope.</summary>
+	private static void ReportNames(DiagnosticSink context, RegistryNodeSnapshot snap, bool isRoot)
+	{
+		foreach (var command in snap.Commands)
+			ReportName(context, command.CommandName, isRoot, command.HandlerSpanInfo);
+	}
+
+	/// <summary>Reports a command, namespace or alias name that can't be used, or is hard to type.</summary>
+	private static void ReportName(DiagnosticSink context, string name, bool isRoot, SourceSpanInfo span)
+	{
+		if (
+			name is "--help" or "-h" or RootDefaultInternalCommandName ||
+			(isRoot && name is "--version" or "__schema" or "__complete" or "__completion" or "__powershell-module")
+		)
+			context.ReportDiagnostic(DiagnosticInfo.Create(ReservedCommandName, span.ToLocation(), name));
+		else if (name[0] == '-')
+			context.ReportDiagnostic(DiagnosticInfo.Create(UnusualName, span.ToLocation(), name, "starts with '-', so it looks like a flag"));
+		else if (name.Any(char.IsWhiteSpace))
+			context.ReportDiagnostic(
+				DiagnosticInfo.Create(
+					UnusualName,
+					span.ToLocation(),
+					name,
+					"has a space, so it only matches in quotes. Use MapNamespace for a path of several words"
+				)
+			);
 	}
 
 	/// <summary>
@@ -1075,13 +1133,26 @@ public sealed partial class CliParserGenerator
 			UpdateRegistryNodeRootCommands(child.Node, fixedById);
 	}
 
-	private static void CollectCommands(RegistryNode node, List<CommandModel> sink)
+	/// <summary>Collects the commands of a scope and those below it, and removes the ones whose name is taken.</summary>
+	private static void CollectCommands(DiagnosticSink context, RegistryNode node, HashSet<string> taken, ImmutableArray<CommandModel>.Builder commands)
 	{
 		if (node.RootCommand is { } rc)
-			sink.Add(rc);
-		sink.AddRange(node.Commands);
+			TryAdd(rc);
+		node.Commands.RemoveAll(c => !TryAdd(c));
 		foreach (var child in node.Children)
-			CollectCommands(child.Node, sink);
+			CollectCommands(context, child.Node, taken, commands);
+
+		bool TryAdd(CommandModel command)
+		{
+			if (!taken.Add(string.Join("/", command.RoutePrefix) + "/" + command.CommandName))
+			{
+				context.ReportDiagnostic(DiagnosticInfo.Create(DuplicateCommandName, command.HandlerSpanInfo.ToLocation(), command.CommandName));
+				return false;
+			}
+
+			commands.Add(command);
+			return true;
+		}
 	}
 
 	private static bool TryGetNamespaceSegmentAttribute(INamedTypeSymbol type, out string segment)
@@ -1122,65 +1193,6 @@ public sealed partial class CliParserGenerator
 		{
 			return false;
 		}
-	}
-
-	private static bool TryResolveNamespaceSegmentForArgless(SourceProductionContext context, INamedTypeSymbol type, Location errorLocation, out string segment)
-	{
-		segment = "";
-		var hasAttr = TryGetNamespaceSegmentAttribute(type, out var attrSeg);
-		var hasXml = TryGetFirstCodeInTypeSummary(type, out var xmlSeg);
-		if (!hasAttr && !hasXml)
-		{
-			context.ReportDiagnostic(Diagnostic.Create(NamespaceSegmentUnresolved, errorLocation, type.Name));
-			return false;
-		}
-
-		if (hasAttr && hasXml && !string.Equals(attrSeg, xmlSeg, StringComparison.Ordinal))
-		{
-			context.ReportDiagnostic(Diagnostic.Create(NamespaceSegmentConflict, errorLocation, type.Name, attrSeg, xmlSeg));
-			return false;
-		}
-
-		segment = hasAttr ? attrSeg : xmlSeg;
-		return true;
-	}
-
-	private static void ValidateNamespaceSegmentForExplicitName(
-		SourceProductionContext context,
-		INamedTypeSymbol type,
-		string literalSegment,
-		Location location
-	)
-	{
-		var hasAttr = TryGetNamespaceSegmentAttribute(type, out var attrSeg);
-		var hasXml = TryGetFirstCodeInTypeSummary(type, out var xmlSeg);
-		if (hasAttr && hasXml && !string.Equals(attrSeg, xmlSeg, StringComparison.Ordinal))
-			context.ReportDiagnostic(Diagnostic.Create(NamespaceSegmentConflict, location, type.Name, attrSeg, xmlSeg));
-		if (hasAttr && !string.Equals(attrSeg, literalSegment, StringComparison.Ordinal))
-			context.ReportDiagnostic(Diagnostic.Create(NamespaceSegmentConflict, location, type.Name, attrSeg, literalSegment));
-		if (hasXml && !string.Equals(xmlSeg, literalSegment, StringComparison.Ordinal))
-			context.ReportDiagnostic(Diagnostic.Create(NamespaceSegmentConflict, location, type.Name, xmlSeg, literalSegment));
-	}
-
-	private static void RegisterArglessNamespaceCodegen(
-		SourceProductionContext context,
-		AppEmitModel app,
-		INamedTypeSymbol type,
-		string segment,
-		Location location
-	)
-	{
-		var typeFq = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-		foreach (var existing in app.ArglessNamespaceCodegen)
-		{
-			if (!string.Equals(existing.TypeFq, typeFq, StringComparison.Ordinal))
-				continue;
-			if (!string.Equals(existing.Segment, segment, StringComparison.Ordinal))
-				context.ReportDiagnostic(Diagnostic.Create(NamespaceSegmentConflict, location, type.Name, existing.Segment, segment));
-			return;
-		}
-
-		app.ArglessNamespaceCodegen.Add(new ArglessNamespaceCodegenEntry(typeFq, segment));
 	}
 
 	private static bool IsRegistryNodeVacuous(RegistryNode node) => node.RootCommand is null && node.Commands.Count == 0 && node.Children.Count == 0;
@@ -1416,6 +1428,12 @@ public sealed partial class CliParserGenerator
 		return b.MoveToImmutable();
 	}
 
+	/// <summary>Whether <c>Map&lt;T&gt;</c> registers a method of <c>T</c>: a public one that the compiler didn't add, as it does to a record.</summary>
+	private static bool IsCommandMethod(IMethodSymbol method) =>
+		method is { MethodKind: MethodKind.Ordinary, AssociatedSymbol: null, DeclaredAccessibility: Accessibility.Public, IsImplicitlyDeclared: false } &&
+			// in a referenced assembly only the attribute tells
+			!method.GetAttributes().Any(static a => a.AttributeClass?.Name == "CompilerGeneratedAttribute");
+
 	/// <summary>DiagnosticAccumulator-based variant of <see cref="AddMethodsFromType"/> for use in the Select-step analysis.</summary>
 	private static void AddMethodsFromTypeAcc(
 		DiagnosticAccumulator acc,
@@ -1430,11 +1448,7 @@ public sealed partial class CliParserGenerator
 		IMethodSymbol? defaultCommand = null;
 		foreach (var member in type.GetMembers())
 		{
-			if (member is not IMethodSymbol method || method.MethodKind != MethodKind.Ordinary)
-				continue;
-			if (method.AssociatedSymbol is not null)
-				continue;
-			if (method.DeclaredAccessibility != Accessibility.Public)
+			if (member is not IMethodSymbol method || !IsCommandMethod(method))
 				continue;
 			if (!HasDefaultCommandAttribute(method))
 				continue;
@@ -1454,11 +1468,7 @@ public sealed partial class CliParserGenerator
 		}
 		foreach (var member in type.GetMembers())
 		{
-			if (member is not IMethodSymbol method || method.MethodKind != MethodKind.Ordinary)
-				continue;
-			if (method.AssociatedSymbol is not null)
-				continue;
-			if (method.DeclaredAccessibility != Accessibility.Public)
+			if (member is not IMethodSymbol method || !IsCommandMethod(method))
 				continue;
 			if (defaultCommand is not null && SymbolEqualityComparer.Default.Equals(method, defaultCommand))
 				continue;
@@ -1488,11 +1498,7 @@ public sealed partial class CliParserGenerator
 
 		foreach (var member in type.GetMembers())
 		{
-			if (member is not IMethodSymbol method || method.MethodKind != MethodKind.Ordinary)
-				continue;
-			if (method.AssociatedSymbol is not null)
-				continue;
-			if (method.DeclaredAccessibility != Accessibility.Public)
+			if (member is not IMethodSymbol method || !IsCommandMethod(method))
 				continue;
 			publicOrdinaryMethods.Add(method);
 			if (!HasDefaultCommandAttribute(method))

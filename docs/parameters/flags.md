@@ -15,11 +15,15 @@ C# parameter names are automatically converted from camelCase to kebab-case:
 - `dryRun` → `--dry-run`
 - `verbose` → `--verbose`
 
+An underscore stays: `max_size` and `Max_Size` both become `--max_size`. Method names become command names the same way.
+
 ## Long name override
 
 By default the CLI long name is derived from the C# parameter name. To use a different primary name, place a `--long-name` token before the description in an XML `<param>` tag.
 
-Additional `--names` after the first become aliases. Once an explicit long name is specified, the derived name is dropped entirely.
+Additional `--names` after the first become aliases. Once an explicit long name is specified, the derived name is dropped entirely. Text with a space or `=` before the comma is part of the description, not a name.
+
+Two flags of a command with the same name are an error (`AGH0007`). `-h` and `--help` always show help, so a flag that uses one gets a warning (`AGH0054`).
 
 ```csharp
 /// <summary>Tag one or more resources.</summary>
@@ -83,7 +87,7 @@ app.UseEnvironmentPrefix("MY_APP_");
 // --output-dir  falls back to  MY_APP_OUTPUT_DIR
 ```
 
-The name is the prefix, then the flag's long name in upper case with `-` as `_`. An explicit `[Env]` name wins, and the prefix is not added to it. The prefix applies to flags only, not to positionals. A union selector and its case flags read no environment variable at all. Help shows the variable as `[env: MY_APP_OUTPUT_DIR]`. The prefix must be a string literal, because the generator reads it at build time.
+The name is the prefix, then the flag's long name in upper case with `-` as `_`. An explicit `[Env]` name wins, and the prefix is not added to it. The prefix applies to flags only, not to positionals. A union selector and its case flags read no environment variable at all. Help shows the variable as `[env: MY_APP_OUTPUT_DIR]`. The prefix must be a string literal or constant, because the generator reads it at build time (`AGH0015` otherwise).
 
 ## Options read only from the environment
 

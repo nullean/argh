@@ -50,7 +50,7 @@ public sealed class ShortcutAttribute : Attribute
 
 /// <summary>
 /// <c>MapAlias</c> and <c>MapShortcut</c> register alternative paths for a command or a whole namespace without
-/// touching its handler. They are read by the source generator and are no-ops at runtime, so every argument must be a string literal.
+/// touching its handler. They are read by the source generator and are no-ops at runtime, so every argument must be a string literal or constant.
 /// </summary>
 public static class ArghAliasExtensions
 {
@@ -73,7 +73,7 @@ public static class ArghAliasExtensions
 	/// <param name="builder">The builder.</param>
 	/// <param name="alias">The old path.</param>
 	/// <param name="target">The path that exists.</param>
-	/// <param name="rewrite">A method group of a static method <c>string[] Rewrite(string[] args)</c>; anything else is <c>AGH0040</c>.</param>
+	/// <param name="rewrite">A method group of a static, non-private method <c>string[] Rewrite(string[] args)</c>; anything else is <c>AGH0040</c>.</param>
 	/// <param name="notice">When <c>true</c> (default) invoking the alias prints a deprecation notice to <c>stderr</c>.</param>
 	public static T MapAlias<T>(
 		this T builder,

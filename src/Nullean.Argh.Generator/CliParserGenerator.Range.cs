@@ -136,9 +136,8 @@ public sealed partial class CliParserGenerator
 	}
 
 	/// <summary>The <c>[Range]</c> and <c>[Env]</c> diagnostics of an options type's own and inherited members.</summary>
-	private static ImmutableArray<PendingDiagnostic> ReportOptionsMemberIssues(INamedTypeSymbol type, Location location)
+	private static void ReportOptionsMemberIssues(INamedTypeSymbol type, DiagnosticAccumulator acc, Location location)
 	{
-		var acc = new DiagnosticAccumulator();
 		for (var t = type; t is not null && t.SpecialType != SpecialType.System_Object; t = t.BaseType)
 		{
 			foreach (var member in t.GetMembers())
@@ -150,6 +149,5 @@ public sealed partial class CliParserGenerator
 					ReportEnvironmentOnlyIssues(property, property.Type, acc, location);
 			}
 		}
-		return acc.ToImmutable();
 	}
 }

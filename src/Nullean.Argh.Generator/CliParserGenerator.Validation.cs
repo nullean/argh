@@ -50,6 +50,29 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
+	/// <summary>Reports the flag names of a command that clash with each other or with help. Docs can name flags too, so it runs after they are read.</summary>
+	private static void ReportFlagNames(DiagnosticAccumulator acc, Location location, ImmutableArray<ParameterModel> parameters, IMethodSymbol method)
+	{
+		ReportDuplicateCliNamesAcc(acc, location, parameters);
+		ReportUnionFlagCollisionsAcc(acc, location, parameters);
+		ReportBoolNegationSwitchConflictsAcc(acc, location, parameters, method);
+		ReportHelpFlags(acc, location, parameters);
+	}
+
+	/// <summary>Reports flags spelled <c>--help</c> or <c>-h</c>. Those always show help.</summary>
+	private static void ReportHelpFlags(DiagnosticAccumulator acc, Location location, ImmutableArray<ParameterModel> parameters)
+	{
+		foreach (var p in parameters)
+		{
+			if (p.Kind != ParameterKind.Flag || p.IsOptionsInjectionCandidate)
+				continue;
+			if (p.CliLongName == "help" || p.Aliases.Contains("help"))
+				acc.Add(FlagShowsHelp, location, "--help", p.SymbolName);
+			if (p.ShortOpt == 'h')
+				acc.Add(FlagShowsHelp, location, "-h", p.SymbolName);
+		}
+	}
+
 	/// <summary>DiagnosticAccumulator-based overload for Select-step analysis.</summary>
 	private static void ReportDuplicateCliNamesAcc(DiagnosticAccumulator acc, Location location, ImmutableArray<ParameterModel> parameters)
 	{

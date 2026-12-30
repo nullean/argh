@@ -190,25 +190,24 @@ public sealed partial class CliParserGenerator
 
 	private abstract record AnalyzedInvocation(string FilePath, int SpanStart)
 	{
+		/// <summary>The name of the called method, to report what only shows once all registrations are known.</summary>
+		public SourceSpanInfo Span { get; init; } = SourceSpanInfo.None;
+
+		/// <summary>What is wrong with the call itself.</summary>
+		public EquatableArray<PendingDiagnostic> Diagnostics { get; init; } = EquatableArray<PendingDiagnostic>.Empty;
+
 		/// <summary>Obsolete and experimental symbols the generated code references for this invocation, reported at the call.</summary>
 		public EquatableArray<SymbolUsage> SymbolUsages { get; init; } = EquatableArray<SymbolUsage>.Empty;
 	}
 
+	/// <summary>A call that registers nothing, because of what its <see cref="AnalyzedInvocation.Diagnostics"/> say.</summary>
+	private sealed record AIUnregistered(string FilePath, int SpanStart) : AnalyzedInvocation(FilePath, SpanStart);
+
 	/// <summary>A <c>GlobalOptions&lt;T&gt;()</c> invocation — only valid at root scope.</summary>
-	private sealed record AIUseGlobalOptions(
-		string FilePath,
-		int SpanStart,
-		OptionsTypeModel Model,
-		EquatableArray<PendingDiagnostic> EmbeddedDiagnostics
-	) : AnalyzedInvocation(FilePath, SpanStart);
+	private sealed record AIUseGlobalOptions(string FilePath, int SpanStart, OptionsTypeModel Model) : AnalyzedInvocation(FilePath, SpanStart);
 
 	/// <summary>A <c>CommandNamespaceOptions&lt;T&gt;()</c> invocation — only valid inside a namespace.</summary>
-	private sealed record AIUseNamespaceOptions(
-		string FilePath,
-		int SpanStart,
-		OptionsTypeModel Model,
-		EquatableArray<PendingDiagnostic> EmbeddedDiagnostics
-	) : AnalyzedInvocation(FilePath, SpanStart);
+	private sealed record AIUseNamespaceOptions(string FilePath, int SpanStart, OptionsTypeModel Model) : AnalyzedInvocation(FilePath, SpanStart);
 
 	/// <summary>A <c>UseMiddleware&lt;T&gt;()</c> invocation — only valid at root scope.</summary>
 	private sealed record AIUseMiddleware(string FilePath, int SpanStart, GlobalMiddlewareRegistration Registration) : AnalyzedInvocation(FilePath, SpanStart);
@@ -251,29 +250,14 @@ public sealed partial class CliParserGenerator
 		string FilePath,
 		int SpanStart,
 		EquatableArray<CommandModel> Commands,
-		RegistryNodeSnapshot? TypeSnapshot = null,
-		/// <summary>
-		/// Diagnostics accumulated while expanding <see cref="TypeSnapshot"/> (e.g. AGH0007 duplicate CLI names,
-		/// AGH0032 filesystem attribute misuse) — empty for the <c>Map(name, handler)</c> overload, which reports
-		/// directly via its own <see cref="DiagnosticAccumulator"/> plumbing.
-		/// </summary>
-		EquatableArray<PendingDiagnostic> EmbeddedDiagnostics = default
-	) : AnalyzedInvocation(FilePath, SpanStart)
-	{
-		public ImmutableArray<PendingDiagnostic> EmbeddedDiagnosticsOrEmpty =>
-			EmbeddedDiagnostics.IsDefault ? ImmutableArray<PendingDiagnostic>.Empty : EmbeddedDiagnostics;
-	}
+		RegistryNodeSnapshot? TypeSnapshot = null
+	) : AnalyzedInvocation(FilePath, SpanStart);
 
 	/// <summary>An <c>AddRootCommand(handler)</c> or <c>AddNamespaceRootCommand(handler)</c> invocation.</summary>
 	private sealed record AIMapRootCommand(string FilePath, int SpanStart, CommandModel Cmd, bool IsNamespaceRoot) : AnalyzedInvocation(FilePath, SpanStart);
 
 	/// <summary>A <c>MapAndRootAlias&lt;T&gt;()</c> invocation — registers all T methods as named commands and marks one as the root alias.</summary>
-	private sealed record AIMapAndRootAlias(
-		string FilePath,
-		int SpanStart,
-		RegistryNodeSnapshot TypeSnapshot,
-		EquatableArray<PendingDiagnostic> EmbeddedDiagnostics
-	) : AnalyzedInvocation(FilePath, SpanStart);
+	private sealed record AIMapAndRootAlias(string FilePath, int SpanStart, RegistryNodeSnapshot TypeSnapshot) : AnalyzedInvocation(FilePath, SpanStart);
 
 	/// <summary>
 	/// An <c>AddNamespace(…)</c> invocation.
@@ -282,7 +266,8 @@ public sealed partial class CliParserGenerator
 	private sealed record AIMapNamespace(
 		string FilePath,
 		int SpanStart,
-		string SegmentName,
+		/// <summary>Null when the namespace can't be registered. Its record still tells which calls are inside the callback.</summary>
+		string? SegmentName,
 		int LambdaBodyStart,
 		int LambdaBodyEnd,
 		/// <summary>FQ name of the generic type argument (for AddNamespace&lt;T&gt;), or null for AddNamespace(string, string, Action).</summary>
@@ -296,9 +281,6 @@ public sealed partial class CliParserGenerator
 		string NsRemarksInnerXml,
 		/// <summary>Whether a redundancy check should be applied (AddNamespace&lt;T&gt; registers its own commands).</summary>
 		bool HasEntryType,
-		SourceSpanInfo DiagnosticSpanInfo,
-		/// <summary>Embedded diagnostics to report from TryBuildAppEmitModel (e.g. AGH0016 redundant Add&lt;T&gt;).</summary>
-		EquatableArray<PendingDiagnostic> EmbeddedDiagnostics,
 		/// <summary>
 		/// Pre-registered commands and sub-namespaces from the entry type T (for AddNamespace&lt;T&gt;).
 		/// Contains root commands, regular commands, and nested children from ExpandTypeRegistration.

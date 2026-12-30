@@ -141,25 +141,14 @@ public sealed partial class CliParserGenerator
 			var fileRanks = ranks[invocation.FilePath];
 			var positionFree = invocation switch
 			{
-				AIMapCommand map =>
-					map with
-					{
-						Commands = RemovePositions(map.Commands),
-						TypeSnapshot = RemovePositions(map.TypeSnapshot),
-						EmbeddedDiagnostics = EquatableArray<PendingDiagnostic>.Empty
-					},
-				AIUseGlobalOptions options => options with { EmbeddedDiagnostics = EquatableArray<PendingDiagnostic>.Empty },
-				AIUseNamespaceOptions options => options with { EmbeddedDiagnostics = EquatableArray<PendingDiagnostic>.Empty },
+				AIMapCommand map => map with { Commands = RemovePositions(map.Commands), TypeSnapshot = RemovePositions(map.TypeSnapshot) },
 				AIMapRootCommand root => root with { Cmd = RemovePosition(root.Cmd) },
-				AIMapAndRootAlias alias =>
-					alias with { TypeSnapshot = RemovePositions(alias.TypeSnapshot)!, EmbeddedDiagnostics = EquatableArray<PendingDiagnostic>.Empty },
+				AIMapAndRootAlias alias => alias with { TypeSnapshot = RemovePositions(alias.TypeSnapshot)! },
 				AIMapNamespace ns =>
 					ns with
 					{
 						LambdaBodyStart = fileRanks.TryGetValue(ns.LambdaBodyStart, out var start) ? start : -1,
 						LambdaBodyEnd = fileRanks.TryGetValue(ns.LambdaBodyEnd, out var end) ? end : -1,
-						DiagnosticSpanInfo = SourceSpanInfo.None,
-						EmbeddedDiagnostics = EquatableArray<PendingDiagnostic>.Empty,
 						EntryTypeSnapshot = RemovePositions(ns.EntryTypeSnapshot)
 					},
 				_ => invocation
@@ -167,6 +156,8 @@ public sealed partial class CliParserGenerator
 			result.Add(positionFree with
 			{
 				SpanStart = fileRanks[invocation.SpanStart],
+				Span = SourceSpanInfo.None,
+				Diagnostics = EquatableArray<PendingDiagnostic>.Empty,
 				// only the ID to suppress ends up in the generated code
 				SymbolUsages = invocation
 					.SymbolUsages

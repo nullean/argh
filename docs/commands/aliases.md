@@ -62,7 +62,7 @@ app.MapAlias("old-release", "release");           // myapp old-release adhoc, wi
 app.MapAlias("changelog upload", "changelog admin upload", notice: false);
 ```
 
-Both paths are always full paths from the app root, whatever scope the call sits in. The arguments must be string literals: the generator reads them at build time, and the calls do nothing at runtime.
+Both paths are always full paths from the app root, whatever scope the call sits in. The arguments must be string literals or constants (`AGH0050` otherwise): the generator reads them at build time, and the calls do nothing at runtime.
 
 ## Changed arguments: a rewrite
 
@@ -82,7 +82,7 @@ static class Rewrites
 }
 ```
 
-The result is dispatched like any other invocation, so parsing, validation and help come from the target. The rewrite must be a method group of a static method (`AGH0040` otherwise); lambdas are not emitted.
+The result is dispatched like any other invocation, so parsing, validation and help come from the target. The rewrite must be a method group of a static method that isn't private (`AGH0040` otherwise); lambdas are not emitted.
 
 ## Rules
 
