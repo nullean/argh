@@ -8,6 +8,28 @@ namespace Nullean.Argh.IntegrationTests.Completions;
 public class SchemaTests
 {
 	[Test]
+	public void Schema_is_plain_ascii_and_decodes_to_the_original_text()
+	{
+		var result = CliHostRunner.Run("__schema");
+		result.ExitCode.Should().Be(0);
+		var json = CliHostRunner.StdoutText(result);
+		json.Where(c => c > 0x7E).Should().BeEmpty(@"non-ASCII text must be written as \uXXXX escapes");
+		json.Should().Contain(@"caf\u00e9").And.Contain(@"\ud83d\ude00");
+
+		using var doc = JsonDocument.Parse(json);
+		var cmd = doc.RootElement.GetProperty("commands").EnumerateArray().Single(c => c.GetProperty("name").GetString() == "non-ascii-docs");
+		cmd.GetProperty("notes").GetString().Should().Be("Remarks: naïve café, 日本語, 😀. Entities: é 🚀.");
+		var speed = cmd.GetProperty("parameters").EnumerateArray().Single(p => p.GetProperty("name").GetString() == "speed");
+		speed.GetProperty("summary").GetString().Should().Be("Speed — fast or slow, 速い, 🚀.");
+
+		var ns = doc.RootElement.GetProperty("namespaces").EnumerateArray().Single(n => n.GetProperty("segment").GetString() == "unicode");
+		var commands = ns.GetProperty("commands").EnumerateArray().ToArray();
+		commands.Select(c => c.GetProperty("name").GetString()).Should().BeEquivalentTo("café", "日本語");
+		var cafe = commands.Single(c => c.GetProperty("name").GetString() == "café");
+		cafe.GetProperty("aliases").EnumerateArray().Select(a => a.GetString()).Should().Equal("kafé");
+	}
+
+	[Test]
 	public void Schema_stdout_is_json_with_expected_shape()
 	{
 		var result = CliHostRunner.Run("__schema");

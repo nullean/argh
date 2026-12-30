@@ -148,6 +148,12 @@ internal static class CliTestHandlers
 	/// <param name="description">Supports {version} and {owner} placeholders.</param>
 	public static void BraceDoc(TestGlobalCliOptions g, string? description = null) => Console.Out.WriteLine("brace-doc:" + (description ?? ""));
 
+	/// <summary>XML docs with non-ASCII text in the remarks and parameters.</summary>
+	/// <remarks>Remarks: naïve café, 日本語, 😀. Entities: &#233; &#x1F680;.</remarks>
+	/// <param name="g">Injected global CLI options.</param>
+	/// <param name="speed">Speed — fast or slow, 速い, 🚀.</param>
+	public static void NonAsciiDocs(TestGlobalCliOptions g, string speed) => Console.Out.WriteLine($"speed:{speed}");
+
 	// For global enum re-parse after command test
 	public static void SeverityCmd(TestGlobalCliOptions g) => Console.Out.WriteLine($"severity:{g.Severity}");
 

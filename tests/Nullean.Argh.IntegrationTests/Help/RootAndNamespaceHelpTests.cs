@@ -38,6 +38,7 @@ public class RootAndNamespaceHelpTests
 			  storage         Commands under storage. Nested BlobCommands must be registered
 			                  explicitly via MapNamespace<BlobCommands>.
 			  support         Support commands
+			  unicode         Commands with non-ASCII names.
 			  xml-docs        Commands whose docs use every tag, over two lines.
 
 			Commands:
@@ -107,6 +108,8 @@ public class RootAndNamespaceHelpTests
 			  nin-hello                                     Greet by name without a
 			                                                global-options handler parameter
 			                                                (-m still parses).
+			  non-ascii-docs                                XML docs with non-ASCII text in
+			                                                the remarks and parameters.
 			  nullable-numeric-as-params
 			  opt-tag-set
 			  optional-uri-as-params
