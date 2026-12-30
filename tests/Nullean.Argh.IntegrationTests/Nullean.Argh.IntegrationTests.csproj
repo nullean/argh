@@ -17,6 +17,7 @@
     <ProjectReference Include="..\Nullean.Argh.Tests.CliHost\Nullean.Argh.Tests.CliHost.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Nullean.Argh.Tests.RootArgumentHost\Nullean.Argh.Tests.RootArgumentHost.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Nullean.Argh.Tests.AliasHost\Nullean.Argh.Tests.AliasHost.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Nullean.Argh.Tests.HostedHost\Nullean.Argh.Tests.HostedHost.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>
@@ -29,13 +30,17 @@
       <_CliHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.CliHost', '$(_CliHostCfg)'))\</_CliHostDir>
       <_RootArgumentHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.RootArgumentHost', '$(_CliHostCfg)'))\</_RootArgumentHostDir>
       <_AliasHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.AliasHost', '$(_CliHostCfg)'))\</_AliasHostDir>
+      <_HostedHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.HostedHost', '$(_CliHostCfg)'))\</_HostedHostDir>
     </PropertyGroup>
     <ItemGroup>
       <_CliHostFiles Include="$(_CliHostDir)*.*" Exclude="$(_CliHostDir)*.pdb" />
       <_CliHostFiles Include="$(_RootArgumentHostDir)Nullean.Argh.Tests.RootArgumentHost.*" Exclude="$(_RootArgumentHostDir)*.pdb" />
       <_CliHostFiles Include="$(_AliasHostDir)Nullean.Argh.Tests.AliasHost.*" Exclude="$(_AliasHostDir)*.pdb" />
+      <!-- In a folder of its own: it comes with the Microsoft.Extensions assemblies. -->
+      <_HostedHostFiles Include="$(_HostedHostDir)**" Exclude="$(_HostedHostDir)**\*.pdb" />
     </ItemGroup>
     <Copy SourceFiles="@(_CliHostFiles)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" Condition="'@(_CliHostFiles)' != ''" />
+    <Copy SourceFiles="@(_HostedHostFiles)" DestinationFiles="@(_HostedHostFiles->'$(OutDir)hosted\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 
   <ItemGroup>

@@ -44,6 +44,7 @@ internal sealed class ArghHostingCliService(
 		{
 			ArghHostRuntime.ApplicationStopping = null;
 			ArghServices.ServiceProvider = null;
+			ArghServices.Options = null;
 		}
 
 		try
