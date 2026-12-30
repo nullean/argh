@@ -33,6 +33,7 @@ toc:
   - folder: parameters
     children:
       - file: index.md
+      - file: bindings.md
       - file: flags.md
       - file: arguments.md
       - file: unions.md
