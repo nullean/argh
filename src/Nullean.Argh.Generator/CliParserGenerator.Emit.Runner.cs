@@ -44,7 +44,7 @@ public sealed partial class CliParserGenerator
 		if (injectedOptions.IsDefaultOrEmpty || cmd.HandlerParamTypes.IsDefaultOrEmpty)
 			return cmd;
 
-		var parameters = cmd.Parameters;
+		var parameters = cmd.Parameters.ToArray();
 		foreach (var handlerParam in cmd.HandlerParamTypes)
 		{
 			if (!handlerParam.IsAsParameters)
@@ -57,11 +57,11 @@ public sealed partial class CliParserGenerator
 			{
 				var p = parameters[i];
 				if (p.AsParametersOwnerParamName == handlerParam.Name && p.Kind == ParameterKind.Flag && !p.IsCollection && p.ScalarKind != CliScalarKind.Union)
-					parameters = parameters.SetItem(i, WithOuterValues(ImmutableArray.Create(p), values)[0]);
+					parameters[i] = WithOuterValues(ImmutableArray.Create(p), values)[0];
 			}
 		}
 
-		return cmd with { Parameters = parameters };
+		return cmd with { Parameters = parameters.ToImmutableArray() };
 	}
 
 	private static void EmitCommandRunner(

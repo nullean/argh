@@ -420,7 +420,7 @@ public sealed partial class CliParserGenerator
 	/// <summary>
 	/// Overload that builds the emit model from pre-analyzed (symbol-free) invocations — used by the truly incremental pipeline.
 	/// </summary>
-	private static bool TryBuildAppEmitModel(SourceProductionContext context, ImmutableArray<AnalyzedInvocation> allAnalyzed, out AppEmitModel? model)
+	private static bool TryBuildAppEmitModel(DiagnosticSink context, ImmutableArray<AnalyzedInvocation> allAnalyzed, out AppEmitModel? model)
 	{
 		model = null;
 
@@ -429,7 +429,7 @@ public sealed partial class CliParserGenerator
 		{
 			if (ai is AIMapNamespace ns)
 				foreach (var pd in ns.EmbeddedDiagnostics)
-					context.ReportDiagnostic(Diagnostic.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
+					context.ReportDiagnostic(DiagnosticInfo.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
 		}
 
 		var sorted = allAnalyzed.OrderBy(a => a.FilePath, StringComparer.Ordinal).ThenBy(a => a.SpanStart).ToList();
@@ -452,7 +452,7 @@ public sealed partial class CliParserGenerator
 				mwBuilder.Add(reg);
 			else if (ai is AIUseMiddleware { Registration: { TypeFq: "" } })
 				context.ReportDiagnostic(
-					Diagnostic.Create(UseMiddlewareDelegateNotSupported, ai.GetType() == typeof(AIUseMiddleware) ? Location.None : Location.None)
+					DiagnosticInfo.Create(UseMiddlewareDelegateNotSupported, ai.GetType() == typeof(AIUseMiddleware) ? Location.None : Location.None)
 				);
 		}
 		app.GlobalMiddleware = mwBuilder.ToImmutable();
@@ -504,7 +504,7 @@ public sealed partial class CliParserGenerator
 			var loc = descAi is not null
 				? Location.Create(descAi.FilePath, new Microsoft.CodeAnalysis.Text.TextSpan(descAi.SpanStart, 0), default)
 				: Location.None;
-			context.ReportDiagnostic(Diagnostic.Create(UseCliDescriptionConflictsWithMapRoot, loc));
+			context.ReportDiagnostic(DiagnosticInfo.Create(UseCliDescriptionConflictsWithMapRoot, loc));
 		}
 
 		ValidateCommandNamespaceOptionsChain(context, app.Root, parentEffectiveOptionsMetadataName: app.GlobalOptionsModel?.TypeMetadataName);
@@ -525,7 +525,7 @@ public sealed partial class CliParserGenerator
 			var key = string.Join("/", c.RoutePrefix) + "/" + c.CommandName;
 			if (dedup.ContainsKey(key))
 			{
-				context.ReportDiagnostic(Diagnostic.Create(DuplicateCommandName, c.HandlerSpanInfo.ToLocation(), c.CommandName));
+				context.ReportDiagnostic(DiagnosticInfo.Create(DuplicateCommandName, c.HandlerSpanInfo.ToLocation(), c.CommandName));
 				continue;
 			}
 			dedup[key] = c;
@@ -573,7 +573,7 @@ public sealed partial class CliParserGenerator
 
 	/// <summary>Builds the registry tree from pre-analyzed invocations for a given node scope.</summary>
 	private static void ProcessAnalyzedInvocationsForNode(
-		SourceProductionContext context,
+		DiagnosticSink context,
 		List<AnalyzedInvocation> allAnalyzed,
 		List<AnalyzedInvocation> nodeInvocations,
 		RegistryNode node,
@@ -590,32 +590,32 @@ public sealed partial class CliParserGenerator
 					app.GlobalOptionsModel = g.Model;
 					break;
 				case AIUseGlobalOptions when !isRoot:
-					context.ReportDiagnostic(Diagnostic.Create(CommandNamespaceOptionsRequiresParent, Location.None, "T"));
+					context.ReportDiagnostic(DiagnosticInfo.Create(CommandNamespaceOptionsRequiresParent, Location.None, "T"));
 					break;
 				case AIUseNamespaceOptions ns when !isRoot:
 					node.CommandNamespaceOptionsModel = ns.Model;
 					node.CommandNamespaceOptionsLocation = Location.None;
 					break;
 				case AIUseNamespaceOptions when isRoot:
-					context.ReportDiagnostic(Diagnostic.Create(CommandNamespaceOptionsRequiresParent, Location.None, "T"));
+					context.ReportDiagnostic(DiagnosticInfo.Create(CommandNamespaceOptionsRequiresParent, Location.None, "T"));
 					break;
 				case AIMapCommand { TypeSnapshot: { } typeSnap } mapCmd:
 					{
 						foreach (var pd in mapCmd.EmbeddedDiagnosticsOrEmpty)
-							context.ReportDiagnostic(Diagnostic.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
+							context.ReportDiagnostic(DiagnosticInfo.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
 						// Map<T> always hoists: merge the snapshot's commands directly into the current node.
 						if (typeSnap.RootCommand is { } snapRc && node.RootCommand is not null)
-							context.ReportDiagnostic(Diagnostic.Create(DuplicateRootCommand, snapRc.HandlerSpanInfo.ToLocation()));
+							context.ReportDiagnostic(DiagnosticInfo.Create(DuplicateRootCommand, snapRc.HandlerSpanInfo.ToLocation()));
 						ApplyRegistryNodeSnapshot(typeSnap, node, currentPath);
 						break;
 					}
 				case AIMapAndRootAlias alias:
 					{
 						foreach (var pd in alias.EmbeddedDiagnostics)
-							context.ReportDiagnostic(Diagnostic.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
+							context.ReportDiagnostic(DiagnosticInfo.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
 						if (node.RootAlias is not null || node.RootCommand is not null)
 						{
-							context.ReportDiagnostic(Diagnostic.Create(DuplicateRootCommand, Location.None));
+							context.ReportDiagnostic(DiagnosticInfo.Create(DuplicateRootCommand, Location.None));
 							break;
 						}
 						ApplyRegistryNodeSnapshot(alias.TypeSnapshot, node, currentPath);
@@ -623,7 +623,7 @@ public sealed partial class CliParserGenerator
 					}
 				case AIMapCommand ac:
 					foreach (var pd in ac.EmbeddedDiagnosticsOrEmpty)
-						context.ReportDiagnostic(Diagnostic.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
+						context.ReportDiagnostic(DiagnosticInfo.Create(GetDescriptorById(pd.DescriptorId), pd.Span.ToLocation(), pd.Arg0, pd.Arg1));
 					foreach (var cmd in ac.Commands)
 					{
 						// Re-prefix with the current path (commands were analyzed with empty prefix).
@@ -640,16 +640,16 @@ public sealed partial class CliParserGenerator
 					}
 					break;
 				case AIMapRootCommand rc when isRoot && rc.IsNamespaceRoot:
-					context.ReportDiagnostic(Diagnostic.Create(AddNamespaceRootCommandOnlyInNamespace, Location.None));
+					context.ReportDiagnostic(DiagnosticInfo.Create(AddNamespaceRootCommandOnlyInNamespace, Location.None));
 					break;
 				case AIMapRootCommand rc when !isRoot && !rc.IsNamespaceRoot:
-					context.ReportDiagnostic(Diagnostic.Create(AddRootCommandOnlyAtAppRoot, Location.None));
+					context.ReportDiagnostic(DiagnosticInfo.Create(AddRootCommandOnlyAtAppRoot, Location.None));
 					break;
 				case AIMapRootCommand rc:
 					{
 						if (node.RootCommand is not null)
 						{
-							context.ReportDiagnostic(Diagnostic.Create(DuplicateRootCommand, Location.None));
+							context.ReportDiagnostic(DiagnosticInfo.Create(DuplicateRootCommand, Location.None));
 							break;
 						}
 						// Re-prefix with current path.
@@ -668,7 +668,7 @@ public sealed partial class CliParserGenerator
 	}
 
 	private static void ProcessAnalyzedMapNamespace(
-		SourceProductionContext context,
+		DiagnosticSink context,
 		List<AnalyzedInvocation> allAnalyzed,
 		AIMapNamespace ns,
 		RegistryNode parentNode,
@@ -726,7 +726,7 @@ public sealed partial class CliParserGenerator
 		ProcessAnalyzedInvocationsForNode(context, allAnalyzed, childInvocations, childNode, childPath, app, isRoot: false);
 
 		if (IsRegistryNodeVacuous(childNode))
-			context.ReportDiagnostic(Diagnostic.Create(VacuousNamespace, ns.DiagnosticSpanInfo.ToLocation()));
+			context.ReportDiagnostic(DiagnosticInfo.Create(VacuousNamespace, ns.DiagnosticSpanInfo.ToLocation()));
 
 		parentNode.Children.Add(new RegistryNode.NamedCommandNamespaceChild
 		{
@@ -803,7 +803,7 @@ public sealed partial class CliParserGenerator
 		target.RemarksInnerXml = snap.RemarksInnerXml;
 	}
 
-	private static void ValidateCommandNamespaceOptionsChain(SourceProductionContext context, RegistryNode node, string? parentEffectiveOptionsMetadataName)
+	private static void ValidateCommandNamespaceOptionsChain(DiagnosticSink context, RegistryNode node, string? parentEffectiveOptionsMetadataName)
 	{
 		var nsModel = node.CommandNamespaceOptionsModel;
 		if (nsModel is not null)
@@ -811,7 +811,7 @@ public sealed partial class CliParserGenerator
 			if (parentEffectiveOptionsMetadataName is null)
 			{
 				context.ReportDiagnostic(
-					Diagnostic.Create(
+					DiagnosticInfo.Create(
 						CommandNamespaceOptionsRequiresParent,
 						node.CommandNamespaceOptionsLocation ?? Location.None,
 						GetShortTypeName(nsModel.TypeMetadataName)
@@ -823,7 +823,7 @@ public sealed partial class CliParserGenerator
 			)
 			{
 				context.ReportDiagnostic(
-					Diagnostic.Create(
+					DiagnosticInfo.Create(
 						CommandNamespaceOptionsMustExtendParent,
 						node.CommandNamespaceOptionsLocation ?? Location.None,
 						GetShortTypeName(nsModel.TypeMetadataName),
@@ -844,7 +844,7 @@ public sealed partial class CliParserGenerator
 		return dot >= 0 ? metadataName.Substring(dot + 1) : metadataName;
 	}
 
-	private static bool ValidateNamespaceSegmentSanitizationCollisions(SourceProductionContext context, RegistryNode node)
+	private static bool ValidateNamespaceSegmentSanitizationCollisions(DiagnosticSink context, RegistryNode node)
 	{
 		var seen = new Dictionary<string, string>(StringComparer.Ordinal);
 		var ok = true;
@@ -853,7 +853,7 @@ public sealed partial class CliParserGenerator
 			var sanitized = Naming.SanitizeIdentifier(child.Segment);
 			if (seen.TryGetValue(sanitized, out var first))
 			{
-				context.ReportDiagnostic(Diagnostic.Create(NamespaceSegmentSanitizationCollision, child.Location, first, child.Segment, sanitized));
+				context.ReportDiagnostic(DiagnosticInfo.Create(NamespaceSegmentSanitizationCollision, child.Location, first, child.Segment, sanitized));
 				ok = false;
 			}
 			else
@@ -873,7 +873,7 @@ public sealed partial class CliParserGenerator
 	/// AGH0021: every non-lambda command must inject its most specific applicable options type
 	/// (global or namespace-scoped) as a method parameter or constructor parameter.
 	/// </summary>
-	private static void ValidateCommandOptionsInjection(SourceProductionContext context, AppEmitModel app)
+	private static void ValidateCommandOptionsInjection(DiagnosticSink context, AppEmitModel app)
 	{
 		foreach (var cmd in app.AllCommands)
 		{
@@ -917,7 +917,7 @@ public sealed partial class CliParserGenerator
 			if (!injected)
 			{
 				context.ReportDiagnostic(
-					Diagnostic.Create(CommandMustInjectOptions, cmd.HandlerSpanInfo.ToLocation(), cmd.MethodName, requiredMetaName)
+					DiagnosticInfo.Create(CommandMustInjectOptions, cmd.HandlerSpanInfo.ToLocation(), cmd.MethodName, requiredMetaName)
 				); // use pre-computed metadata name instead of ToDisplayString
 			}
 		}

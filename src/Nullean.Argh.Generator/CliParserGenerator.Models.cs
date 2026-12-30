@@ -67,23 +67,26 @@ public sealed partial class CliParserGenerator
 	private sealed record OptionsTypeModel(
 		string TypeFq,
 		string TypeMetadataName,
-		ImmutableArray<string> AllBaseTypeMetadataNames,
-		ImmutableArray<ParameterModel> Members,
-		ImmutableArray<ParameterModel> FlattenedMembers,
+		EquatableArray<string> AllBaseTypeMetadataNames,
+		EquatableArray<ParameterModel> Members,
+		EquatableArray<ParameterModel> FlattenedMembers,
 		/// <summary>Parameter names of the public constructor to call, all matching member names; null for <c>new()</c>. The other members are set in an object initializer.</summary>
-		ImmutableArray<string>? BestCtorParamOrder,
+		EquatableArray<string>? BestCtorParamOrder,
 		bool IsPublic,
 		bool IsGeneric,
 		/// <summary>False when <c>new()</c> doesn't compile: a constructor argument or a <c>required</c> member.</summary>
 		bool HasDefaultInstance
 	);
 
+	/// <summary>The XML doc summary of an enum member, by C# name.</summary>
+	private readonly record struct EnumMemberDoc(string Name, string Summary);
+
 	/// <summary>Per-parameter data extracted at analysis time, stored in <see cref="CommandModel"/>.</summary>
 	private sealed record HandlerParam(
 		string Name,
 		string TypeMetadataName,
 		/// <summary>All ancestor metadata names of this parameter's type — used for subclass-aware options injection matching.</summary>
-		ImmutableArray<string> TypeAllBaseTypeMetadataNames,
+		EquatableArray<string> TypeAllBaseTypeMetadataNames,
 		bool IsInjectedParam,
 		bool IsAsParameters,
 		string? AsParametersPrefix,
@@ -92,7 +95,7 @@ public sealed partial class CliParserGenerator
 		bool AsParamIsPublic = true,
 		bool AsParamIsGeneric = false,
 		/// <summary>Pre-computed best ctor param order for [AsParameters] DTO construction (symbol-free).</summary>
-		ImmutableArray<string>? AsParamBestCtorParamOrder = null
+		EquatableArray<string>? AsParamBestCtorParamOrder = null
 	);
 
 	private readonly record struct AsParametersMeta(string OwnerParamName, int MemberOrder, string TypeFq, bool UseInit, string ClrName);
@@ -108,10 +111,50 @@ public sealed partial class CliParserGenerator
 
 		public static SourceSpanInfo From(Location loc)
 		{
-			if (!loc.IsInSource)
-				return None;
 			var lp = loc.GetLineSpan();
+			if (!lp.IsValid)
+				return None;
 			return new SourceSpanInfo(lp.Path, loc.SourceSpan.Start, loc.SourceSpan.Length, lp.StartLinePosition.Line, lp.StartLinePosition.Character);
+		}
+
+		/// <summary>Finds this span in a later compilation in which only method bodies and comments changed.</summary>
+		public SourceSpanInfo MoveTo(Compilation analyzed, Compilation current, CancellationToken ct)
+		{
+			var path = FilePath;
+			var from = path.Length == 0 ? null : analyzed.SyntaxTrees.FirstOrDefault(t => t.FilePath == path);
+			var to = from is null ? null : current.SyntaxTrees.FirstOrDefault(t => t.FilePath == path);
+			if (from is null || to is null || ReferenceEquals(from, to) || Start >= from.Length)
+				return this;
+
+			// the name or the call the diagnostic is about, or else the token it starts at
+			var span = new TextSpan(Start, Length);
+			var token = from.GetRoot(ct).FindToken(Start);
+			SyntaxNodeOrToken element = token;
+			if (token.Span != span && token.Parent?.AncestorsAndSelf().FirstOrDefault(n => n.Span == span) is { } node)
+				element = node;
+			if (FindSame(element, to.GetRoot(ct)) is not { } moved)
+				return this;
+			return From(Location.Create(to, element.Span == span ? moved.Span : new TextSpan(moved.SpanStart, Length)));
+		}
+
+		/// <summary>Finds the node or token at the same place in the structure of another tree.</summary>
+		private static SyntaxNodeOrToken? FindSame(SyntaxNodeOrToken element, SyntaxNode otherRoot)
+		{
+			var path = new Stack<int>();
+			var child = element;
+			for (var parent = element.Parent; parent is not null; child = parent, parent = parent.Parent)
+				path.Push(parent.ChildNodesAndTokens().TakeWhile(c => c != child).Count());
+
+			SyntaxNodeOrToken found = otherRoot;
+			while (path.Count > 0)
+			{
+				var children = found.ChildNodesAndTokens();
+				var index = path.Pop();
+				if (index >= children.Count)
+					return null;
+				found = children[index];
+			}
+			return found.RawKind == element.RawKind ? found : null;
 		}
 
 		public Location ToLocation() =>
@@ -134,9 +177,9 @@ public sealed partial class CliParserGenerator
 	// Symbol-free records representing each pre-analysed ArghApp builder invocation.
 	// Produced by AnalyzeInvocation() in the Select step (which has SemanticModel),
 	// and consumed by TryBuildAppEmitModel() in the RegisterSourceOutput Execute step.
-	// All AnalyzedInvocation subtypes are symbol-free: only strings, value types, and pre-computed
-	// ImmutableArrays. No ISymbol references. This ensures Roslyn's pipeline can cache them by
-	// structural equality between compilations.
+	// All AnalyzedInvocation subtypes are symbol-free and compare by content: only strings, value types,
+	// records and EquatableArrays. No ISymbol references, and no ImmutableArray, which compares by
+	// reference. Roslyn compares them between compilations to decide whether anything has to be emitted again.
 
 	private abstract record AnalyzedInvocation(string FilePath, int SpanStart);
 
@@ -162,8 +205,8 @@ public sealed partial class CliParserGenerator
 	private sealed record AIDocumentEnvironmentVariables(
 		string FilePath,
 		int SpanStart,
-		ImmutableArray<EnvVarDocEntry> Variables,
-		ImmutableArray<ConfigFileDocEntry> ConfigFiles
+		EquatableArray<EnvVarDocEntry> Variables,
+		EquatableArray<ConfigFileDocEntry> ConfigFiles
 	) : AnalyzedInvocation(FilePath, SpanStart);
 
 	/// <summary>Symbol-free representation of a <see cref="CliEnvVar"/> passed to <c>DocumentEnvironmentVariables</c>.</summary>
@@ -176,7 +219,7 @@ public sealed partial class CliParserGenerator
 	private sealed record CommandIntentData(bool? Destructive, bool? Idempotent, string? Scope, bool? RequiresConfirmation, bool? RequiresAuth);
 
 	/// <summary>Symbol-free output data extracted from <c>[CommandOutput]</c>.</summary>
-	private sealed record CommandOutputData(ImmutableArray<string> Formats, string? FormatFlag);
+	private sealed record CommandOutputData(EquatableArray<string> Formats, string? FormatFlag);
 
 	/// <summary>
 	/// An <c>Add&lt;T&gt;()</c> or <c>Add(name, handler)</c> invocation.
@@ -186,14 +229,14 @@ public sealed partial class CliParserGenerator
 	private sealed record AIMapCommand(
 		string FilePath,
 		int SpanStart,
-		ImmutableArray<CommandModel> Commands,
+		EquatableArray<CommandModel> Commands,
 		RegistryNodeSnapshot? TypeSnapshot = null,
 		/// <summary>
 		/// Diagnostics accumulated while expanding <see cref="TypeSnapshot"/> (e.g. AGH0007 duplicate CLI names,
 		/// AGH0032 filesystem attribute misuse) — empty for the <c>Map(name, handler)</c> overload, which reports
 		/// directly via its own <see cref="DiagnosticAccumulator"/> plumbing.
 		/// </summary>
-		ImmutableArray<PendingDiagnostic> EmbeddedDiagnostics = default
+		EquatableArray<PendingDiagnostic> EmbeddedDiagnostics = default
 	) : AnalyzedInvocation(FilePath, SpanStart)
 	{
 		public ImmutableArray<PendingDiagnostic> EmbeddedDiagnosticsOrEmpty =>
@@ -208,7 +251,7 @@ public sealed partial class CliParserGenerator
 		string FilePath,
 		int SpanStart,
 		RegistryNodeSnapshot TypeSnapshot,
-		ImmutableArray<PendingDiagnostic> EmbeddedDiagnostics
+		EquatableArray<PendingDiagnostic> EmbeddedDiagnostics
 	) : AnalyzedInvocation(FilePath, SpanStart);
 
 	/// <summary>
@@ -234,7 +277,7 @@ public sealed partial class CliParserGenerator
 		bool HasEntryType,
 		SourceSpanInfo DiagnosticSpanInfo,
 		/// <summary>Embedded diagnostics to report from TryBuildAppEmitModel (e.g. AGH0016 redundant Add&lt;T&gt;).</summary>
-		ImmutableArray<PendingDiagnostic> EmbeddedDiagnostics,
+		EquatableArray<PendingDiagnostic> EmbeddedDiagnostics,
 		/// <summary>
 		/// Pre-registered commands and sub-namespaces from the entry type T (for AddNamespace&lt;T&gt;).
 		/// Contains root commands, regular commands, and nested children from ExpandTypeRegistration.
@@ -248,8 +291,8 @@ public sealed partial class CliParserGenerator
 	/// <summary>Symbol-free snapshot of a RegistryNode subtree produced during analysis.</summary>
 	private sealed record RegistryNodeSnapshot(
 		CommandModel? RootCommand,
-		ImmutableArray<CommandModel> Commands,
-		ImmutableArray<ChildNamespaceSnapshot> Children,
+		EquatableArray<CommandModel> Commands,
+		EquatableArray<ChildNamespaceSnapshot> Children,
 		string SummaryInnerXml,
 		string RemarksInnerXml,
 		/// <summary>Alias target set by <c>MapAndRootAlias&lt;T&gt;</c> — a reference to a command already in <see cref="Commands"/>.</summary>
@@ -318,7 +361,7 @@ public sealed partial class CliParserGenerator
 		/// <summary>Kebab-case CLI name, e.g. <c>"json"</c>.</summary>
 		string CliName,
 		/// <summary>Properties of the case record that become namespaced flags (e.g. <c>--json-pretty</c>).</summary>
-		ImmutableArray<UnionCasePropInfo> Properties
+		EquatableArray<UnionCasePropInfo> Properties
 	);
 
 	/// <summary>A property of a union case record that becomes a CLI flag when in flag mode.</summary>
@@ -333,8 +376,8 @@ public sealed partial class CliParserGenerator
 		string FlagModeName,
 		/// <summary>Fully-qualified enum type when <see cref="ScalarKind"/> is <c>Enum</c>.</summary>
 		string? EnumTypeFq = null,
-		ImmutableArray<string> EnumMemberNames = default,
-		ImmutableArray<string> EnumMemberCliNames = default,
+		EquatableArray<string> EnumMemberNames = default,
+		EquatableArray<string> EnumMemberCliNames = default,
 		/// <summary>Display name of the property's type when union case flags cannot bind it (AGH0037); null when supported.</summary>
 		string? UnsupportedTypeDisplay = null
 	);

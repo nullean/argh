@@ -84,12 +84,12 @@ public sealed partial class CliParserGenerator
 	/// Each generated <c>TryApplyShortFlag</c> groups all flag-like params in one scope (global prefetch, namespace
 	/// prefetch, or a single handler). Duplicate single-letter shortcuts would emit invalid duplicate <c>case</c> labels.
 	/// </summary>
-	private static void ValidateDuplicateShortOptionLetters(SourceProductionContext context, AppEmitModel app)
+	private static void ValidateDuplicateShortOptionLetters(DiagnosticSink context, AppEmitModel app)
 	{
 		if (app.GlobalOptionsModel is { FlattenedMembers: var gm } && !gm.IsDefaultOrEmpty)
 			ReportDuplicateShortsAmongMembers(context, Location.None, gm, "global options");
 
-		static void walkNs(RegistryNode node, SourceProductionContext ctx)
+		static void walkNs(RegistryNode node, DiagnosticSink ctx)
 		{
 			if (node.CommandNamespaceOptionsModel is { FlattenedMembers: var nm } && !nm.IsDefaultOrEmpty)
 			{
@@ -114,7 +114,7 @@ public sealed partial class CliParserGenerator
 	}
 
 	private static void ReportDuplicateShortsAmongMembers(
-		SourceProductionContext context,
+		DiagnosticSink context,
 		Location location,
 		ImmutableArray<ParameterModel> members,
 		string scopeDescription
@@ -129,7 +129,7 @@ public sealed partial class CliParserGenerator
 				continue;
 			if (byChar.TryGetValue(ch, out var firstLong))
 			{
-				context.ReportDiagnostic(Diagnostic.Create(DuplicateShortOption, location, ch.ToString(), firstLong, p.CliLongName, scopeDescription));
+				context.ReportDiagnostic(DiagnosticInfo.Create(DuplicateShortOption, location, ch.ToString(), firstLong, p.CliLongName, scopeDescription));
 			}
 			else
 			{
@@ -451,9 +451,22 @@ public sealed partial class CliParserGenerator
 				continue;
 			}
 
-			var member = p.ScalarKind == CliScalarKind.Enum ? p.EnumMemberNames.IndexOf(literal.Substring(literal.LastIndexOf('.') + 1)) : -1;
+			var member = p.ScalarKind == CliScalarKind.Enum
+				? p.EnumMemberNames.AsImmutableArray().IndexOf(literal.Substring(literal.LastIndexOf('.') + 1))
+				: -1;
 			yield return member >= 0 ? ResolveEnumMemberCliName(p.EnumMemberCliNames, member, p.EnumMemberNames[member]) : literal;
 		}
+	}
+
+	/// <summary>The trimmed summary of an enum member, or null when it has none.</summary>
+	private static string? FindEnumMemberDoc(EquatableArray<EnumMemberDoc> docs, string member)
+	{
+		foreach (var doc in docs)
+		{
+			if (string.Equals(doc.Name, member, StringComparison.Ordinal))
+				return doc.Summary;
+		}
+		return null;
 	}
 
 	private static string? BuildValidationLine(ParameterModel p)
@@ -466,15 +479,15 @@ public sealed partial class CliParserGenerator
 		if (p.ScalarKind == CliScalarKind.Enum && !p.EnumMemberNames.IsDefaultOrEmpty)
 		{
 			tokens.Add("One of: <" + string.Join("|", p.EnumMemberNames.Select((m, i) => ResolveEnumMemberCliName(p.EnumMemberCliNames, i, m))) + ">");
-			if (p.EnumMemberDocs is { Count: > 0 } docs)
+			if (!p.EnumMemberDocs.IsDefaultOrEmpty)
 			{
 				var memberDescParts = new List<string>();
 				for (var i = 0; i < p.EnumMemberNames.Length; i++)
 				{
 					var member = p.EnumMemberNames[i];
 					var cliName = ResolveEnumMemberCliName(p.EnumMemberCliNames, i, member);
-					if (docs.TryGetValue(member, out var memberDoc) && !string.IsNullOrWhiteSpace(memberDoc))
-						memberDescParts.Add($"{cliName}: {memberDoc.Trim()}");
+					if (FindEnumMemberDoc(p.EnumMemberDocs, member) is { } memberDoc)
+						memberDescParts.Add($"{cliName}: {memberDoc}");
 				}
 				if (memberDescParts.Count > 0)
 					tokens.Add("(" + string.Join("; ", memberDescParts) + ")");
@@ -487,15 +500,15 @@ public sealed partial class CliParserGenerator
 			tokens.Add(
 				label + " <" + string.Join("|", p.ElementEnumMemberNames.Select((m, i) => ResolveEnumMemberCliName(p.ElementEnumMemberCliNames, i, m))) + ">"
 			);
-			if (p.ElementEnumMemberDocs is { Count: > 0 } elemDocs)
+			if (!p.ElementEnumMemberDocs.IsDefaultOrEmpty)
 			{
 				var memberDescParts = new List<string>();
 				for (var i = 0; i < p.ElementEnumMemberNames.Length; i++)
 				{
 					var member = p.ElementEnumMemberNames[i];
 					var cliName = ResolveEnumMemberCliName(p.ElementEnumMemberCliNames, i, member);
-					if (elemDocs.TryGetValue(member, out var memberDoc) && !string.IsNullOrWhiteSpace(memberDoc))
-						memberDescParts.Add($"{cliName}: {memberDoc.Trim()}");
+					if (FindEnumMemberDoc(p.ElementEnumMemberDocs, member) is { } memberDoc)
+						memberDescParts.Add($"{cliName}: {memberDoc}");
 				}
 				if (memberDescParts.Count > 0)
 					tokens.Add("(" + string.Join("; ", memberDescParts) + ")");
@@ -599,17 +612,17 @@ public sealed partial class CliParserGenerator
 
 	private sealed record RegexConstraint(string Pattern) : ValidationConstraint;
 
-	private sealed record AllowedValuesConstraint(ImmutableArray<string> Values) : ValidationConstraint;
+	private sealed record AllowedValuesConstraint(EquatableArray<string> Values) : ValidationConstraint;
 
-	private sealed record DeniedValuesConstraint(ImmutableArray<string> Values) : ValidationConstraint;
+	private sealed record DeniedValuesConstraint(EquatableArray<string> Values) : ValidationConstraint;
 
 	private sealed record EmailConstraint : ValidationConstraint;
 
 	private sealed record UrlConstraint : ValidationConstraint;
 
-	private sealed record UriSchemeConstraint(ImmutableArray<string> Schemes) : ValidationConstraint;
+	private sealed record UriSchemeConstraint(EquatableArray<string> Schemes) : ValidationConstraint;
 
-	private sealed record FileExtensionsConstraint(ImmutableArray<string> Extensions) : ValidationConstraint;
+	private sealed record FileExtensionsConstraint(EquatableArray<string> Extensions) : ValidationConstraint;
 
 	private sealed record ExistingPathConstraint : ValidationConstraint;
 

@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -499,27 +501,45 @@ public sealed partial class CliParserGenerator
 					continue;
 				foreach (var xmlPath in GetXmlDocumentationCandidates(referenceDisplay!, containingAssembly.Name, artifactsPath))
 				{
-					if (!global::System.IO.File.Exists(xmlPath))
-						continue;
-					try
-					{
-						var doc = XDocument.Load(xmlPath, LoadOptions.PreserveWhitespace);
-						var member = doc.Root?.Element("members")?.Elements("member").FirstOrDefault(
-							m => string.Equals(m.Attribute("name")?.Value, docId, StringComparison.Ordinal)
-						);
-						if (member is not null)
-							return string.Concat(member.Nodes().Select(n => n.ToString()));
-					}
-					catch
-					{
-						// ignore malformed external XML docs
-					}
+					if (LoadXmlDocumentationMembers(reference, xmlPath).TryGetValue(docId!, out var xml))
+						return xml;
 				}
 			}
 #pragma warning restore RS1035
 
 			return "";
 		}
+
+		private static readonly ConditionalWeakTable<MetadataReference, ConcurrentDictionary<string, IReadOnlyDictionary<string, string>>> XmlDocumentationFiles = new();
+
+		/// <summary>
+		/// The members of a companion XML documentation file, by documentation ID; empty when the file is missing or malformed.
+		/// Read once per reference: this runs on every edit in an IDE. Rebuilding the referenced project gives a new
+		/// <see cref="MetadataReference"/>, and with it a fresh read.
+		/// </summary>
+		private static IReadOnlyDictionary<string, string> LoadXmlDocumentationMembers(MetadataReference reference, string xmlPath) =>
+			XmlDocumentationFiles.GetOrCreateValue(reference).GetOrAdd(xmlPath, static path =>
+			{
+				var members = new Dictionary<string, string>(StringComparer.Ordinal);
+#pragma warning disable RS1035 // Required to load companion XML docs for metadata references.
+				if (!global::System.IO.File.Exists(path))
+					return members;
+#pragma warning restore RS1035
+				try
+				{
+					var doc = XDocument.Load(path, LoadOptions.PreserveWhitespace);
+					foreach (var member in doc.Root?.Element("members")?.Elements("member") ?? [])
+					{
+						if (member.Attribute("name")?.Value is { } name && !members.ContainsKey(name))
+							members.Add(name, string.Concat(member.Nodes().Select(n => n.ToString())));
+					}
+				}
+				catch
+				{
+					// ignore malformed external XML docs
+				}
+				return members;
+			});
 
 		private static IEnumerable<string> GetXmlDocumentationCandidates(string referencePath, string assemblyName, string? artifactsPath = null)
 		{

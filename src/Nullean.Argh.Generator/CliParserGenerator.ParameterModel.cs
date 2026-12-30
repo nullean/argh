@@ -25,22 +25,22 @@ public sealed partial class CliParserGenerator
 		CliScalarKind ScalarKind,
 		string TypeName,
 		string? EnumTypeFq,
-		ImmutableArray<string> EnumMemberNames,
+		EquatableArray<string> EnumMemberNames,
 		string? ParserTypeFq,
 		string? CustomValueTypeFq,
 		bool IsRequired,
 		string? DefaultValueLiteral,
 		string Description,
 		char? ShortOpt,
-		ImmutableArray<string> Aliases,
+		EquatableArray<string> Aliases,
 		bool IsCollection = false,
 		string? CollectionSeparator = null,
 		CliScalarKind ElementScalarKind = CliScalarKind.Primitive,
 		string ElementTypeName = "string",
 		string? ElementEnumTypeFq = null,
-		ImmutableArray<string> ElementEnumMemberNames = default,
-		ImmutableArray<string> EnumMemberCliNames = default,
-		ImmutableArray<string> ElementEnumMemberCliNames = default,
+		EquatableArray<string> ElementEnumMemberNames = default,
+		EquatableArray<string> EnumMemberCliNames = default,
+		EquatableArray<string> ElementEnumMemberCliNames = default,
 		string? ElementParserTypeFq = null,
 		string? ElementCustomValueTypeFq = null,
 		string? FullDeclaredTypeFq = null,
@@ -58,10 +58,10 @@ public sealed partial class CliParserGenerator
 		/// <summary>True when the declared collection type uses NRT annotation (e.g. <c>IReadOnlySet&lt;int&gt;?</c>). Optional params with this shape default to null when no values were parsed.</summary>
 		bool DeclaredNullableAnnotated = false,
 		bool ElementIsValueType = false,
-		ImmutableDictionary<string, string>? EnumMemberDocs = null,
-		ImmutableDictionary<string, string>? ElementEnumMemberDocs = null,
+		EquatableArray<EnumMemberDoc> EnumMemberDocs = default,
+		EquatableArray<EnumMemberDoc> ElementEnumMemberDocs = default,
 		bool ExpandUserProfileBeforeBind = false,
-		ImmutableArray<ValidationConstraint> Validations = default,
+		EquatableArray<ValidationConstraint> Validations = default,
 		bool IsHidden = false,
 		bool IsHiddenInSchema = false,
 		bool IsVariadic = false,
@@ -80,14 +80,14 @@ public sealed partial class CliParserGenerator
 		bool IsConfirmationSkip = false,
 		bool IsDryRun = false,
 		bool IsCommandOutput = false,
-		ImmutableArray<string> CommandOutputExplicitFormats = default,
+		EquatableArray<string> CommandOutputExplicitFormats = default,
 		bool IsDeprecated = false,
 		string? DeprecationMessage = null,
 		// ── Union support ───────────────────────────────────────────────────────
 		/// <summary>Fully-qualified name of the union type (e.g. <c>My.Ns.OutputFormat</c>). Null when not a union.</summary>
 		string? UnionTypeFq = null,
 		/// <summary>Ordered list of cases in the union (each case may have zero or more properties).</summary>
-		ImmutableArray<UnionCaseInfo> UnionCases = default,
+		EquatableArray<UnionCaseInfo> UnionCases = default,
 		/// <summary>When true the union case is selected positionally (like <c>[Argument]</c>); when false (default) selected via <c>--format &lt;case&gt;</c>.</summary>
 		bool UnionIsArgument = false,
 		/// <summary>
@@ -105,12 +105,12 @@ public sealed partial class CliParserGenerator
 	{
 		// ── shared helpers ──────────────────────────────────────────────────────
 
-		private static ImmutableDictionary<string, string>? TryGetEnumDocs(ITypeSymbol type)
+		private static ImmutableArray<EnumMemberDoc> TryGetEnumDocs(ITypeSymbol type)
 		{
 			var t = type;
 			if (t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nul)
 				t = nul.TypeArguments[0];
-			return t is INamedTypeSymbol en ? GetEnumMemberDocs(en) : null;
+			return t is INamedTypeSymbol en ? GetEnumMemberDocs(en) : default;
 		}
 
 		private static void ClassifyScalarUnified(
@@ -173,7 +173,7 @@ public sealed partial class CliParserGenerator
 					collectionType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
 				);
 			var eCliMem = elemSk == CliScalarKind.Enum ? TryGetEnumCliNames(elementType) : default;
-			var elemEnumDocs = elemSk == CliScalarKind.Enum ? TryGetEnumDocs(elementType) : null;
+			var elemEnumDocs = elemSk == CliScalarKind.Enum ? TryGetEnumDocs(elementType) : default;
 			if (reportAcc is not null)
 				ReportFilesystemPathAttributeIssues(
 					attributeHost,
@@ -344,7 +344,7 @@ public sealed partial class CliParserGenerator
 
 			var required = ComputeRequired(p, bs);
 			var defLit = TryGetDefaultLiteral(p, bs);
-			var enumDocs = sk == CliScalarKind.Enum ? TryGetEnumDocs(p.Type) : null;
+			var enumDocs = sk == CliScalarKind.Enum ? TryGetEnumDocs(p.Type) : default;
 			var enumCliNames = sk == CliScalarKind.Enum ? TryGetEnumCliNames(p.Type) : default;
 			var validations = ReadValidationConstraints(p, sk, typeName);
 			var expandProf = TryReadExpandUserProfileBeforeBind(p, sk);
@@ -442,7 +442,7 @@ public sealed partial class CliParserGenerator
 			// expression from syntax. Mark the property as using a runtime default instead of "required".
 			var isCrossAssemblyDefault = defaultValueLiteral is null && prop.DeclaringSyntaxReferences.IsEmpty;
 			var required = !isCrossAssemblyDefault && ComputeRequiredForOptionsType(prop.Type, bs) && defaultValueLiteral is null;
-			var enumDocs = sk == CliScalarKind.Enum ? TryGetEnumDocs(prop.Type) : null;
+			var enumDocs = sk == CliScalarKind.Enum ? TryGetEnumDocs(prop.Type) : default;
 			var enumCliNames = sk == CliScalarKind.Enum ? TryGetEnumCliNames(prop.Type) : default;
 			var validations = ReadValidationConstraints(prop, sk, typeName);
 			var defLit = QualifyOptionsEnumDefaultLiteral(defaultValueLiteral, sk, enumFq, enumMembers);
@@ -1225,9 +1225,9 @@ public sealed partial class CliParserGenerator
 			return b.ToImmutable();
 		}
 
-		private static ImmutableDictionary<string, string> GetEnumMemberDocs(INamedTypeSymbol enumType)
+		private static ImmutableArray<EnumMemberDoc> GetEnumMemberDocs(INamedTypeSymbol enumType)
 		{
-			var b = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
+			var b = ImmutableArray.CreateBuilder<EnumMemberDoc>();
 			foreach (var m in enumType.GetMembers())
 			{
 				if (m is not IFieldSymbol { HasConstantValue: true, IsImplicitlyDeclared: false } field)
@@ -1240,7 +1240,7 @@ public sealed partial class CliParserGenerator
 					var doc = System.Xml.Linq.XDocument.Parse("<root>" + xml + "</root>", System.Xml.Linq.LoadOptions.PreserveWhitespace);
 					var summary = Documentation.FlattenBlockPublic(doc.Root?.Element("summary")).Replace("\r\n", "\n").Trim();
 					if (!string.IsNullOrWhiteSpace(summary))
-						b[field.Name] = summary;
+						b.Add(new EnumMemberDoc(field.Name, summary));
 				}
 				catch { }
 			}

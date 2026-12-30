@@ -73,9 +73,9 @@ exactly one release label.
 
 `CliParserGenerator` (in `src/Nullean.Argh.Generator/`) scans the user's code for invocations of `Add`, `AddNamespace`, `AddRootCommand`, `AddNamespaceRootCommand`, `GlobalOptions`, `CommandNamespaceOptions`, and `UseMiddleware` on `IArghBuilder`/`ArghApp`. It:
 
-1. **Filters** invocations by receiver namespace (`Nullean.Argh`) in the pipeline `CreateSyntaxProvider` transform before `Collect()`.
-2. **Analyzes** each invocation independently in the Select() step, producing symbol-free `AnalyzedInvocation` records that Roslyn can cache per invocation.
-3. **Builds** an `AppEmitModel` / `RegistryNode` tree from the cached records in `RegisterSourceOutput`.
+1. **Finds** the files with registrations by syntax alone (`CreateSyntaxProvider`). Don't use symbols there: Roslyn runs it on every keystroke.
+2. **Analyzes** each registration into a symbol-free `AnalyzedInvocation` record. This runs on `CompilationProvider` with `DeclarationComparer`, which ignores edits that can't change the CLI, such as typing in a handler's body. If the analysis starts to read something new, make sure the comparer doesn't ignore it.
+3. **Builds** an `AppEmitModel` / `RegistryNode` tree from the records, without their source positions, in `RegisterSourceOutput`. Diagnostics have an output of their own that keeps the positions.
 4. **Emits** into three generated files:
    - `ArghGenerated.g.cs` — dispatch switch tree, option parsers, help printers, completion tables, schema factory, module initializer
    - `ArghTypeBindingExtensions.g.cs` — C# 14 static extension methods for DTO binding (`[AsParameters]`)
@@ -88,7 +88,7 @@ The generator uses a single **hierarchical** emit path; flat CLIs (no namespaces
 **Key internal types** (all inside the partial `CliParserGenerator` class):
 - `ParameterModel` — fully symbol-free; one instance per CLI flag/positional/injected param
 - `CommandModel` — fully symbol-free; one per handler method; flows through the incremental pipeline
-- `AnalyzedInvocation` subtypes (`AIAddCommand`, `AIAddNamespace`, etc.) — symbol-free pipeline records; all fields are strings, value types, or `ImmutableArray`s; no `ISymbol` or `Location` references
+- `AnalyzedInvocation` subtypes (`AIAddCommand`, `AIAddNamespace`, etc.) — symbol-free pipeline records; all fields are strings, value types, or `EquatableArray`s, so they compare by content; no `ISymbol` or `Location` references
 - `RegistryNode` / `AppEmitModel` — mutable tree built during `TryBuildAppEmitModel` from cached records
 
 ## Testing
