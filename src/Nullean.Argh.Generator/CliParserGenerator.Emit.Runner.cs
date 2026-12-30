@@ -900,9 +900,9 @@ public sealed partial class CliParserGenerator
 		{
 			if (!IsEmittedFlagLike(p.Kind) && p.Kind != ParameterKind.Positional)
 				continue;
-			if (p.Special is BoolSpecialKind.Bool or BoolSpecialKind.NullableBool)
+			if (p.Kind != ParameterKind.Positional && p.Special is BoolSpecialKind.Bool or BoolSpecialKind.NullableBool)
 				names.Add(p.CliLongName);
-			if (p.Special == BoolSpecialKind.NullableBool)
+			if (p.Kind != ParameterKind.Positional && p.Special == BoolSpecialKind.NullableBool)
 				names.Add("no-" + p.CliLongName);
 			// Union case bool props: flag mode → --{case}-{prop}; argument mode → --{prop}
 			if (p.ScalarKind == CliScalarKind.Union && !p.UnionCases.IsDefaultOrEmpty)
@@ -953,6 +953,8 @@ public sealed partial class CliParserGenerator
 								names.Add(prop.CliName); // no prefix in argument mode
 				continue;
 			}
+			if (p.Kind == ParameterKind.Positional)
+				continue;
 			names.Add(p.CliLongName);
 			foreach (var al in p.Aliases)
 				names.Add(al);

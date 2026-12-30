@@ -15,6 +15,7 @@ app.Map("items", Handlers.Items);
 app.Map("secrets", Handlers.Secrets);
 app.Map("file", Handlers.File);
 app.Map("folder", Handlers.Folder);
+app.Map("switch", Handlers.Switch);
 app.Map("any-path", Handlers.AnyPath);
 app.Map("files", Handlers.Files);
 app.Map("target", Handlers.Validated);

@@ -90,6 +90,9 @@ internal static class Handlers
 	public static void Folder([ExpandUserProfile] DirectoryInfo path) => Print(path.Name);
 
 	[NoOptionsInjection]
+	public static void Switch([Argument] bool on = false, [Argument] bool? off = null) => Print(on, off);
+
+	[NoOptionsInjection]
 	public static void AnyPath([Argument] FileSystemInfo path) => Print(path.Name);
 
 	[NoOptionsInjection]
