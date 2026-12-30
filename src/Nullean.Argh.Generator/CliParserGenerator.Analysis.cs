@@ -1083,8 +1083,14 @@ public sealed partial class CliParserGenerator
 					if (m.Kind != ParameterKind.Flag)
 						continue;
 					if (!seen.Add(m.CliLongName))
-						continue; // dedup inherited members
-								  // Create an OptionsInjected entry — only flag-recognition fields matter here.
+					{
+						// An inherited member: the innermost type has the default that counts.
+						if (filtered.FindIndex(p => p.Kind == ParameterKind.OptionsInjected && p.LocalVarName == m.LocalVarName) is >= 0 and var index)
+							filtered[index] = m with { Kind = ParameterKind.OptionsInjected };
+						continue;
+					}
+
+					// Create an OptionsInjected entry — only flag-recognition fields matter here.
 					filtered.Add(m with { Kind = ParameterKind.OptionsInjected });
 				}
 			}

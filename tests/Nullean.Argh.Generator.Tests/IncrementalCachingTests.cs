@@ -23,7 +23,7 @@ public class IncrementalCachingTests
 
 		namespace App;
 
-		public class GlobalOptions { public bool Verbose { get; set; } public bool IsVerbose() => Verbose; }
+		public class GlobalOptions { public bool Verbose { get; set; } public bool IsVerbose() => Verbose; public GlobalOptions() { Log = null; } public string? Log = "a"; }
 
 		public class StorageOptions : GlobalOptions { public string? Account { get; set; } = "main"; }
 
@@ -118,6 +118,7 @@ public class IncrementalCachingTests
 	[Arguments("the body of a mapped handler", "return name.Length;", "var x = name; return x.", "")]
 	[Arguments("a line above the handlers", "public static class Handlers", "// typing\n\npublic static class Handlers", "")]
 	[Arguments("the body of a method of an options type", "=> Verbose;", "=> !Verbose;", "")]
+	[Arguments("the value a constructor sets", "{ Log = null; }", "{ var log = \"b\"; Log = log; }", "")]
 	[Arguments("a new method above the handlers", "public static class Handlers\n{", "public static class Handlers\n{\n\tprivate static int Twice(int x) => 2 * x;", "")]
 	public void Edit_that_leaves_the_cli_alone_regenerates_nothing(string where, string oldText, string newText, string other)
 	{
@@ -131,6 +132,7 @@ public class IncrementalCachingTests
 	[Test]
 	[Arguments("return name.Length;", "var x = name; return x.")]
 	[Arguments("{ get; set; } public bool IsVerbose() => Verbose;", "{ get; set; } public bool IsVerbose() => !Verbose;")]
+	[Arguments("{ Log = null; }", "{ var log = \"b\"; Log = log; }")]
 	[Arguments("public static class Handlers", "// typing\n\npublic static class Handlers")]
 	public void Typing_in_a_handler_body_or_a_comment_analyzes_nothing(string oldText, string newText)
 	{
@@ -186,6 +188,8 @@ public class IncrementalCachingTests
 	[Arguments("Range(1, 5)", "Range(1, 6)")]
 	[Arguments("[Alias(\"ls\")]", "[Alias(\"dir\")]")]
 	[Arguments("= \"main\"", "= \"other\"")]
+	[Arguments("{ Log = null; }", "{ }")]
+	[Arguments("{ Log = null; }", "{ Log = null; Verbose = true; }")]
 	[Arguments("return name.Length;\n\t}", "return name.Length;\n#nullable disable\n\t}")]
 	public void Edit_that_changes_the_cli_regenerates(string oldText, string newText)
 	{

@@ -108,6 +108,114 @@ public class TypeSupportTests
 	public async Task An_option_set_by_a_constructor_is_like_its_parameter(string type, string result, string args, string? expected) =>
 		await ShouldBind(Handler($"{type} o", result, Dependent), args, expected, $"app.UseGlobalOptions<{type}>(); " + Map);
 
+	private const string Inherited =
+		"""
+		public class Base
+		{
+			public virtual int Level { get; set; } = 1;
+			public virtual TimeSpan Wait { get; set; } = TimeSpan.FromSeconds(1);
+			public int Size { get; set; } = 1;
+		}
+		public class Overrides : Base
+		{
+			public override int Level { get; set; } = 2;
+			public override TimeSpan Wait { get; set; } = TimeSpan.FromSeconds(2);
+			public new string Size { get; set; } = "s";
+		}
+		public class Sets : Base { public Sets() { Level = 3; (Wait, Size) = (TimeSpan.FromSeconds(3), 3); } }
+		public class Calls : Base { public Calls() => Prepare(); private void Prepare() => Level = Size = 4; }
+		public class SetsOnly
+		{
+			public SetsOnly() { Name = "n"; On = true; Count = 5; }
+			public string Name { get; set; }
+			public bool On { get; set; }
+			public int? Count { get; set; }
+		}
+		public record Positional(int Level = 1, string Name = "p");
+		public record Passes(string Extra = "e") : Positional(6, "q");
+		public class Guards { public Guards(string name) { ArgumentNullException.ThrowIfNull(name); Name = name; } public string Name { get; set; } public int Level { get; set; } = 7; }
+		""";
+
+	[Test]
+	[Arguments("Overrides", "{o.Level} {o.Wait} {o.Size}", "run", "2 00:00:02 s")]
+	[Arguments("Overrides", "{o.Level} {o.Wait} {o.Size}", "run --level 9 --wait 9s --size x", "9 00:00:09 x")]
+	[Arguments("Sets", "{o.Level} {o.Wait} {o.Size}", "run", "3 00:00:03 3")]
+	[Arguments("Sets", "{o.Level} {o.Wait} {o.Size}", "run --size 9", "3 00:00:03 9")]
+	[Arguments("Calls", "{o.Level} {o.Wait} {o.Size}", "run", "4 00:00:01 4")]
+	[Arguments("SetsOnly", "{o.Name} {o.On} {o.Count}", "run", "n True 5")]
+	[Arguments("SetsOnly", "{o.Name} {o.On} {o.Count}", "run --name x --count 9", "x True 9")]
+	[Arguments("Passes", "{o.Level} {o.Name} {o.Extra}", "run", "6 q e")]
+	[Arguments("Passes", "{o.Level} {o.Name} {o.Extra}", "run --name x --extra y", "6 x y")]
+	[Arguments("Guards", "{o.Name} {o.Level}", "run --name x", "x 7")]
+	[Arguments("Guards", "{o.Name} {o.Level}", "run", null)]
+	public async Task A_derived_type_or_a_constructor_may_change_a_default(string type, string result, string args, string? expected)
+	{
+		await ShouldBind(Handler($"[AsParameters] {type} o", result, Inherited), args, expected);
+		await ShouldBind(Handler($"{type} o", result, Inherited), args, expected, $"app.UseGlobalOptions<{type}>(); " + Map);
+	}
+
+	[Test]
+	[Arguments("Overrides", "[default: {((int)(2))", "[default: {((int)(1))")]
+	[Arguments("Guards", "[default: {((int)(7))", "[default: {((int)(1))")]
+	[Arguments("Sets", "--level", "[default: ")]
+	public void Help_shows_the_default_of_the_derived_type(string type, string shown, string notShown) =>
+		GeneratedApp.Source(Handler($"[AsParameters] {type} o", "", Inherited), Map).Should().Contain(shown).And.NotContain(notShown);
+
+	[Test]
+	[Arguments("", "1 00:00:01 a | 2 00:00:02 b | 2 00:00:02 c")]
+	[Arguments("--level 9 --name x", "9 00:00:01 x | 9 00:00:02 x | 9 00:00:02 x")]
+	[Arguments("--wait 9s", "1 00:00:09 a | 2 00:00:09 b | 2 00:00:09 c")]
+	public async Task A_namespace_may_change_the_default_of_an_outer_option(string args, string expected)
+	{
+		const string types =
+			"""
+			public record Outer(string Name = "a") { public virtual int Level { get; set; } = 1; public virtual TimeSpan Wait { get; set; } = TimeSpan.FromSeconds(1); }
+			public record Inner(string Name = "b") : Outer(Name) { public override int Level { get; set; } = 2; public override TimeSpan Wait { get; set; } = TimeSpan.FromSeconds(2); }
+			public record Innermost() : Inner("c");
+			public static class Handlers
+			{
+				public static string Result = "";
+				public static void Run(Outer a, Inner b, Innermost c) =>
+					Result = $"{a.Level} {a.Wait} {a.Name} | {b.Level} {b.Wait} {b.Name} | {c.Level} {c.Wait} {c.Name}";
+			}
+			""";
+		const string registration =
+			"""
+			app.UseGlobalOptions<Outer>();
+			app.MapNamespace("n", "d", n => { n.UseNamespaceOptions<Inner>(); n.MapNamespace("m", "d", m => { m.UseNamespaceOptions<Innermost>(); m.Map("run", Handlers.Run); }); });
+			""";
+		await ShouldBind(types, ("n m run " + args).Trim(), expected, registration);
+		await ShouldBind(types, (args + " n m run").Trim(), expected, registration);
+		GeneratedApp.Source(types, registration).Should().Contain("[default: {((int)(1))").And.Contain("[default: {((int)(2))");
+	}
+
+	private const string Constants =
+		"""
+		public static class Known { public const string Name = "k"; public const bool On = true; public const char Letter = 'c'; public const Mode Chosen = Mode.Slow; }
+		public enum Mode { Fast, Slow }
+		public class Named
+		{
+			private const string Hidden = "x\"y";
+			public string Own { get; set; } = Hidden;
+			public string? Other { get; set; } = Known.Name;
+			public string Joined { get; set; } = Known.Name + "2";
+			public bool On { get; set; } = Known.On;
+			public char Letter { get; set; } = Known.Letter;
+			public Mode Mode { get; set; } = Known.Chosen;
+			public Mode? Maybe { get; set; } = Known.Chosen;
+		}
+		""";
+
+	[Test]
+	[Arguments("run", "x\"y k k2 True c Slow Slow")]
+	[Arguments("run --own a --other b --joined c --letter d --mode fast --maybe fast", "a b c True d Fast Fast")]
+	public async Task A_constant_is_a_default(string args, string expected)
+	{
+		const string result = "{o.Own} {o.Other} {o.Joined} {o.On} {o.Letter} {o.Mode} {o.Maybe}";
+		await ShouldBind(Handler("[AsParameters] Named o", result, Constants), args, expected);
+		await ShouldBind(Handler("Named o", result, Constants), args, expected, "app.UseGlobalOptions<Named>(); " + Map);
+	}
+
 	[Test]
 	[Arguments("run", "00:00:03 ab")]
 	[Arguments("run 5s", "00:00:05 ab")]
