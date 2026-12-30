@@ -19,7 +19,7 @@ All numeric and date parsing uses the invariant culture, whatever the machine's 
 | `int`, `long` | integers | `NumberStyles.Integer` |
 | `float`, `double` | decimal or exponent notation | thousands separators are allowed |
 | `decimal` | decimal notation | `NumberStyles.Number` |
-| `bool` | a switch: `--verbose` | never required; see [Booleans](#booleans) |
+| `bool` | a switch: `--verbose`, or a value: `--verbose=false` | never required; see [Booleans](#booleans) |
 | `bool?` | `--verbose` or `--no-verbose` | absent means `null` |
 | `DateTime`, `DateTimeOffset` | anything `TryParse` accepts, such as `2026-01-31T10:00:00Z` | round-trip kind, surrounding whitespace allowed |
 | `DateOnly` | `2026-01-31` | |
@@ -40,7 +40,7 @@ A compact form is an integer followed by `s`, `m`, `h` or `d` (case-insensitive)
 
 ### Booleans
 
-A plain `bool` is a switch: its presence means `true` and it is never required. `--verbose=false` still yields `true`; use `bool?` when callers need to turn a default off. A `bool?` gets a `--no-` negation, shown in help as `--[no-]verbose`, and the generator reports AGH0026 if a real `--no-verbose` flag would collide with it.
+A plain `bool` is a switch: its presence means `true` and it is never required. When it's absent it has the parameter's default, and `--verbose=false` turns it off. [Boolean values](flags.md#boolean-values) lists the accepted spellings. A `bool?` gets a `--no-` negation, shown in help as `--[no-]verbose`, and the generator reports AGH0026 if a real `--no-verbose` flag would collide with it.
 
 ### Paths
 

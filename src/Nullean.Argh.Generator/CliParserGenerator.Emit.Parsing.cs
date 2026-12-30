@@ -140,7 +140,8 @@ public sealed partial class CliParserGenerator
 						RejectUnknownFlag();
 						using (w.If("IsBoolSwitchName(flagName)"))
 						{
-							w.Line("flags[flagName] = IsBoolSwitchNoName(flagName) ? null : \"true\";");
+							// A bare switch has no value, unlike --flag=true: --no-flag=true is an error.
+							w.Line("flags[flagName] = null;");
 							w.Line("idx[0]++;");
 						}
 
@@ -254,20 +255,15 @@ public sealed partial class CliParserGenerator
 		{
 			if (m.Kind != ParameterKind.Flag)
 				continue;
-			if (m.Special == BoolSpecialKind.Bool)
-				w.Line($"var {m.LocalVarName} = flags.ContainsKey({Quote(m.CliLongName)});");
-			else if (m.Special == BoolSpecialKind.NullableBool)
-			{
-				w.Line($"bool? {m.LocalVarName} = null;");
-				EmitNullableBoolFromFlags(w, m, m.LocalVarName, "_yv", "_nv");
-			}
+			// Declare the local variable first (EmitParseAndAssign only assigns, does not declare).
+			// For cross-assembly runtime-default properties, seed from the pre-created instance.
+			var initializer = m.UsesRuntimeDefault && hasRtDefaults ? $"__rt_default.{m.SymbolName}" : GetCliInitializer(m);
+			w.Line($"{GetCSharpCliType(m)} {m.LocalVarName} = {initializer};");
+			if (m.Special != BoolSpecialKind.None)
+				EmitBoolFlagBinding(w, m, m.LocalVarName, null, failure);
 			else
 			{
-				// Declare the local variable first (EmitParseAndAssign only assigns, does not declare).
-				// For cross-assembly runtime-default properties, seed from the pre-created instance.
-				var initializer = m.UsesRuntimeDefault && hasRtDefaults ? $"__rt_default.{m.SymbolName}" : GetCliInitializer(m);
 				var text = m.LocalVarName + "Text";
-				w.Line($"{GetCSharpCliType(m)} {m.LocalVarName} = {initializer};");
 				var canOmitFlag = !m.IsRequired || m.DefaultValueLiteral is not null;
 				if (canOmitFlag)
 				{
@@ -320,7 +316,8 @@ public sealed partial class CliParserGenerator
 	private static void EmitOptionsReconstructLocals(
 		CodeWriter w,
 		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> chain,
-		string? environmentPrefix = null
+		string? environmentPrefix,
+		ParseFailure failure
 	)
 	{
 		if (chain.IsDefaultOrEmpty)
@@ -355,23 +352,10 @@ public sealed partial class CliParserGenerator
 				// Skip if already emitted by a parent type in the chain (inherited members appear in multiple flat lists).
 				if (!emittedTmpVars.Add(tmpName))
 					continue;
-				if (m.Special == BoolSpecialKind.Bool)
+				if (m.Special != BoolSpecialKind.None)
 				{
-					if (ComputeEffectiveEnvVarName(m, environmentPrefix) is { } boolEnvVar)
-					{
-						var raw = tmpName + "EnvRaw";
-						w.Line($"var {raw} = global::System.Environment.GetEnvironmentVariable({Quote(boolEnvVar)});");
-						w.Line(
-							$"var {tmpName} = flags.ContainsKey({Quote(m.CliLongName)}) || ({raw} != null ? ({raw} != \"0\" && {raw} != \"false\" && {raw}.Length > 0) : {fallback});"
-						);
-					}
-					else
-						w.Line($"var {tmpName} = flags.ContainsKey({Quote(m.CliLongName)}) || {fallback};");
-				}
-				else if (m.Special == BoolSpecialKind.NullableBool)
-				{
-					w.Line($"bool? {tmpName} = {fallback};");
-					EmitNullableBoolFromFlags(w, m, tmpName, "_yv", "_nv");
+					w.Line($"{GetCSharpCliType(m)} {tmpName} = {fallback};");
+					EmitBoolFlagBinding(w, m, tmpName, BoolFromEnvironmentCall(m, environmentPrefix), failure);
 				}
 				else
 					EmitReparseOptionsMember(w, m, tmpName, fallback, environmentPrefix);

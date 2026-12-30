@@ -322,15 +322,6 @@ public sealed partial class CliParserGenerator
 		isEnabledByDefault: true
 	);
 
-	private static readonly DiagnosticDescriptor EnvOnNonNullableBool = new(
-		"AGH0035",
-		"[Env] on non-nullable bool cannot be overridden from CLI",
-		"'{0}': [Env] on a plain bool flag means the env var can enable it but CLI has no way to override it back to false. Use bool? to generate --{1} / --no-{1} and allow full CLI override.",
-		"Argh",
-		DiagnosticSeverity.Warning,
-		isEnabledByDefault: true
-	);
-
 	private static readonly DiagnosticDescriptor UnionFlagCollision = new(
 		"AGH0036",
 		"Union case flag name collision",
@@ -415,7 +406,6 @@ public sealed partial class CliParserGenerator
 		"AGH0032" => FilesystemPathAttributeTypeMismatch,
 		"AGH0033" => DuplicateShortOption,
 		"AGH0034" => VariadicCollectionMustBeArray,
-		"AGH0035" => EnvOnNonNullableBool,
 		"AGH0036" => UnionFlagCollision,
 		"AGH0037" => UnionCasePropTypeNotSupported,
 		"AGH0038" => AliasTargetNotFound,

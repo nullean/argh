@@ -23,7 +23,7 @@ public sealed partial class CliParserGenerator
 			return null;
 		if (!string.IsNullOrEmpty(p.EnvVarName))
 			return p.EnvVarName;
-		if (!string.IsNullOrEmpty(environmentPrefix) && p.Kind == ParameterKind.Flag && p.Special != BoolSpecialKind.NullableBool)
+		if (!string.IsNullOrEmpty(environmentPrefix) && p.Kind == ParameterKind.Flag)
 		{
 			// "--my-flag" → strip leading "--", replace "-" with "_", uppercase, prepend prefix
 			var flagName = p.CliLongName.TrimStart('-').Replace('-', '_').ToUpperInvariant();
@@ -152,7 +152,8 @@ public sealed partial class CliParserGenerator
 						w.Line("var flagName = CanonFlagName(a.Substring(2));");
 						using (w.If("IsBoolSwitchName(flagName)"))
 						{
-							w.Line("flags[flagName] = IsBoolSwitchNoName(flagName) ? null : \"true\";");
+							// A bare switch has no value, unlike --flag=true: --no-flag=true is an error.
+							w.Line("flags[flagName] = null;");
 							w.Line("i++;");
 						}
 
@@ -284,25 +285,9 @@ public sealed partial class CliParserGenerator
 				if (p.Kind is ParameterKind.Injected or ParameterKind.OptionsInjected or ParameterKind.Positional)
 					continue;
 
-				if (p.Special == BoolSpecialKind.Bool)
+				if (p.Special != BoolSpecialKind.None)
 				{
-					if (ComputeEffectiveEnvVarName(p, environmentPrefix) is { } boolEnvVar)
-					{
-						var raw = p.LocalVarName + "EnvRaw";
-						w.Line($"var {raw} = global::System.Environment.GetEnvironmentVariable({Quote(boolEnvVar)});");
-						w.Line(
-							$"var {p.LocalVarName} = flags.ContainsKey({Quote(p.CliLongName)}) || ({raw} != null && {raw} != \"0\" && {raw} != \"false\" && {raw}.Length > 0);"
-						);
-					}
-					else
-						w.Line($"var {p.LocalVarName} = flags.ContainsKey({Quote(p.CliLongName)});");
-					continue;
-				}
-
-				if (p.Special == BoolSpecialKind.NullableBool)
-				{
-					w.Line($"bool? {p.LocalVarName} = null;");
-					EmitNullableBoolFromFlags(w, p, p.LocalVarName, "_yesVal", "_noVal");
+					EmitBoolFlagBinding(w, p, p.LocalVarName, BoolFromEnvironmentCall(p, environmentPrefix), failure);
 					continue;
 				}
 
@@ -416,13 +401,6 @@ public sealed partial class CliParserGenerator
 		w.Line();
 	}
 
-	/// <summary>A <c>bool?</c> set from the <c>--name</c> and <c>--no-name</c> spellings of a nullable bool flag.</summary>
-	private static void EmitNullableBoolFromFlags(CodeWriter w, ParameterModel p, string target, string yesSuffix, string noSuffix)
-	{
-		w.If($"flags.TryGetValue({Quote(p.CliLongName)}, out var {target}{yesSuffix})", $"{target} = ParseNullableBool({target}{yesSuffix}, true);");
-		w.If($"flags.TryGetValue(\"no-{Escape(p.CliLongName)}\", out var {target}{noSuffix})", $"{target} = ParseNullableBool({target}{noSuffix}, false);");
-	}
-
 	/// <summary>Reads the flag's environment variable into <paramref name="text"/> when the command line left it out.</summary>
 	private static void EmitEnvironmentFallback(CodeWriter w, ParameterModel p, string envVar, string text, string envValue)
 	{
@@ -448,7 +426,7 @@ public sealed partial class CliParserGenerator
 		EmitValidationChecks(w, cmd, failure);
 
 		// Reconstruct options instances merging command-level flags with pre-parsed statics.
-		EmitOptionsReconstructLocals(w, injectedOptions, environmentPrefix);
+		EmitOptionsReconstructLocals(w, injectedOptions, environmentPrefix, failure);
 		if (!injectedOptions.IsDefaultOrEmpty)
 		{
 			var bound = injectedOptions.Select(static o => o.FlatMembers.IsEmpty ? o.StaticFieldName : o.LocalVarName);
@@ -683,9 +661,6 @@ public sealed partial class CliParserGenerator
 			if (p.Kind == ParameterKind.Injected || p.Kind == ParameterKind.OptionsInjected)
 				continue;
 
-			if (p.Special == BoolSpecialKind.Bool || p.Special == BoolSpecialKind.NullableBool)
-				continue;
-
 			// Union params are declared and assembled post-loop; skip here
 			if (p.ScalarKind == CliScalarKind.Union)
 				continue;
@@ -911,10 +886,9 @@ public sealed partial class CliParserGenerator
 	/// </summary>
 	private static bool IsEmittedFlagLike(ParameterKind kind) => kind is ParameterKind.Flag or ParameterKind.OptionsInjected;
 
-	private static void EmitBoolSwitchNames(CodeWriter w, CommandModel cmd, bool suppressNoNameHelper = false)
+	private static void EmitBoolSwitchNames(CodeWriter w, CommandModel cmd)
 	{
 		var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		var noNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var p in cmd.Parameters)
 		{
 			if (!IsEmittedFlagLike(p.Kind) && p.Kind != ParameterKind.Positional)
@@ -922,7 +896,7 @@ public sealed partial class CliParserGenerator
 			if (p.Special is BoolSpecialKind.Bool or BoolSpecialKind.NullableBool)
 				names.Add(p.CliLongName);
 			if (p.Special == BoolSpecialKind.NullableBool)
-				noNames.Add("no-" + p.CliLongName);
+				names.Add("no-" + p.CliLongName);
 			// Union case bool props: flag mode → --{case}-{prop}; argument mode → --{prop}
 			if (p.ScalarKind == CliScalarKind.Union && !p.UnionCases.IsDefaultOrEmpty)
 			{
@@ -934,15 +908,12 @@ public sealed partial class CliParserGenerator
 						var name = UnionCasePropFlagName(p, prop);
 						names.Add(name);
 						if (UnionBoolDefaultsTrue(prop))
-							noNames.Add("no-" + name);
+							names.Add("no-" + name);
 					}
 			}
 		}
 
-		names.UnionWith(noNames);
 		EmitNamePredicate(w, "bool IsBoolSwitchName(string name)", names);
-		if (!suppressNoNameHelper)
-			EmitNamePredicate(w, "bool IsBoolSwitchNoName(string name)", noNames);
 	}
 
 	private static void EmitKnownNonBoolFlagNames(CodeWriter w, CommandModel cmd)
@@ -1026,7 +997,7 @@ public sealed partial class CliParserGenerator
 				continue;
 			// IsRepeatableCollection only applies when multiFlags is available in the emitted context.
 			var isRepeatableCollection = multiFlagsAvailable && p.IsCollection && p.CollectionSeparator is null;
-			shortCases.Add((ch, p.CliLongName, p.Special == BoolSpecialKind.Bool, isRepeatableCollection));
+			shortCases.Add((ch, p.CliLongName, p.Special != BoolSpecialKind.None, isRepeatableCollection));
 		}
 
 		void UnknownShortOption()
@@ -1080,6 +1051,31 @@ public sealed partial class CliParserGenerator
 			w.Line("bool IsShortBoolChar(char c) => false;");
 		else
 			EmitSwitchPredicate(w, "bool IsShortBoolChar(char c)", "c", boolChars);
+	}
+
+	private const string ArghBoolBindingFq = "global::Nullean.Argh.Runtime.ArghBoolBinding";
+
+	/// <summary>A bool's environment variable, as a <c>bool?</c> that is null when it's unset; <see langword="null"/> when it has none.</summary>
+	private static string? BoolFromEnvironmentCall(ParameterModel p, string? environmentPrefix) =>
+		ComputeEffectiveEnvVarName(p, environmentPrefix) is { } envVar
+			? $"{ArghBoolBindingFq}.FromEnvironment({Quote(envVar)}, {BoolLiteral(p.EnvTreatEmptyAsUnset)})"
+			: null;
+
+	/// <summary>
+	/// Binds a <c>bool</c> or <c>bool?</c> flag into <paramref name="target"/>, which already holds its default. The command
+	/// line wins (<c>--name[=value]</c>, or <c>--no-name</c> for a <c>bool?</c>), then <paramref name="fallback"/>, a <c>bool?</c>.
+	/// </summary>
+	private static void EmitBoolFlagBinding(CodeWriter w, ParameterModel p, string target, string? fallback, ParseFailure failure)
+	{
+		var negatable = BoolLiteral(p.Special == BoolSpecialKind.NullableBool);
+		EmitParseError(
+			w,
+			$"!{ArghBoolBindingFq}.TryGetFlag(flags, {Quote(p.CliLongName)}, {negatable}, out var {target}_cli, out var {target}_err)",
+			$"Console.Error.WriteLine({target}_err);",
+			p,
+			failure
+		);
+		w.Line($"{target} = {target}_cli ?? {(fallback is null ? "" : fallback + " ?? ")}{target};");
 	}
 
 	private static void EmitParseAndAssign(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, ParseFailure failure)
@@ -1352,15 +1348,6 @@ public sealed partial class CliParserGenerator
 	)
 	{
 		var type = p.TypeName;
-		if (p.Special != BoolSpecialKind.None)
-		{
-			if (outVarKeyword)
-				w.Line($"var {targetVar} = {rawExpr};");
-			else
-				w.Line($"{targetVar} = {rawExpr}; // fallback");
-			return;
-		}
-
 		if (type == "string")
 		{
 			EmitAssign(w, outVarKeyword, targetVar, outVarKeyword || !p.IsRequired ? rawExpr : rawExpr + "!");
@@ -1382,9 +1369,19 @@ public sealed partial class CliParserGenerator
 			return;
 		}
 
-		if (type == "bool")
+		if (type == "bool" || p.Special != BoolSpecialKind.None)
 		{
-			EmitAssign(w, outVarKeyword, targetVar, $"bool.TryParse({rawExpr}, out var tmpBool) ? tmpBool : true");
+			// A bool argument or collection element: the same spellings as a bool flag's value.
+			var tmp = "__b_" + p.LocalVarName;
+			var name = p.Kind == ParameterKind.Positional ? $"<{p.CliLongName}>" : $"--{p.CliLongName}";
+			EmitParseError(
+				w,
+				$"!global::Nullean.Argh.ArghBool.TryParseBoolish({rawExpr}, out var {tmp})",
+				$"Console.Error.WriteLine({ArghBoolBindingFq}.InvalidValueError({Quote(name)}, {rawExpr}));",
+				p,
+				failure
+			);
+			EmitAssign(w, outVarKeyword, targetVar, tmp);
 			return;
 		}
 
@@ -1462,12 +1459,9 @@ public sealed partial class CliParserGenerator
 				var propVar = UnionCasePropVar(p, c, prop);
 				if (prop.Special == BoolSpecialKind.Bool)
 				{
-					// A bool that defaults to true is switched off with --no-{flag}.
-					w.Line(
-						UnionBoolDefaultsTrue(prop)
-							? $"var {propVar} = !flags.ContainsKey({Quote("no-" + flagName)});"
-							: $"var {propVar} = flags.ContainsKey({Quote(flagName)});"
-					);
+					// Only a bool that defaults to true has a --no-{flag}.
+					w.Line($"bool {propVar} = {BoolLiteral(UnionBoolDefaultsTrue(prop))};");
+					EmitBoolFlagBinding(w, UnionCasePropHelpRow(flagName, prop, ""), propVar, null, failure);
 					continue;
 				}
 
