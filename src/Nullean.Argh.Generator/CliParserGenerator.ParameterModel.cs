@@ -74,6 +74,8 @@ public sealed partial class CliParserGenerator
 		/// detectable static default. The emit uses <c>new T().PropName</c> at runtime for the initial value.
 		/// </summary>
 		bool UsesRuntimeDefault = false,
+		/// <summary>The type whose initializer or constructor sets the default of <see cref="UsesRuntimeDefault"/>.</summary>
+		string? RuntimeDefaultTypeFq = null,
 		/// <summary>The member has the C# <c>required</c> modifier, so a <c>new T()</c> that leaves it out doesn't compile.</summary>
 		bool HasRequiredModifier = false,
 		/// <summary>
@@ -152,6 +154,7 @@ public sealed partial class CliParserGenerator
 			string? defaultLiteral,
 			string description,
 			AsParametersMeta? asParams,
+			DefaultSource? defaultSource = null,
 			char? flagShortOpt = null,
 			ImmutableArray<string> synopsisAliasesFromSummary = default,
 			bool isVariadic = false,
@@ -184,8 +187,8 @@ public sealed partial class CliParserGenerator
 				);
 			var sep = TryGetCollectionSeparatorFromAttribute(attributeHost);
 			// A constructor parameter's only default is null, which its declared type shows already.
-			var (required, usesRuntimeDefault, _) = isSeparateType
-				? ReadDefault(attributeHost, collectionType, BoolSpecialKind.None, null)
+			var (required, usesRuntimeDefault, _) = defaultSource is not null
+				? ReadDefault(defaultSource, collectionType, BoolSpecialKind.None, null)
 				: (ComputeRequired((IParameterSymbol)attributeHost, BoolSpecialKind.None), false, null);
 			var defFq = (collectionType as INamedTypeSymbol)?.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ?? "";
 			var synopsisAliasesResolved = synopsisAliasesFromSummary.IsDefault ? ImmutableArray<string>.Empty : synopsisAliasesFromSummary;
@@ -235,6 +238,7 @@ public sealed partial class CliParserGenerator
 				ElementCustomValueTypeFq: cFq,
 				ElementTypeFq: elementType.ToDisplayString(FullyQualifiedFormatWithNullableRefAnnotations),
 				UsesRuntimeDefault: usesRuntimeDefault,
+				RuntimeDefaultTypeFq: usesRuntimeDefault ? RuntimeDefaultType(defaultSource!) : null,
 				HasRequiredModifier: attributeHost is not IParameterSymbol && IsRequiredMember(attributeHost),
 				FullDeclaredTypeFq: fq,
 				CollectionTargetIsArray: collectionType is IArrayTypeSymbol,
@@ -399,7 +403,7 @@ public sealed partial class CliParserGenerator
 			);
 		}
 
-		public static ParameterModel FromOptionsProperty(IPropertySymbol prop, Compilation? compilation = null, string? defaultValueLiteral = null)
+		public static ParameterModel FromOptionsProperty(IPropertySymbol prop, DefaultSource source, Compilation compilation)
 		{
 			var rawSummary = Documentation.GetSummaryLine(prop, compilation);
 			var doc = ParseOptionsFlagDocumentation(rawSummary);
@@ -420,6 +424,7 @@ public sealed partial class CliParserGenerator
 					defaultLiteral: null,
 					doc.Description,
 					asParams: null,
+					defaultSource: source,
 					flagShortOpt: doc.ShortOpt,
 					synopsisAliasesFromSummary: doc.Aliases,
 					compilation: compilation
@@ -438,7 +443,7 @@ public sealed partial class CliParserGenerator
 				out var parserFq,
 				out var customValFq
 			);
-			var (required, usesRuntimeDefault, defaultLiteral) = ReadDefault(prop, prop.Type, bs, defaultValueLiteral);
+			var (required, usesRuntimeDefault, defaultLiteral) = ReadDefault(source, prop.Type, bs, compilation);
 			var enumDocs = sk == CliScalarKind.Enum ? TryGetEnumDocs(prop.Type, compilation) : default;
 			var enumCliNames = sk == CliScalarKind.Enum ? TryGetEnumCliNames(prop.Type) : default;
 			var validations = ReadValidationConstraints(prop, sk, typeName);
@@ -475,6 +480,7 @@ public sealed partial class CliParserGenerator
 				IsHidden: _propHideHelp,
 				IsHiddenInSchema: _propHideSchema,
 				UsesRuntimeDefault: usesRuntimeDefault,
+				RuntimeDefaultTypeFq: usesRuntimeDefault ? RuntimeDefaultType(source) : null,
 				HasRequiredModifier: IsRequiredMember(prop),
 				IsNullableAnnotated: prop.Type.NullableAnnotation == NullableAnnotation.Annotated ||
 					prop.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T },
@@ -491,7 +497,7 @@ public sealed partial class CliParserGenerator
 			);
 		}
 
-		public static ParameterModel FromOptionsField(IFieldSymbol field, Compilation? compilation = null, string? defaultValueLiteral = null)
+		public static ParameterModel FromOptionsField(IFieldSymbol field, DefaultSource source, Compilation compilation)
 		{
 			var rawSummary = Documentation.GetSummaryLine(field, compilation);
 			var doc = ParseOptionsFlagDocumentation(rawSummary);
@@ -512,6 +518,7 @@ public sealed partial class CliParserGenerator
 					defaultLiteral: null,
 					doc.Description,
 					asParams: null,
+					defaultSource: source,
 					flagShortOpt: doc.ShortOpt,
 					synopsisAliasesFromSummary: doc.Aliases,
 					compilation: compilation
@@ -530,7 +537,7 @@ public sealed partial class CliParserGenerator
 				out var parserFq,
 				out var customValFq
 			);
-			var (required, usesRuntimeDefault, defaultLiteral) = ReadDefault(field, field.Type, bs, defaultValueLiteral);
+			var (required, usesRuntimeDefault, defaultLiteral) = ReadDefault(source, field.Type, bs, compilation);
 			var enumCliNames = sk == CliScalarKind.Enum ? TryGetEnumCliNames(field.Type) : default;
 			var validations = ReadValidationConstraints(field, sk, typeName);
 			var defLit = QualifyOptionsEnumDefaultLiteral(defaultLiteral, sk, enumFq, enumMembers);
@@ -562,6 +569,7 @@ public sealed partial class CliParserGenerator
 				IsHidden: _fieldHideHelp,
 				IsHiddenInSchema: _fieldHideSchema,
 				UsesRuntimeDefault: usesRuntimeDefault,
+				RuntimeDefaultTypeFq: usesRuntimeDefault ? RuntimeDefaultType(source) : null,
 				HasRequiredModifier: IsRequiredMember(field),
 				IsNullableAnnotated: field.Type.NullableAnnotation == NullableAnnotation.Annotated ||
 					field.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T },
@@ -726,6 +734,7 @@ public sealed partial class CliParserGenerator
 			string methodParamName,
 			string typeFq,
 			IPropertySymbol prop,
+			DefaultSource source,
 			string namePrefix,
 			int memberOrder,
 			Compilation? compilation,
@@ -789,6 +798,7 @@ public sealed partial class CliParserGenerator
 					defaultLiteral: null,
 					doc.Description,
 					meta,
+					source,
 					flagShortOpt: doc.ShortOpt,
 					synopsisAliasesFromSummary: doc.Aliases,
 					isVariadic: isVariadicProp,
@@ -813,8 +823,7 @@ public sealed partial class CliParserGenerator
 			if (reportAcc is not null)
 				ReportFilesystemPathAttributeIssues(prop, sk, prop.Name, reportAcc, prop.Locations.FirstOrDefault() ?? reportFallbackLocation);
 
-			var defaultValueLiteral = compilation is not null ? TryGetOptionsPropertyDefaultLiteral(prop, compilation) : null;
-			var (required, usesRuntimeDefault, defaultLiteral) = ReadDefault(prop, prop.Type, bs, defaultValueLiteral);
+			var (required, usesRuntimeDefault, defaultLiteral) = ReadDefault(source, prop.Type, bs, compilation);
 			var defLit = QualifyOptionsEnumDefaultLiteral(defaultLiteral, sk, enumFq, enumMembers);
 			var enumCliNames = sk == CliScalarKind.Enum ? TryGetEnumCliNames(prop.Type) : default;
 			var validations = ReadValidationConstraints(prop, sk, typeName);
@@ -850,6 +859,7 @@ public sealed partial class CliParserGenerator
 				Validations: validations,
 				ParserValueTypeFq: ParserValueType(prop, prop.Type),
 				UsesRuntimeDefault: usesRuntimeDefault,
+				RuntimeDefaultTypeFq: usesRuntimeDefault ? RuntimeDefaultType(source) : null,
 				HasRequiredModifier: IsRequiredMember(prop),
 				IsNullableAnnotated: prop.Type.NullableAnnotation == NullableAnnotation.Annotated ||
 					prop.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T },
@@ -869,35 +879,48 @@ public sealed partial class CliParserGenerator
 		private static bool IsRequiredMember(ISymbol member) => member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true };
 
 		/// <summary>
-		/// Whether a property or field must be given, and its default otherwise: <paramref name="literal"/> when the initializer
-		/// has one, else the value it has in a new instance (<see cref="UsesRuntimeDefault"/>).
+		/// Whether a property or field must be given, and its default otherwise: a literal when the initializer has one and no constructor
+		/// changes it, else the value it has in a new instance (<see cref="UsesRuntimeDefault"/>).
 		/// </summary>
-		private static (bool Required, bool RuntimeDefault, string? Literal) ReadDefault(ISymbol member, ITypeSymbol type, BoolSpecialKind bs, string? literal)
+		private static (bool Required, bool RuntimeDefault, string? Literal) ReadDefault(
+			DefaultSource source,
+			ITypeSymbol type,
+			BoolSpecialKind bs,
+			Compilation? compilation
+		)
 		{
-			if (literal is not null)
+			var member = source.Member;
+			var setByConstructor = IsSetByConstructor(source);
+			if (
+				compilation is not null && (!setByConstructor || IsRequiredMember(member)) && TryGetInitializerLiteral(member, type, compilation) is { } literal
+			)
 				return (false, false, literal);
 
 			// The constructor's parameter decides, whatever the member's initializer makes of it.
-			var parameter = ConstructorParameterOf(member);
+			var parameter = ConstructorParameterOf(source);
 			if (parameter is { HasExplicitDefaultValue: true })
 				return (false, false, TryGetDefaultLiteral(parameter, bs));
 
 			// The initializer of a type in another assembly isn't readable. That of a required member can't be had from an
 			// instance, which needs a value for it.
-			var runtimeDefault = parameter is null && !IsRequiredMember(member) && (member.DeclaringSyntaxReferences.IsEmpty || HasInitializer(member, type));
+			var runtimeDefault = parameter is null && !IsRequiredMember(member) &&
+				(setByConstructor || member.DeclaringSyntaxReferences.IsEmpty || HasInitializer(member, type));
 			return (!runtimeDefault && ComputeRequiredForOptionsType(type, bs), runtimeDefault, null);
 		}
 
-		/// <summary>The constructor parameter that sets a member of a type without a parameterless constructor.</summary>
-		private static IParameterSymbol? ConstructorParameterOf(ISymbol member) =>
-			member.ContainingType.InstanceConstructors.Any(IsPublicParameterless)
+		private static string RuntimeDefaultType(DefaultSource source) =>
+			(IsSetByConstructor(source) ? source.BoundType : source.Member.ContainingType).ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+		/// <summary>The constructor parameter that sets a member, when the bound type has no parameterless constructor.</summary>
+		private static IParameterSymbol? ConstructorParameterOf(DefaultSource source) =>
+			source.BoundType.InstanceConstructors.Any(IsPublicParameterless)
 				? null
-				: member
-					.ContainingType
+				: source
+					.BoundType
 					.InstanceConstructors
 					.Where(static c => c.DeclaredAccessibility == Accessibility.Public)
 					.SelectMany(static c => c.Parameters)
-					.FirstOrDefault(p => string.Equals(p.Name, member.Name, StringComparison.OrdinalIgnoreCase));
+					.FirstOrDefault(p => string.Equals(p.Name, source.Member.Name, StringComparison.OrdinalIgnoreCase));
 
 		private static bool ComputeRequiredForOptionsType(ITypeSymbol type, BoolSpecialKind bs)
 		{

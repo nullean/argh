@@ -301,18 +301,20 @@ public sealed partial class CliParserGenerator
 		return null;
 	}
 
+	private static ExpressionSyntax? TryGetInitializerValueSyntax(ISymbol member) => member switch
+	{
+		IPropertySymbol property => TryGetPropertyInitializerValueSyntax(property),
+		IFieldSymbol field => TryGetFieldInitializerValueSyntax(field),
+		_ => null
+	};
+
 	/// <summary>
 	/// Whether a member of this compilation has an initializer that is a default. The <c>null!</c> or <c>default!</c> that only
 	/// silences the compiler on a non-nullable reference isn't.
 	/// </summary>
 	private static bool HasInitializer(ISymbol member, ITypeSymbol type)
 	{
-		var value = member switch
-		{
-			IPropertySymbol property => TryGetPropertyInitializerValueSyntax(property),
-			IFieldSymbol field => TryGetFieldInitializerValueSyntax(field),
-			_ => null
-		};
+		var value = TryGetInitializerValueSyntax(member);
 		while (value is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } or ParenthesizedExpressionSyntax)
 			value = value is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)value).Expression;
 		return value is not null &&
@@ -374,8 +376,14 @@ public sealed partial class CliParserGenerator
 	private static string? TryFormatInitializerOperation(IOperation? op, INamedTypeSymbol? enumTypeHint = null, ITypeSymbol? targetType = null)
 	{
 		// The compiler folds `= -1.5`, `= 60 * 60` and `= double.NaN`; the literal takes the member's type (`= 5` on a long is 5L)
-		if (op?.ConstantValue is { HasValue: true, Value: { } folded } && ConvertNumeric(folded, UnwrapNullable(targetType)) is { } number)
-			return FormatNumericLiteral(number);
+		if (op?.ConstantValue is { HasValue: true, Value: { } folded })
+		{
+			if (ConvertNumeric(folded, UnwrapNullable(targetType)) is { } number)
+				return FormatNumericLiteral(number);
+			// The value of a named constant: its name may be private.
+			if (FormatTextLiteral(folded) is { } text)
+				return text;
+		}
 
 		while (op is IConversionOperation conv)
 			op = conv.Operand;
@@ -384,8 +392,17 @@ public sealed partial class CliParserGenerator
 
 		switch (op)
 		{
-			case IFieldReferenceOperation { Field: var ef } when ef.IsStatic && (ef.HasConstantValue || ef.ContainingType?.TypeKind == TypeKind.Enum):
+			case IFieldReferenceOperation { Field: { ContainingType.TypeKind: TypeKind.Enum } ef }:
 				return ef.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+			case IFieldReferenceOperation { Field: { HasConstantValue: true, Type: { TypeKind: TypeKind.Enum } constantType } constant }:
+				return constantType
+					.GetMembers()
+					.OfType<IFieldSymbol>()
+					.FirstOrDefault(m => m.HasConstantValue && Equals(m.ConstantValue, constant.ConstantValue))?.ToDisplayString(
+					SymbolDisplayFormat.FullyQualifiedFormat
+				);
+			case IFieldReferenceOperation { Field: { HasConstantValue: true } constant }:
+				return FormatNumericLiteral(constant.ConstantValue);
 			case ILiteralOperation lit when lit.ConstantValue.HasValue && lit.ConstantValue.Value is { } v:
 				{
 					var enm = lit.Type is INamedTypeSymbol litEnum && litEnum.TypeKind == TypeKind.Enum
@@ -404,18 +421,19 @@ public sealed partial class CliParserGenerator
 						return null;
 					}
 
-					return v switch
-					{
-						string s => SymbolDisplay.FormatPrimitive(s, quoteStrings: true, useHexadecimalNumbers: false),
-						char ch => SymbolDisplay.FormatPrimitive(ch, quoteStrings: true, useHexadecimalNumbers: false),
-						bool b => b ? "true" : "false",
-						_ => FormatNumericLiteral(v) ?? "default"
-					};
+					return FormatTextLiteral(v) ?? FormatNumericLiteral(v) ?? "default";
 				}
 			default:
 				return null;
 		}
 	}
+
+	private static string? FormatTextLiteral(object value) => value switch
+	{
+		string or char => SymbolDisplay.FormatPrimitive(value, quoteStrings: true, useHexadecimalNumbers: false),
+		bool b => BoolLiteral(b),
+		_ => null
+	};
 
 	/// <summary>
 	/// Resolves a <see cref="SemanticModel"/> for <paramref name="tree"/> even when it does not belong to
@@ -462,33 +480,83 @@ public sealed partial class CliParserGenerator
 		return null;
 	}
 
-	private static string? TryGetOptionsPropertyDefaultLiteral(IPropertySymbol prop, Compilation compilation) =>
-		TryGetPropertyInitializerValueSyntax(prop) is { } expr ? TryFormatOptionsInitializerExpression(compilation, expr, prop.Type) : null;
+	private static string? TryGetInitializerLiteral(ISymbol member, ITypeSymbol type, Compilation compilation) =>
+		TryGetInitializerValueSyntax(member) is { } expr ? TryFormatOptionsInitializerExpression(compilation, expr, type) : null;
 
-	private static string? TryGetOptionsFieldDefaultLiteral(IFieldSymbol field, Compilation compilation) =>
-		TryGetFieldInitializerValueSyntax(field) is { } expr ? TryFormatOptionsInitializerExpression(compilation, expr, field.Type) : null;
+	/// <summary>
+	/// Where the default of a member of <paramref name="BoundType"/> comes from: <paramref name="Member"/>, which for an overridden
+	/// property is the last override.
+	/// </summary>
+	private sealed record DefaultSource(ISymbol Member, INamedTypeSymbol BoundType);
+
+	/// <summary>
+	/// The members of a type and its base types, those of the base first. One that a derived type overrides keeps its place, attributes
+	/// and docs, but takes the default of the override. One that is hidden with <c>new</c> is replaced.
+	/// </summary>
+	private static List<(ISymbol Member, DefaultSource Default)> MembersBaseFirst(INamedTypeSymbol type, Func<ISymbol, bool> isBindable, StringComparer names)
+	{
+		var chain = new Stack<INamedTypeSymbol>();
+		for (var t = type; t is not null && t.SpecialType != SpecialType.System_Object; t = t.BaseType)
+			chain.Push(t);
+
+		var members = new List<(ISymbol Member, DefaultSource Default)>();
+		foreach (var member in chain.SelectMany(static t => t.GetMembers()).Where(isBindable))
+		{
+			var source = new DefaultSource(member, type);
+			var i = members.FindIndex(m => names.Equals(m.Member.Name, member.Name));
+			if (i < 0)
+				members.Add((member, source));
+			else if (member.IsOverride)
+				members[i] = (members[i].Member, source);
+			else if (!SymbolEqualityComparer.Default.Equals(members[i].Member.ContainingType, member.ContainingType))
+				members[i] = (member, source);
+		}
+		return members;
+	}
+
+	private static bool IsBindableOption(ISymbol member) =>
+		member is { DeclaredAccessibility: Accessibility.Public, IsStatic: false } and (IFieldSymbol or IPropertySymbol
+		{
+			IsIndexer: false,
+			GetMethod: not null,
+			SetMethod: not null
+		});
+
+	private static ParameterModel FromOption(ISymbol member, DefaultSource source, Compilation compilation) =>
+		member is IPropertySymbol property
+			? ParameterModel.FromOptionsProperty(property, source, compilation)
+			: ParameterModel.FromOptionsField((IFieldSymbol)member, source, compilation);
+
+	/// <summary>
+	/// Whether a constructor of the type, or of a base type, may give a member another value than its initializer does. Goes by syntax, as
+	/// a false alarm only means that the default is read at run time.
+	/// </summary>
+	private static bool IsSetByConstructor(DefaultSource source)
+	{
+		for (var type = source.BoundType; type is not null; type = type.BaseType)
+			foreach (var constructor in type.InstanceConstructors)
+				if (
+					constructor.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is ConstructorDeclarationSyntax syntax &&
+					!(constructor.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, type)) && ConstructorEffects.Of(
+						syntax
+					).Overlaps([source.Member.Name, ConstructorEffects.Any])
+				)
+					return true;
+
+		// A derived record gives the positional members of its base in `: Base(5)`.
+		return !SymbolEqualityComparer.Default.Equals(source.Member.ContainingType, source.BoundType) && source
+			.Member
+			.DeclaringSyntaxReferences
+			.FirstOrDefault()?.GetSyntax() is ParameterSyntax;
+	}
 
 	private static OptionsTypeModel? BuildOptionsTypeModel(INamedTypeSymbol type, Compilation compilation)
 	{
-		var members = ImmutableArray.CreateBuilder<ParameterModel>();
-		foreach (var member in type.GetMembers())
-		{
-			switch (member)
-			{
-				case IPropertySymbol prop when prop.DeclaredAccessibility == Accessibility.Public && !prop.IsStatic:
-					{
-						if (prop.IsIndexer)
-							continue;
-						if (prop.GetMethod is null || prop.SetMethod is null)
-							continue;
-						members.Add(ParameterModel.FromOptionsProperty(prop, compilation, TryGetOptionsPropertyDefaultLiteral(prop, compilation)));
-						break;
-					}
-				case IFieldSymbol field when field.DeclaredAccessibility == Accessibility.Public && !field.IsStatic:
-					members.Add(ParameterModel.FromOptionsField(field, compilation, TryGetOptionsFieldDefaultLiteral(field, compilation)));
-					break;
-			}
-		}
+		var members = type
+			.GetMembers()
+			.Where(IsBindableOption)
+			.Select(member => FromOption(member, new DefaultSource(member, type), compilation))
+			.ToImmutableArray();
 
 		var typeFq = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 		var typeMetaName = GetMetadataNameStatic(type);
@@ -498,7 +566,7 @@ public sealed partial class CliParserGenerator
 		var isPublic = type.DeclaredAccessibility == Accessibility.Public;
 		var isGeneric = type.TypeParameters.Length > 0;
 
-		if (members.Count == 0)
+		if (members.IsEmpty)
 			return new OptionsTypeModel(
 				typeFq,
 				typeMetaName,
@@ -510,50 +578,11 @@ public sealed partial class CliParserGenerator
 				isGeneric
 			);
 
-		return new OptionsTypeModel(typeFq, typeMetaName, baseNames, members.ToImmutable(), flattenedMembers, bestCtorParamOrder, isPublic, isGeneric);
+		return new OptionsTypeModel(typeFq, typeMetaName, baseNames, members, flattenedMembers, bestCtorParamOrder, isPublic, isGeneric);
 	}
 
-	private static ImmutableArray<ParameterModel> BuildFlattenedOptionsMembers(INamedTypeSymbol type, Compilation compilation)
-	{
-		var chain = new List<INamedTypeSymbol>();
-		for (var t = type; t is not null && t.SpecialType != SpecialType.System_Object; t = t.BaseType)
-			chain.Add(t);
-
-		var members = ImmutableArray.CreateBuilder<ParameterModel>();
-		var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		for (var i = chain.Count - 1; i >= 0; i--)
-		{
-			var tt = chain[i];
-			foreach (var member in tt.GetMembers())
-			{
-				switch (member)
-				{
-					case IPropertySymbol prop when prop.DeclaredAccessibility == Accessibility.Public && !prop.IsStatic:
-						{
-							if (prop.IsIndexer)
-								continue;
-							if (prop.GetMethod is null || prop.SetMethod is null)
-								continue;
-							if (!seen.Add(prop.Name))
-								continue;
-
-							members.Add(ParameterModel.FromOptionsProperty(prop, compilation, TryGetOptionsPropertyDefaultLiteral(prop, compilation)));
-							break;
-						}
-					case IFieldSymbol field when field.DeclaredAccessibility == Accessibility.Public && !field.IsStatic:
-						{
-							if (!seen.Add(field.Name))
-								continue;
-
-							members.Add(ParameterModel.FromOptionsField(field, compilation, TryGetOptionsFieldDefaultLiteral(field, compilation)));
-							break;
-						}
-				}
-			}
-		}
-
-		return members.ToImmutable();
-	}
+	private static ImmutableArray<ParameterModel> BuildFlattenedOptionsMembers(INamedTypeSymbol type, Compilation compilation) =>
+		MembersBaseFirst(type, IsBindableOption, StringComparer.OrdinalIgnoreCase).Select(m => FromOption(m.Member, m.Default, compilation)).ToImmutableArray();
 
 	/// <summary>Pre-computes the parameter name order for the best public non-empty constructor (for symbol-free emit).</summary>
 	private static ImmutableArray<string>? ComputeBestCtorParamOrder(INamedTypeSymbol type, ImmutableArray<ParameterModel> members)

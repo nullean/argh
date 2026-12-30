@@ -334,6 +334,10 @@ public sealed partial class CliParserGenerator
 			EmitSwitchPredicate(w, "bool IsMultiFlag(string name)", "name", names);
 	}
 
+	/// <summary>Whether two members of the same name, in options types of which one inherits the other, have the same type and default.</summary>
+	private static bool BindsAlike(ParameterModel a, ParameterModel b) =>
+		a.TypeName == b.TypeName && a.ScalarKind == b.ScalarKind && a.EnumTypeFq == b.EnumTypeFq && a.CustomValueTypeFq == b.CustomValueTypeFq && a.FullDeclaredTypeFq == b.FullDeclaredTypeFq && a.IsRequired == b.IsRequired && a.DefaultValueLiteral == b.DefaultValueLiteral && a.RuntimeDefaultTypeFq == b.RuntimeDefaultTypeFq;
+
 	/// <summary>
 	/// Binds the options types in scope, each member like a flag of the command: <c>flags</c> also has the options given
 	/// before the command.
@@ -348,18 +352,24 @@ public sealed partial class CliParserGenerator
 		if (chain.IsDefaultOrEmpty)
 			return;
 
-		// Inherited members appear in several types of the chain, but bind once.
-		var bound = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		foreach (var (typeFq, _, _, localVar, flatMembers, bestCtorParamOrder) in chain)
+		// Inherited members appear in several types of the chain, but bind once, unless a type changes the default or the type.
+		var bound = new Dictionary<string, ParameterModel>(StringComparer.OrdinalIgnoreCase);
+		foreach (var (typeFq, _, _, localVar, chainMembers, bestCtorParamOrder) in chain)
 		{
+			var flatMembers = chainMembers.Select(
+				m => bound.TryGetValue(m.LocalVarName, out var outer) && !BindsAlike(m, outer)
+					? m with { LocalVarName = $"{m.LocalVarName}_{DtoMethodSuffix(typeFq)}" }
+					: m
+			).ToImmutableArray();
 			// A default that isn't a literal, or is in another assembly, comes from an instance. Its members bind last, as the
 			// instance takes values of the others.
 			var defaults = "__defaults_" + DtoMethodSuffix(typeFq);
 			var hasDefaults = false;
 			foreach (var member in flatMembers.OrderBy(static m => m.UsesRuntimeDefault))
 			{
-				if (!bound.Add(member.LocalVarName))
+				if (bound.ContainsKey(member.LocalVarName))
 					continue;
+				bound.Add(member.LocalVarName, member);
 				if (member.UsesRuntimeDefault && !hasDefaults)
 				{
 					w.Line($"var {defaults} = {DefaultInstance(typeFq, flatMembers, bestCtorParamOrder, "__ropt_")};");

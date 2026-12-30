@@ -635,7 +635,7 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
-	/// <summary>Flags in each of <paramref name="namespaceOptions"/>, outermost first, that neither the globals nor an outer namespace already show.</summary>
+	/// <summary>Flags in each of <paramref name="namespaceOptions"/>, outermost first, that neither the globals nor an outer namespace already show with the same default.</summary>
 	private static List<(string Segment, List<ParameterModel> Rows)> BuildNamespaceOptionSections(
 		IEnumerable<NamespaceOptions> namespaceOptions,
 		List<ParameterModel> globalFlagMembers
@@ -644,10 +644,15 @@ public sealed partial class CliParserGenerator
 		var sections = new List<(string Segment, List<ParameterModel> Rows)>();
 		var suppressedForNamespaceDisplay = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		AddCliKeys(globalFlagMembers, suppressedForNamespaceDisplay);
+		var outer = globalFlagMembers.ToList();
 		foreach ((var optionsPath, var gom) in namespaceOptions)
 		{
 			var allInNamespace = EnumerateFlagMembers(gom).ToList();
-			var rows = allInNamespace.Where(p => !suppressedForNamespaceDisplay.Contains(p.CliLongName)).ToList();
+			var rows = allInNamespace.Where(
+				p => !suppressedForNamespaceDisplay.Contains(p.CliLongName) || outer.LastOrDefault(o => o.LocalVarName == p.LocalVarName) is { } o &&
+					!BindsAlike(o, p)
+			).ToList();
+			outer.AddRange(rows);
 			AddCliKeys(allInNamespace, suppressedForNamespaceDisplay);
 			if (rows.Count > 0)
 				sections.Add((optionsPath[optionsPath.Length - 1], rows));

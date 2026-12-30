@@ -6,7 +6,7 @@ namespace Nullean.Argh;
 
 /// <summary>
 /// Treats two compilations as equal when they differ only in code that cannot change the CLI: the bodies of methods and
-/// accessors that register nothing, ordinary comments and whitespace. As the comparer of the pipeline's compilation input
+/// accessors that register nothing, ordinary comments and whitespace. Of a constructor's body, what it sets does count. As the comparer of the pipeline's compilation input
 /// it stops the pipeline before any semantic analysis when someone types in the body of a handler.
 /// </summary>
 /// <remarks>
@@ -95,7 +95,11 @@ internal sealed class DeclarationComparer(Func<SyntaxNode, bool> isRegistration)
 				continue;
 			}
 			if (IsBodyWithoutRegistrations(old.AsNode()!) && IsBodyWithoutRegistrations(current.AsNode()!))
-				continue;
+			{
+				if (SameEffects(old.Parent, current.Parent))
+					continue;
+				return false;
+			}
 
 			var (oldChildren, children) = (old.ChildNodesAndTokens(), current.ChildNodesAndTokens());
 			if (oldChildren.Count != children.Count)
@@ -114,6 +118,12 @@ internal sealed class DeclarationComparer(Func<SyntaxNode, bool> isRegistration)
 		node is BlockSyntax or ArrowExpressionClauseSyntax &&
 			node.Parent is BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax or AccessorDeclarationSyntax or LocalFunctionStatementSyntax &&
 			!node.ContainsDirectives && !node.DescendantNodes().Any(isRegistration);
+
+	/// <summary>Whether two bodies, when they are those of a constructor, set the same members.</summary>
+	private static bool SameEffects(SyntaxNode? before, SyntaxNode? after) =>
+		before is not ConstructorDeclarationSyntax old || after is not ConstructorDeclarationSyntax current || ConstructorEffects.Of(old).SetEquals(
+			ConstructorEffects.Of(current)
+		);
 
 	/// <summary>Compares doc comments and directives, the only trivia that matters outside a body.</summary>
 	private static bool SameTrivia(SyntaxToken before, SyntaxToken after)

@@ -218,7 +218,7 @@ public sealed partial class CliParserGenerator
 		var owner = methodParam.Name;
 		var typeFq = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 		var primary = TryGetPrimaryConstructor(type);
-		var ctorNames = new HashSet<string>(StringComparer.Ordinal);
+		var ctorNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		var list = new List<ParameterModel>();
 		var order = 0;
 		if (primary is not null)
@@ -229,33 +229,31 @@ public sealed partial class CliParserGenerator
 				list.Add(ParameterModel.FromAsParametersCtorParameter(owner, typeFq, type, cp, pfx, order++, compilation, parseOptions, acc, location));
 			}
 		}
-		var chain = new List<INamedTypeSymbol>();
-		for (var t = type; t is not null && t.SpecialType != SpecialType.System_Object; t = t.BaseType)
-			chain.Add(t);
-		var seenPropNames = new HashSet<string>(StringComparer.Ordinal);
-		for (var i = chain.Count - 1; i >= 0; i--)
+		foreach (var (member, source) in MembersBaseFirst(type, m => IsBindableMember(m) && !ctorNames.Contains(m.Name), StringComparer.Ordinal))
 		{
-			var tt = chain[i];
-			foreach (var member in tt.GetMembers())
-			{
-				if (member is not IPropertySymbol prop)
-					continue;
-				if (prop.DeclaredAccessibility != Accessibility.Public || prop.IsStatic || prop.IsIndexer)
-					continue;
-				if (!IsSettableForAsParameters(prop))
-					continue;
-				if (ctorNames.Contains(prop.Name))
-					continue;
-				if (!seenPropNames.Add(prop.Name))
-					continue;
-				list.Add(
-					ParameterModel.FromAsParametersInitProperty(methodParamName: owner, typeFq, prop, pfx, order++, compilation, parseOptions, acc, location)
-				);
-			}
+			list.Add(
+				ParameterModel.FromAsParametersInitProperty(
+					methodParamName: owner,
+					typeFq,
+					(IPropertySymbol)member,
+					source,
+					pfx,
+					order++,
+					compilation,
+					parseOptions,
+					acc,
+					location
+				)
+			);
 		}
 		if (list.Count == 0)
 			acc.Add(AsParametersEmptyType, location, type.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat));
 		return list.ToImmutableArray();
+
+		static bool IsBindableMember(ISymbol member) =>
+			member is IPropertySymbol { DeclaredAccessibility: Accessibility.Public, IsStatic: false, IsIndexer: false } property && IsSettableForAsParameters(
+				property
+			);
 	}
 
 	private static string? TryGetStringLiteral(ExpressionSyntax expr) => expr switch
