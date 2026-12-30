@@ -294,6 +294,7 @@ public sealed partial class CliParserGenerator
 				);
 
 			var kind = isArg ? ParameterKind.Positional : ParameterKind.Flag;
+			ReportEnvironmentOnlyIssues(p, p.Type, reportAcc, reportFallbackLocation);
 			var bs = ClassifyBool(p.Type);
 			if (TryUnwrapCollectionType(p.Type, out var elemType) && bs == BoolSpecialKind.None && TryParserTypeFqFromSymbol(p) is null)
 			{
@@ -368,7 +369,7 @@ public sealed partial class CliParserGenerator
 				p.Name,
 				SafeLocalName(p.Name),
 				Naming.ToCliLongName(p.Name),
-				kind,
+				EnvironmentOnlyOr(kind, p, sk),
 				bs,
 				sk,
 				typeName,
@@ -463,7 +464,7 @@ public sealed partial class CliParserGenerator
 				prop.Name,
 				SafeLocalName(prop.Name),
 				effectiveLongNameProp,
-				ParameterKind.Flag,
+				EnvironmentOnlyOr(ParameterKind.Flag, prop, sk),
 				bs,
 				sk,
 				typeName,
@@ -619,6 +620,7 @@ public sealed partial class CliParserGenerator
 
 			var isArg = HasArgumentAttribute(cp);
 			var kind = isArg ? ParameterKind.Positional : ParameterKind.Flag;
+			ReportEnvironmentOnlyIssues(cp, cp.Type, reportAcc, reportFallbackLocation);
 			var bs = ClassifyBool(cp.Type);
 			var cli = namePrefix + Naming.ToCliLongName(cp.Name);
 			var local = SafeLocalName(methodParamName + "__" + cp.Name);
@@ -689,7 +691,7 @@ public sealed partial class CliParserGenerator
 				cp.Name,
 				local,
 				cli,
-				kind,
+				EnvironmentOnlyOr(kind, cp, sk),
 				bs,
 				sk,
 				typeName,
@@ -766,6 +768,7 @@ public sealed partial class CliParserGenerator
 
 			var isArg = HasArgumentAttribute(prop);
 			var kind = isArg ? ParameterKind.Positional : ParameterKind.Flag;
+			ReportEnvironmentOnlyIssues(prop, prop.Type, reportAcc, reportFallbackLocation);
 			var bs = ClassifyBool(prop.Type);
 			var local = SafeLocalName(methodParamName + "__" + prop.Name);
 			var rawSummary = Documentation.GetPropertySummaryLine(prop, compilation, TryExtractFullDocumentationFromPropertyTrivia(prop));
@@ -827,7 +830,7 @@ public sealed partial class CliParserGenerator
 				prop.Name,
 				local,
 				cli,
-				kind,
+				EnvironmentOnlyOr(kind, prop, sk),
 				bs,
 				sk,
 				typeName,
@@ -1130,6 +1133,18 @@ public sealed partial class CliParserGenerator
 		}
 
 		// ── Union helpers ────────────────────────────────────────────────────────
+
+		/// <summary>Why <c>[Env(Only = true)]</c> can't bind this parameter, or <see langword="null"/> when it can.</summary>
+		internal static string? EnvironmentOnlyConflict(ISymbol symbol, ITypeSymbol type)
+		{
+			if (symbol is IParameterSymbol p && HasArgumentAttribute(p) || symbol is IPropertySymbol prop && HasArgumentAttribute(prop))
+				return "an [Argument] is given on the command line";
+			if (TryParserTypeFqFromSymbol(symbol) is not null)
+				return null;
+			if (TryUnwrapCollectionType(type, out _) && ClassifyBool(type) == BoolSpecialKind.None)
+				return "an environment variable holds one value, not a collection";
+			return type is INamedTypeSymbol named && IsUnionSymbol(named) ? "a union is chosen on the command line" : null;
+		}
 
 		/// <summary>True when <paramref name="t"/> is a C# 15 union type (implements IUnion, has [Union] attribute, or matches structural pattern).</summary>
 		internal static bool IsUnionSymbol(INamedTypeSymbol t)

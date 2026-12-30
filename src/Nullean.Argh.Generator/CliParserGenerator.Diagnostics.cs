@@ -367,6 +367,24 @@ public sealed partial class CliParserGenerator
 		isEnabledByDefault: true
 	);
 
+	private static readonly DiagnosticDescriptor EnvironmentOnlyNotSupported = new(
+		"AGH0048",
+		"[Env(Only = true)] can't bind this parameter",
+		"[Env(Only = true)] can't bind '{0}': {1}",
+		"Argh",
+		DiagnosticSeverity.Error,
+		isEnabledByDefault: true
+	);
+
+	private static readonly DiagnosticDescriptor EnvironmentOnlyWithoutName = new(
+		"AGH0049",
+		"[Env(Only = true)] needs a variable name",
+		"[Env(Only = true)] on '{0}' needs the name of an environment variable",
+		"Argh",
+		DiagnosticSeverity.Error,
+		isEnabledByDefault: true
+	);
+
 	private sealed class DiagnosticAccumulator
 	{
 		private List<PendingDiagnostic>? _diagnostics;
@@ -451,6 +469,8 @@ public sealed partial class CliParserGenerator
 		"AGH0045" => ObsoleteApiInGeneratedCode,
 		"AGH0046" => ObsoleteApiErrorInGeneratedCode,
 		"AGH0047" => InvalidRangeBounds,
+		"AGH0048" => EnvironmentOnlyNotSupported,
+		"AGH0049" => EnvironmentOnlyWithoutName,
 		_ => throw new ArgumentException($"Unknown diagnostic id: {id}")
 	};
 

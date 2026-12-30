@@ -44,6 +44,14 @@ internal static class CliHostRunner
 	/// <summary>Runs <see cref="CliHostPaths.PowerShellHostDllFileName"/>.</summary>
 	internal static ProcessCaptureResult RunPowerShellHost(params string[] cliArgs) => RunHost(CliHostPaths.PowerShellHostDllFileName, null, cliArgs);
 
+	/// <summary>Runs <see cref="CliHostPaths.EnvironmentHostDllFileName"/>.</summary>
+	internal static ProcessCaptureResult RunEnvironmentHost(IReadOnlyDictionary<string, string>? environment, params string[] cliArgs) =>
+		RunHost(
+			CliHostPaths.EnvironmentHostDllFileName,
+			new Dictionary<string, string>(environment ?? new Dictionary<string, string>()) { ["NO_COLOR"] = "1" },
+			cliArgs
+		);
+
 	/// <summary>Runs a host next to the tests, or at a full path. A <c>.exe</c> (a .NET Framework host) runs directly.</summary>
 	internal static ProcessCaptureResult RunHost(string dllFileName, IReadOnlyDictionary<string, string>? environment, string[] cliArgs)
 	{

@@ -86,7 +86,7 @@ A variadic positional takes every remaining token. Use a [`Glob[]`](globs.md) to
 | `[ArgumentParser(typeof(P))]` | parameter, property | parse with `IArgumentParser<T>`; also valid on a whole collection |
 | `[AsParameters("prefix")]` | parameter | expand a record or class into flags, with an optional prefix |
 | `[CollectionSyntax(Separator = ",")]` | parameter, property | one separated value instead of a repeated flag |
-| `[Env("VAR")]` | parameter, property | fall back to an environment variable; empty counts as unset by default |
+| `[Env("VAR")]` | parameter, property | fall back to an environment variable; empty counts as unset by default. `Only = true` [leaves out the flag](flags.md#options-read-only-from-the-environment) |
 | `[EnumValue("x")]` | enum member | the CLI spelling of the member |
 | `[Hidden]` | command, parameter, property, class | leave out of help; the schema too when `Schema = true` |
 

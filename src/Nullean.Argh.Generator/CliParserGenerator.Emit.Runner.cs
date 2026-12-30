@@ -153,7 +153,7 @@ public sealed partial class CliParserGenerator
 			EmitShortFlagMethods(w, cmd, multiFlagsAvailable: anyRepeatedCollection, parseFailureRunHint: emitDtoTryParse ? null : parseFailureRunHint);
 			EmitKnownNonBoolFlagNames(w, cmd);
 			if (!emitDtoTryParse)
-				EmitCommandRunnerFuzzyFailHelper(w, cmd, flagHelpStdErrMethodName, parseFailureRunHint);
+				EmitCommandRunnerFuzzyFailHelper(w, cmd, injectedOptions, flagHelpStdErrMethodName, parseFailureRunHint);
 			using (w.For("var i = 0; i < args.Length;"))
 			{
 				w.Line("var a = args[i];");
@@ -317,6 +317,12 @@ public sealed partial class CliParserGenerator
 			{
 				if (p.Kind is ParameterKind.Injected or ParameterKind.OptionsInjected or ParameterKind.Positional)
 					continue;
+
+				if (p.Kind == ParameterKind.EnvironmentOnly)
+				{
+					EmitEnvironmentOnlyBinding(w, p, p.LocalVarName, failure);
+					continue;
+				}
 
 				if (p.Special != BoolSpecialKind.None)
 				{
@@ -566,12 +572,12 @@ public sealed partial class CliParserGenerator
 	}
 
 	/// <summary>The bound option objects a handler receives: [AsParameters] objects and injected options, each with its local variable and member-to-flag pairs.</summary>
-	private static List<(string Name, string VarName, List<(string Member, string Flag)> Flags)> EnumerateBoundObjects(
+	private static List<(string Name, string VarName, List<BoundMember> Flags)> EnumerateBoundObjects(
 		CommandModel cmd,
 		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions
 	)
 	{
-		var result = new List<(string, string, List<(string, string)>)>();
+		var result = new List<(string, string, List<BoundMember>)>();
 		if (!cmd.HandlerParamTypes.IsDefaultOrEmpty)
 		{
 			foreach (var mp in cmd.HandlerParamTypes)
@@ -584,7 +590,7 @@ public sealed partial class CliParserGenerator
 					.ToArray();
 				if (group.Length == 0)
 					continue;
-				result.Add((mp.Name, AsParametersConstructedVarName(mp.Name), group.Select(p => (p.AsParametersClrName!, p.CliLongName)).ToList()));
+				result.Add((mp.Name, AsParametersConstructedVarName(mp.Name), group.Select(static p => new BoundMember(p.AsParametersClrName!, p)).ToList()));
 			}
 		}
 
@@ -595,7 +601,7 @@ public sealed partial class CliParserGenerator
 					(o.TypeMetadataName, o.LocalVarName, o
 						.FlatMembers
 						.Where(static m => m.Kind != ParameterKind.Injected)
-						.Select(static m => (m.SymbolName, m.CliLongName))
+						.Select(static m => new BoundMember(m.SymbolName, m))
 						.ToList())
 				);
 		}
@@ -603,12 +609,26 @@ public sealed partial class CliParserGenerator
 		return result;
 	}
 
-	private static string MemberFlagsLiteral(List<(string Member, string Flag)> flags)
+	/// <summary>A member of a bound object, and the option that sets it.</summary>
+	private sealed record BoundMember(string Name, ParameterModel Option);
+
+	private static string MemberFlagsLiteral(List<BoundMember> members) =>
+		MemberNamesLiteral(members.Where(static m => m.Option.Kind != ParameterKind.EnvironmentOnly).Select(static m => (m.Name, m.Option.CliLongName)));
+
+	private static string MemberNamesLiteral(IEnumerable<(string Member, string Name)> names)
 	{
 		var sb = new StringBuilder("new global::System.Collections.Generic.Dictionary<string, string> { ");
-		foreach (var (member, flag) in flags)
-			sb.Append($"[\"{Escape(member)}\"] = \"{Escape(flag)}\", ");
+		foreach (var (member, name) in names)
+			sb.Append($"[\"{Escape(member)}\"] = \"{Escape(name)}\", ");
 		return sb.Append('}').ToString();
+	}
+
+	/// <summary>The call that runs the registered validator over <paramref name="value"/>; its errors name a member's flag or environment variable.</summary>
+	private static string RegisteredValidationCall(string value, List<BoundMember> members, string outFlag)
+	{
+		var environmentOnly = members.Where(static m => m.Option.Kind == ParameterKind.EnvironmentOnly).ToList();
+		var variables = environmentOnly.Count == 0 ? "" : MemberNamesLiteral(environmentOnly.Select(static m => (m.Name, m.Option.EnvVarName!))) + ", ";
+		return $"global::Nullean.Argh.Validation.ArghValidation.Validate({value}, {MemberFlagsLiteral(members)}, {variables}{outFlag})";
 	}
 
 	/// <summary>Emits <c>__arguments</c>: the bound objects with their member-to-flag map, for <c>CommandContext.Arguments</c>.</summary>
@@ -640,7 +660,7 @@ public sealed partial class CliParserGenerator
 			w.Line("var __valid = true;");
 			foreach (var (_, varName, flags) in bound)
 			{
-				w.Line($"__valid &= global::Nullean.Argh.Validation.ArghValidation.Validate({varName}, {MemberFlagsLiteral(flags)}, out var __f_{varName});");
+				w.Line($"__valid &= {RegisteredValidationCall(varName, flags, $"out var __f_{varName}")};");
 				w.Line($"__badFlag ??= __f_{varName};");
 			}
 
@@ -1169,9 +1189,14 @@ public sealed partial class CliParserGenerator
 	private static void EmitAssign(CodeWriter w, bool declare, string targetVar, string value) =>
 		w.Line(declare ? $"var {targetVar} = {value};" : $"{targetVar} = {value};");
 
-	/// <summary>The error for a value that doesn't parse as <paramref name="what"/>, quoting the raw text.</summary>
+	/// <summary>
+	/// The error for a value that doesn't parse as <paramref name="what"/>, quoting the raw text, except for an
+	/// environment-only option: it may be a secret.
+	/// </summary>
 	private static string InvalidValueError(string what, ParameterModel p, string rawExpr) =>
-		$"Console.Error.WriteLine($\"Error: invalid {what} for --{Escape(p.CliLongName)}: '{{{rawExpr}}}'.\");";
+		p.Kind == ParameterKind.EnvironmentOnly
+			? ErrorLine($"Error: invalid {what} in environment variable {Escape(p.EnvVarName!)}.")
+			: $"Console.Error.WriteLine($\"Error: invalid {what} for --{Escape(p.CliLongName)}: '{{{rawExpr}}}'.\");";
 
 	private static void EmitEnumParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
@@ -1331,7 +1356,9 @@ public sealed partial class CliParserGenerator
 		EmitParseError(
 			w,
 			$"!{parser}.TryParse({rawExpr}!, {ParserOptionsExpr}, out var {parsed})",
-			$"Console.Error.WriteLine($\"Error: invalid value for --{Escape(p.CliLongName)}.\");",
+			p.Kind == ParameterKind.EnvironmentOnly
+				? InvalidValueError("value", p, rawExpr)
+				: $"Console.Error.WriteLine($\"Error: invalid value for --{Escape(p.CliLongName)}.\");",
 			p,
 			failure
 		);
@@ -1702,6 +1729,8 @@ public sealed partial class CliParserGenerator
 		w.Line($"var __lambdaDelegate = (({castType})ArghApp.GetRegisteredLambda({Quote(cmd.LambdaStorageKey)})!);");
 		EmitHandlerCall(w, $"__lambdaDelegate({lambdaArgList})", awaited, returnsExitCode: lambdaIsTaskOfInt || lambdaRetFq == "int", commandContextVar);
 	}
+
+	private static ImmutableArray<ParameterModel> OptionsMembers(OptionsTypeModel? model) => model?.FlattenedMembers ?? ImmutableArray<ParameterModel>.Empty;
 
 	private static IEnumerable<ParameterModel> EnumerateFlagMembers(OptionsTypeModel? model)
 	{

@@ -82,3 +82,5 @@ builder.DocumentEnvironmentVariables(
 :::{important}
 Arguments must be `new CliEnvVar(...)` / `new CliConfigFile(...)` object creation expressions with string/bool literals so the source generator can extract them statically.
 :::
+
+Variables read by [`[Env(…, Only = true)]` options](../parameters/flags.md#options-read-only-from-the-environment) are listed without documenting them. Such a variable is `required` when every command that reads it requires it.

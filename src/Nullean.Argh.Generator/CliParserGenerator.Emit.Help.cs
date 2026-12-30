@@ -376,7 +376,8 @@ public sealed partial class CliParserGenerator
 		return defer.Count == 0 ? ImmutableArray<ParameterModel>.Empty : defer.ToImmutable();
 	}
 
-	private static bool ParticipatesInOptionPrefetch(ParameterKind kind) => kind == ParameterKind.Flag || kind == ParameterKind.OptionsInjected;
+	/// <summary>Environment-only options count, so that the root alias command itself reports their flag.</summary>
+	private static bool ParticipatesInOptionPrefetch(ParameterKind kind) => IsEmittedFlagLike(kind) || kind == ParameterKind.EnvironmentOnly;
 
 	private static CommandModel SyntheticOptionsCommand(ImmutableArray<ParameterModel> members, string runMethodName) =>
 		new(
@@ -599,6 +600,11 @@ public sealed partial class CliParserGenerator
 			if (failure.RunHint is not null)
 				w.Line(ErrorLine(failure.RunHint));
 		}
+		else if (p.Kind == ParameterKind.EnvironmentOnly && failure.RunHint is not null)
+		{
+			w.Line("Console.Error.WriteLine();");
+			w.Line(ErrorLine(failure.RunHint));
+		}
 		else if (failure.HelpMethod is not null)
 			w.Line($"{failure.HelpMethod}();");
 	}
@@ -718,6 +724,9 @@ public sealed partial class CliParserGenerator
 		var layout = BuildCommandHelpLayout(input, countHidden: false);
 		var maxOptWidth = layout.MaxOptWidth;
 		var positionals = cmd.Parameters.Where(static p => p.Kind == ParameterKind.Positional).ToList();
+		var environmentOnly = EnvironmentOnlyRows(
+			OptionsMembers(input.GlobalOptions).Concat(input.NamespaceOptions.SelectMany(static o => o.Model.FlattenedMembers)).Concat(cmd.Parameters)
+		);
 
 		using (w.Block($"private static void PrintHelp_{cmd.RunMethodName}()"))
 		{
@@ -759,6 +768,13 @@ public sealed partial class CliParserGenerator
 			{
 				w.Line(HelpSection("Options:"));
 				EmitHelpOptionRows(w, layout.CommandFlags, maxOptWidth, input.EnvironmentPrefix);
+			}
+
+			if (environmentOnly.Count > 0)
+			{
+				if (layout.CommandFlags.Any(static p => !p.IsHidden))
+					w.Line(HelpBlankLine);
+				EmitEnvironmentVariablesSection(w, environmentOnly);
 			}
 
 			var remarksXml = input.HelpRemarksXml;
@@ -812,7 +828,7 @@ public sealed partial class CliParserGenerator
 	{
 		var parts = new List<string>();
 
-		if (!forPositional && p.Kind == ParameterKind.Flag && p.Special == BoolSpecialKind.None && p.IsRequired)
+		if (p.Kind is ParameterKind.Flag or ParameterKind.EnvironmentOnly && !forPositional && p.Special == BoolSpecialKind.None && p.IsRequired)
 			parts.Add("[required]");
 
 		if (!forPositional && p is { IsCollection: true, Kind: ParameterKind.Flag })
@@ -832,7 +848,7 @@ public sealed partial class CliParserGenerator
 		}
 
 		var envVarName = ComputeEffectiveEnvVarName(p, environmentPrefix);
-		if (!string.IsNullOrEmpty(envVarName))
+		if (!string.IsNullOrEmpty(envVarName) && p.Kind != ParameterKind.EnvironmentOnly)
 			parts.Add($"[env: {envVarName}]");
 
 		return string.Join(" ", parts.Where(s => !string.IsNullOrWhiteSpace(s)));
