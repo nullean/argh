@@ -30,6 +30,14 @@ public class SchemaTests
 	}
 
 	[Test]
+	public void The_usage_of_a_default_handler_is_what_a_user_types()
+	{
+		using var doc = JsonDocument.Parse(CliHostRunner.StdoutText(CliHostRunner.Run("__schema")));
+		var ns = doc.RootElement.GetProperty("namespaces").EnumerateArray().Single(n => n.GetProperty("segment").GetString() == "storage");
+		ns.GetProperty("defaultCommand").GetProperty("usage").GetString().Should().Be(CliHostPaths.CliHostAssemblyName + " storage");
+	}
+
+	[Test]
 	public void Schema_stdout_is_json_with_expected_shape()
 	{
 		var result = CliHostRunner.Run("__schema");

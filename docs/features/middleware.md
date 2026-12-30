@@ -39,7 +39,7 @@ public static Task<int> Deploy(string environment) { … }
 
 `ICommandMiddleware` receives `CommandContext` with:
 
-- `CommandPath` - the matched command path
+- `CommandPath` - the namespaces and name of the matched command. A default handler has no name: its path is that of its namespace, and empty at the app root
 - `Args` - the raw arguments
 - `ExitCode` - settable exit code
 - `CancellationToken` - the cancellation token for the invocation

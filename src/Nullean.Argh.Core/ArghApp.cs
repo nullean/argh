@@ -205,6 +205,21 @@ public sealed partial class ArghApp : IArghRootBuilder
 	}
 
 	private static bool IsArghBuiltinIntrinsic(string[] args) =>
-		args is { Length: > 0 } &&
-			(CompletionProtocol.IsArghMetaCompletionInvocation(args) || Array.Exists(args, static a => a is "--help" or "-h" or "--version"));
+		args is { Length: > 0 } && (CompletionProtocol.IsArghMetaCompletionInvocation(args) || AsksForHelpOrVersion(args));
+
+	private static bool AsksForHelpOrVersion(string[] args)
+	{
+		foreach (var arg in args)
+		{
+			if (arg == "--")
+				return false;
+			if (arg is "--help" or "-h")
+				return true;
+			// Only in front of a command; a command that gets it has an option or argument with this value.
+			if (arg == "--version")
+				return !ArghRuntime.RoutesToCommand(args);
+		}
+
+		return false;
+	}
 }

@@ -57,6 +57,9 @@ public sealed partial class CliParserGenerator
 		string? PowerShellFunction = null
 	)
 	{
+		/// <summary>The namespaces and the command as a user types them; a default handler has no name of its own.</summary>
+		public IEnumerable<string> Path => IsRootDefault ? RoutePrefix : RoutePrefix.Append(CommandName);
+
 		/// <summary>Overload for the per-invocation Select step — uses <see cref="DiagnosticAccumulator"/> instead of SourceProductionContext.</summary>
 		public static CommandModel FromRootMethod(
 			IMethodSymbol method,

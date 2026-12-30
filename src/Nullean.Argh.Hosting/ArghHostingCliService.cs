@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Nullean.Argh.Runtime;
@@ -29,10 +30,11 @@ internal sealed class ArghHostingCliService(
 	{
 		// Run during IHostedService startup (before ApplicationStarted) so help and normal commands run without host "started" noise first.
 		ArghHostRuntime.ApplicationStopping = _lifetime.ApplicationStopping;
-		ArghServices.ServiceProvider = _services;
 		int exitCode;
 		try
 		{
+			await using var scope = _services.CreateAsyncScope();
+			ArghServices.ServiceProvider = scope.ServiceProvider;
 			exitCode = await _runCliAsync().ConfigureAwait(false);
 		}
 		catch (Exception ex)

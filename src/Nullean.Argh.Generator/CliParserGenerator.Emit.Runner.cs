@@ -682,8 +682,7 @@ public sealed partial class CliParserGenerator
 		w.Line();
 	}
 
-	private static void EmitCommandPathLiteral(CodeWriter w, CommandModel cmd) =>
-		w.Line($"var commandPath = {InlineStringArray(cmd.RoutePrefix.Append(cmd.CommandName))};");
+	private static void EmitCommandPathLiteral(CodeWriter w, CommandModel cmd) => w.Line($"var commandPath = {InlineStringArray(cmd.Path)};");
 
 	private static void EmitCliValueDeclarations(CodeWriter w, CommandModel cmd, string? rtDefaultTypeFq = null)
 	{

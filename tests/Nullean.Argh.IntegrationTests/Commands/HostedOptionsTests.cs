@@ -22,4 +22,18 @@ public class HostedOptionsTests
 			.Should()
 			.Equal(middleware, handler);
 	}
+
+	[Test]
+	[Arguments("Development")]
+	[Arguments("Production")]
+	public void A_command_shares_a_scope_with_its_middleware_and_validators(string environment)
+	{
+		var result = CliHostRunner.RunHostedHost(new Dictionary<string, string> { ["DOTNET_ENVIRONMENT"] = environment }, "query", "--text", "handler");
+		result.ExitCode.Should().Be(0, CliHostRunner.StderrText(result));
+		CliHostRunner
+			.StdoutText(result)
+			.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+			.Should()
+			.Equal("validator:connection 1", "audit:default", "middleware:connection 1", "handler:connection 1", "disposed:connection 1");
+	}
 }

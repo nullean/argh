@@ -160,4 +160,4 @@ $ myapp serve --port 80
 Error: --port: must be above 1024
 ```
 
-The member name in `ArghValidationError` is turned into its flag (`--port`); an error without a member is printed as `Error: <message>`. Validators are found by the object's runtime type, then its base types. Register them at startup, before `RunAsync`. With none registered the generated code skips the check entirely. `TryParseArgh` runs the registered validator too and returns `false` on failure, so tests cover it without a subprocess.
+The member name in `ArghValidationError` is turned into its flag (`--port`); an error without a member is printed as `Error: <message>`. The validators of the object's type and of all its base types run, the most derived first. Register them at startup, before `RunAsync`. With none registered the generated code skips the check entirely. `TryParseArgh` runs the registered validator too and returns `false` on failure, so tests cover it without a subprocess.

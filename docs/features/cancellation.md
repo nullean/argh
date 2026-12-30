@@ -38,11 +38,16 @@ Keep CLI-bound members first in declaration order. All `[Argument]` positionals 
 ::::{tab-set}
 
 :::{tab-item} Console app (ArghApp)
-The token is cancelled when the user presses **Ctrl+C** (and on Windows, the console break signal). The process keeps running after cancel unless your handler exits. Argh only forwards cancellation to your code.
+The token is cancelled when the user presses **Ctrl+C** (and on Windows, the console break signal). The process keeps running until your handler ends:
+
+- When the handler lets the `OperationCanceledException` through, the app exits with code 130 and prints nothing.
+- When the handler returns, its exit code counts as usual.
+
+An `OperationCanceledException` without Ctrl+C, such as an HTTP timeout, is an error like any other exception.
 :::
 
 :::{tab-item} Hosted app (Nullean.Argh.Hosting)
-The same console token is linked with `IHostApplicationLifetime.ApplicationStopping`, so the parameter also cancels when the host is shutting down.
+The same console token is linked with `IHostApplicationLifetime.ApplicationStopping`, so the parameter also cancels when the host is shutting down. The exit code is 130 then too.
 :::
 
 :::{tab-item} TryParseArgh / TryParseDto

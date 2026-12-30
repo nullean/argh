@@ -4,6 +4,8 @@ When the host starts up, configuration providers, logging infrastructure, and ot
 
 `AddArgh` addresses this automatically. If the invocation is an **intrinsic command** - a built-in (`--help`, `-h`, `--version`, `__schema`, `__powershell-module`, `__completion`, `__complete`) or a user-defined method marked `[CommandIntrinsic]` - it configures logging to suppress entries below `Warning` before the host builds.
 
+Aliases of an intrinsic command count too. `--version` only counts in front of a command, and nothing counts after `--`: `myapp post --body --version` runs `post` with the usual logs.
+
 ## User-defined intrinsic commands
 
 Mark any handler method `[CommandIntrinsic]` to opt it into the same log suppression. These commands still run through the full host and DI because they may need services:

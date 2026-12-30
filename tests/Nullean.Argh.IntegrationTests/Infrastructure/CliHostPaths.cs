@@ -22,6 +22,9 @@ internal static class CliHostPaths
 	/// <summary>The host for <c>__powershell-module</c>.</summary>
 	internal const string PowerShellHostDllFileName = "psapp.dll";
 
+	/// <summary>The host that presses Ctrl+C on itself.</summary>
+	internal const string InterruptHostDllFileName = "Nullean.Argh.Tests.InterruptHost.dll";
+
 	/// <summary>The host for options read only from the environment.</summary>
 	internal const string EnvironmentHostDllFileName = "Nullean.Argh.Tests.EnvironmentHost.dll";
 	internal const string ParsingHostDllFileName = "Nullean.Argh.Tests.ParsingHost.dll";

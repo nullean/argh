@@ -23,7 +23,7 @@ public readonly struct ArghValidationError
 /// right after its built-in checks (<c>[Range]</c>, <c>[Existing]</c>, and so on), so a failure prints exactly like one of those and exits with code 2.
 /// </summary>
 /// <remarks>
-/// Validators are looked up by the object's runtime type, then its base types, so a validator for a base options type covers derived ones. Nothing is registered by default, and the
+/// The validators of the object's runtime type and of all its base types run, so a validator for a base options type covers derived ones. Nothing is registered by default, and the
 /// generated code skips all of this when the registry is empty. Register at startup, before <c>RunAsync</c>.
 /// </remarks>
 public static class ArghValidation
@@ -45,7 +45,7 @@ public static class ArghValidation
 	public static void Clear() => Validators.Clear();
 
 	/// <summary>
-	/// Runs the validator registered for <paramref name="value"/>'s type, if any, and writes <c>Error: --flag: message</c> to stderr for each failure.
+	/// Runs the validators registered for <paramref name="value"/>'s type and its base types, if any, and writes <c>Error: --flag: message</c> to stderr for each failure.
 	/// Returns true when there is nothing to report. <paramref name="firstFlag"/> is the flag of the first failure, for the help rows the generated code prints after.
 	/// </summary>
 	/// <param name="value">The bound object.</param>
@@ -69,11 +69,11 @@ public static class ArghValidation
 		firstFlag = null;
 		if (value is null)
 			return true;
+		var ok = true;
 		for (var type = value.GetType(); type is not null; type = type.BaseType)
 		{
 			if (!Validators.TryGetValue(type, out var validate))
 				continue;
-			var ok = true;
 			foreach (var error in validate(value))
 			{
 				ok = false;
@@ -88,8 +88,7 @@ public static class ArghValidation
 				Console.Error.WriteLine(name is null ? $"Error: {error.Message}" : $"Error: {name}: {error.Message}");
 				firstFlag ??= flag;
 			}
-			return ok;
 		}
-		return true;
+		return ok;
 	}
 }

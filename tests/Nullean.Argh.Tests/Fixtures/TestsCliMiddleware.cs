@@ -6,12 +6,14 @@ internal sealed class TestsGlobalMiddleware : ICommandMiddleware
 {
 	public static int InvokeCount;
 	public static IReadOnlyList<CommandArgument> LastArguments = [];
+	public static string[] LastCommandPath = [];
 	public static bool ReportAfterNext = false; // set by the in-process middleware tests
 
 	public async ValueTask InvokeAsync(CommandContext context, CommandMiddlewareDelegate next)
 	{
 		InvokeCount++;
 		LastArguments = context.Arguments;
+		LastCommandPath = context.CommandPath;
 		if (ReportAfterNext)
 		{
 			context.ReportError("reported by middleware", "run-port");
