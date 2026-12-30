@@ -77,16 +77,19 @@ public sealed partial class CliParserGenerator
 	private static string FlagFuzzyCandidates(IEnumerable<ParameterModel> flags) =>
 		$"var __flagFuzzyCands = {InlineStringArray(flags.Select(static p => p.CliLongName).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(static x => x, StringComparer.OrdinalIgnoreCase))};";
 
+	/// <summary>Adds the options given so far to <c>flags</c>, unless <c>flags</c> has them.</summary>
+	private const string AddGivenOptions = "global::Nullean.Argh.Runtime.ArghOptions.AddGiven(flags, s_givenOptions);";
+
+	/// <summary>
+	/// Reads the options in front of a command or namespace into <c>s_givenOptions</c>, as text. The command binds them with
+	/// its own flags, so a missing or invalid option is reported there, after <c>--help</c>.
+	/// </summary>
 	private static void EmitOptionsTryParse(
 		CodeWriter w,
 		string methodName,
 		ImmutableArray<ParameterModel> members,
-		string? storeTypeFq = null,
-		string? storeFieldName = null,
-		ImmutableArray<string>? storeBestCtorParamOrder = null,
 		string? entryAssemblyName = null,
-		ImmutableArray<ParameterModel>? deferLeadingRootAliasFlags = null,
-		IReadOnlyDictionary<string, string>? outerValues = null
+		ImmutableArray<ParameterModel>? deferLeadingRootAliasFlags = null
 	)
 	{
 		var defer = deferLeadingRootAliasFlags ?? ImmutableArray<ParameterModel>.Empty;
@@ -240,38 +243,17 @@ public sealed partial class CliParserGenerator
 				w.Return("false");
 			}
 
-			if (storeTypeFq is not null && storeFieldName is not null && members.Length > 0)
-				EmitOptionsConstructAndStore(w, storeTypeFq, WithOuterValues(members, outerValues), storeFieldName, storeBestCtorParamOrder);
+			if (members.Length > 0)
+			{
+				w.Line(AddGivenOptions);
+				w.Line("s_givenOptions = flags;");
+			}
+
 			w.Return("true");
 		}
 
 		w.Line();
 	}
-
-	/// <summary>The expression with the value given so far for each option, by long name. The innermost scope wins: it starts from the values of the scopes around it.</summary>
-	private static Dictionary<string, string> OptionsValueExpressions(
-		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> chain
-	)
-	{
-		var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-		foreach (var scope in chain)
-		{
-			foreach (var m in scope.FlatMembers)
-				values[m.CliLongName] = scope.StaticFieldName + "." + m.SymbolName;
-		}
-
-		return values;
-	}
-
-	/// <summary>Makes a value that was given in an outer scope the default of the same option here.</summary>
-	private static ImmutableArray<ParameterModel> WithOuterValues(ImmutableArray<ParameterModel> members, IReadOnlyDictionary<string, string>? outerValues) =>
-		outerValues is null || outerValues.Count == 0
-			? members
-			: members.Select(
-				m => outerValues.TryGetValue(m.CliLongName, out var value)
-					? m with { IsRequired = false, UsesRuntimeDefault = false, DefaultValueLiteral = value }
-					: m
-			).ToImmutableArray();
 
 	/// <summary>Emits <c>new T(...) { ... }</c>, which also sets <c>init</c> and <c>required</c> members.</summary>
 	private static void EmitOptionsInstance(
@@ -301,66 +283,6 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
-	/// <summary>
-	/// After <see cref="EmitOptionsTryParse"/> parses flags into a <c>flags</c> dict, extract member values and
-	/// construct the options instance, then store it in <paramref name="storeFieldName"/>.
-	/// Injected just before <c>return true</c> of the parse method.
-	/// </summary>
-	private static void EmitOptionsConstructAndStore(
-		CodeWriter w,
-		string typeFq,
-		ImmutableArray<ParameterModel> members,
-		string storeFieldName,
-		ImmutableArray<string>? bestCtorParamOrder
-	)
-	{
-		var failure = new ParseFailure("return false");
-
-		// For cross-assembly options types the property initializer syntax is not readable.
-		// Instantiate the type once to capture all C# runtime defaults.
-		var hasRtDefaults = members.Any(static m => m.UsesRuntimeDefault);
-		if (hasRtDefaults)
-			w.Line($"var __rt_default = new {typeFq}();");
-
-		// Extract each member's value from the flags dict.
-		foreach (var m in members)
-		{
-			if (m.Kind is not (ParameterKind.Flag or ParameterKind.EnvironmentOnly))
-				continue;
-			// Declare the local variable first (EmitParseAndAssign only assigns, does not declare).
-			// For cross-assembly runtime-default properties, seed from the pre-created instance.
-			var initializer = m.UsesRuntimeDefault && hasRtDefaults ? $"__rt_default.{m.SymbolName}" : GetCliInitializer(m);
-			w.Line($"{GetCSharpCliType(m)} {m.LocalVarName} = {initializer};");
-			// The command reads the variable: --help and completion must work without it.
-			if (m.Kind == ParameterKind.EnvironmentOnly)
-				continue;
-			if (m.Special != BoolSpecialKind.None)
-				EmitBoolFlagBinding(w, m, m.LocalVarName, null, failure);
-			else
-			{
-				var text = ParamTemp(m, "text");
-				var canOmitFlag = !m.IsRequired || m.DefaultValueLiteral is not null;
-				if (canOmitFlag)
-				{
-					using (w.If($"flags.TryGetValue({Quote(m.CliLongName)}, out var {text}) && {text} is not null"))
-						EmitParseAndAssign(w, m, text, m.LocalVarName, failure);
-				}
-				else
-				{
-					using (w.If($"!flags.TryGetValue({Quote(m.CliLongName)}, out var {text}) || {text} is null"))
-					{
-						w.Line($"Console.Error.WriteLine($\"Error: missing required flag --{Escape(m.CliLongName)}.\");");
-						w.Return("false");
-					}
-
-					EmitParseAndAssign(w, m, text, m.LocalVarName, failure);
-				}
-			}
-		}
-
-		EmitOptionsInstance(w, storeFieldName, typeFq, members, bestCtorParamOrder);
-	}
-
 	private static void EmitIsMultiFlagPredicate(CodeWriter w, CommandModel cmd)
 	{
 		var names = cmd
@@ -375,14 +297,12 @@ public sealed partial class CliParserGenerator
 	}
 
 	/// <summary>
-	/// Emits local variable reconstruction for each options type in the injection chain.
-	/// For every member: prefer the value from the command's <c>flags</c> dict (post-command flags),
-	/// fall back to the pre-parsed static field (pre-command flags). This ensures flags work in
-	/// either position: <c>myapp --verbose cmd</c> or <c>myapp cmd --verbose</c>.
+	/// Binds the options types in scope, each member like a flag of the command: <c>flags</c> also has the options given
+	/// before the command.
 	/// </summary>
-	private static void EmitOptionsReconstructLocals(
+	private static void EmitOptionsBinding(
 		CodeWriter w,
-		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> chain,
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> chain,
 		string? environmentPrefix,
 		ParseFailure failure
 	)
@@ -390,129 +310,30 @@ public sealed partial class CliParserGenerator
 		if (chain.IsDefaultOrEmpty)
 			return;
 
-		var fallbackMap = OptionsValueExpressions(chain);
-
-		// Track which member vars have already been emitted (across chain entries, to avoid re-declaration).
-		var emittedTmpVars = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-		foreach (var (typeFq, _, _, _, localVar, flatMembers, bestCtorParamOrder) in chain)
+		// Inherited members appear in several types of the chain, but bind once.
+		var bound = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		foreach (var (typeFq, _, _, localVar, flatMembers, bestCtorParamOrder) in chain)
 		{
-			if (flatMembers.IsEmpty)
-				continue;
+			// The defaults of a type from another assembly aren't readable: take them from an instance.
+			var defaults = "__defaults_" + DtoMethodSuffix(typeFq);
+			if (flatMembers.Any(m => m.UsesRuntimeDefault && !bound.Contains(m.LocalVarName)))
+				w.Line($"var {defaults} = new {typeFq}();");
 
-			// Extract each member: command-level flags take precedence over pre-parsed static value.
-			foreach (var m in flatMembers)
+			foreach (var member in flatMembers)
 			{
-				var fallback = fallbackMap.TryGetValue(m.CliLongName, out var fb) ? fb : "default";
-				var tmpName = ParamTemp(m, "ropt");
-
-				// Skip if already emitted by a parent type in the chain (inherited members appear in multiple flat lists).
-				if (!emittedTmpVars.Add(tmpName))
+				if (!bound.Add(member.LocalVarName))
 					continue;
+				var m = member with { LocalVarName = ParamTemp(member, "ropt") };
+				w.Line($"{GetCSharpCliType(m)} {m.LocalVarName} = {(m.UsesRuntimeDefault ? $"{defaults}.{m.SymbolName}" : GetCliInitializer(m))};");
 				if (m.Kind == ParameterKind.EnvironmentOnly)
-				{
-					w.Line($"{GetCSharpCliType(m)} {tmpName} = {fallback};");
-					EmitEnvironmentOnlyBinding(w, m with { LocalVarName = tmpName }, tmpName, failure);
-				}
+					EmitEnvironmentOnlyBinding(w, m, m.LocalVarName, failure);
 				else if (m.Special != BoolSpecialKind.None)
-				{
-					w.Line($"{GetCSharpCliType(m)} {tmpName} = {fallback};");
-					EmitBoolFlagBinding(w, m, tmpName, BoolFromEnvironmentCall(m, environmentPrefix), failure);
-				}
+					EmitBoolFlagBinding(w, m, m.LocalVarName, BoolFromEnvironmentCall(m, environmentPrefix), failure);
 				else
-					EmitReparseOptionsMember(w, m, tmpName, fallback, environmentPrefix);
+					EmitValueFlagBinding(w, m, environmentPrefix, failure);
 			}
 
 			EmitOptionsInstance(w, "var " + localVar, typeFq, flatMembers, bestCtorParamOrder, "__ropt_");
-		}
-	}
-
-	/// <summary>
-	/// A value-typed options member: its text from the command's flags, else its environment variable, re-parsed over the
-	/// pre-parsed static value. A value that doesn't parse keeps the static value; leading globals were already validated.
-	/// </summary>
-	private static void EmitReparseOptionsMember(CodeWriter w, ParameterModel m, string tmpName, string fallback, string? environmentPrefix)
-	{
-		var text = ParamTemp(m, "roptText");
-		var parsed = ParamTemp(m, "roptParsed");
-		w.Line($"flags.TryGetValue({Quote(m.CliLongName)}, out var {text});");
-		if (ComputeEffectiveEnvVarName(m, environmentPrefix) is { } optEnvVar)
-		{
-			using (w.If($"{text} == null"))
-				EmitEnvironmentFallback(w, m, optEnvVar, text, ParamTemp(m, "roptEnv"));
-		}
-
-		w.Line($"var {tmpName} = {fallback};");
-		if (m.ScalarKind is CliScalarKind.Primitive or CliScalarKind.Parsable or CliScalarKind.ParsableNumber)
-		{
-			// Re-parse from text if present, keeping static value if not.
-			string parseExpr;
-			if (ParsedValueType(m) is { } valueType)
-			{
-				var cast = m.TypeName.EndsWith("?", StringComparison.Ordinal) ? $"({valueType}?)" : "";
-				parseExpr = $"{ValueTryParse(m, valueType, text, parsed)} ? {cast}{parsed} : {tmpName}";
-			}
-			else
-				parseExpr = m.TypeName is "string" or "string?" ? $"{text} ?? {tmpName}" : $"{text} != null ? {text} : {tmpName}";
-			if (m.TypeName is "string" or "string?")
-				w.Line($"{tmpName} = {parseExpr};");
-			else
-				w.Line($"if ({text} != null) {tmpName} = {parseExpr};");
-		}
-		else if (m.ScalarKind == CliScalarKind.Enum && m.EnumTypeFq is not null)
-		{
-			// Re-parse enum from command-trailing flags; null-guard required (TryGetValue out-var is string?).
-			var evVar = ParamTemp(m, "ev_ropt");
-			using (w.If($"{text} is not null"))
-			{
-				w.If(
-					$"global::System.Enum.TryParse<{m.EnumTypeFq}>({text}, true, out var {evVar}) && global::System.Enum.IsDefined(typeof({m.EnumTypeFq}), {evVar})",
-					$"{tmpName} = {evVar};"
-				);
-			}
-		}
-		else if (m.ScalarKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo)
-		{
-			var infoType = m.ScalarKind == CliScalarKind.FileInfo ? "global::System.IO.FileInfo" : "global::System.IO.DirectoryInfo";
-			using (w.If($"{text} is not null"))
-			{
-				if (m.ExpandUserProfileBeforeBind)
-				{
-					var expanded = ParamTemp(m, "path_ropt");
-					w.Line($"var {expanded} = global::Nullean.Argh.ArghPath.ExpandUserProfilePath({text});");
-					w.Line($"{tmpName} = new {infoType}({expanded});");
-				}
-				else
-					w.Line($"{tmpName} = new {infoType}({text});");
-			}
-		}
-		else if (m.ScalarKind == CliScalarKind.FileSystemInfo)
-			w.If($"{text} is not null", $"{tmpName} = {ToFileSystemInfo(m, text)};");
-		else if (m.ScalarKind == CliScalarKind.Glob)
-		{
-			var globVar = ParamTemp(m, "glob_ropt");
-			w.If(
-				$"{text} is not null && global::Nullean.Argh.Glob.TryParse({text}, {GlobKindLiteral(m)}, out var {globVar}, out _)",
-				$"{tmpName} = {globVar};"
-			);
-		}
-		else if (m.ScalarKind == CliScalarKind.Uri)
-		{
-			var uriVar = ParamTemp(m, "uri_ropt");
-			w.If(
-				$"{text} is not null && global::System.Uri.TryCreate({text}, global::System.UriKind.RelativeOrAbsolute, out var {uriVar})",
-				$"{tmpName} = {uriVar};"
-			);
-		}
-		else if (m.ScalarKind == CliScalarKind.CustomParser && m.ParserTypeFq is not null)
-		{
-			var parserVar = ParamTemp(m, "parser_ropt");
-			var pvVar = ParamTemp(m, "pv_ropt");
-			using (w.If($"{text} is not null"))
-			{
-				w.Line($"{CustomParserLocalType(m)} {parserVar} = new {m.ParserTypeFq}();");
-				w.If($"{parserVar}.TryParse({text}, {ParserOptionsExpr}, out var {pvVar})", $"{tmpName} = {pvVar};");
-			}
 		}
 	}
 
@@ -680,7 +501,7 @@ public sealed partial class CliParserGenerator
 	private static void EmitOptionsMemberValidation(
 		CodeWriter w,
 		CommandModel cmd,
-		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> chain,
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> chain,
 		ParseFailure failure
 	)
 	{
@@ -1218,7 +1039,7 @@ public sealed partial class CliParserGenerator
 	private static void EmitCommandRunnerFuzzyFailHelper(
 		CodeWriter w,
 		CommandModel cmd,
-		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions,
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions,
 		string? flagHelpStdErrMethodName,
 		string? parseFailureRunHint
 	)

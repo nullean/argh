@@ -151,7 +151,7 @@ public sealed partial class CliParserGenerator
 	{
 		var cmd = input.Command;
 		var flags = new List<string>(s_helpFlags);
-		foreach (var (_, _, _, _, _, flat, _) in BuildOptionsInjectionChain(input.GlobalOptions, input.NamespaceOptions))
+		foreach (var (_, _, _, _, flat, _) in BuildOptionsInjectionChain(input.GlobalOptions, input.NamespaceOptions))
 			flags.AddRange(CollectCompletionFlagStrings(flat));
 		flags.AddRange(CollectCompletionFlagStrings(cmd.Parameters));
 		foreach (var p in cmd.Parameters.Where(static p => p.ScalarKind == CliScalarKind.Union))

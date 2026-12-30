@@ -35,6 +35,10 @@ public class OptionsScopeTests
 	[Arguments("storage list --verbose --level 3 --color", "True 3 True | True 3 True none")]
 	[Arguments("--level 3 --zone z storage list", null)]
 	[Arguments("--level 3 --color storage --level 4 --zone z list --no-color", "False 4 False | False 4 False z")]
+	[Arguments("--no-color storage --color list", "False 1 True | False 1 True none")]
+	[Arguments("--no-color storage list --color", "False 1 True | False 1 True none")]
+	[Arguments("--level x storage list", null)]
+	[Arguments("storage list --level x", null)]
 	public async Task An_option_counts_wherever_it_is_given(string args, string? expected) =>
 		(await RunAsync(Classes, ClassesRegistration, args)).Should().Be(expected);
 
@@ -67,6 +71,12 @@ public class OptionsScopeTests
 	[Arguments("--name n global", "n Slow ")]
 	[Arguments("--name n --mode fast storage --port 1 list", "n Fast none 1")]
 	[Arguments("--name n storage list --zone z", "n Slow z 80")]
+	[Arguments("global --name n", "n Slow ")]
+	[Arguments("storage list --name n --mode fast", "n Fast none 80")]
+	[Arguments("--name n storage --name o list", "o Slow none 80")]
+	[Arguments("global --help", "")]
+	[Arguments("storage", "")]
+	[Arguments("storage list", null)]
 	[Arguments("global", null)]
 	public async Task Records_with_inheritance_and_required_members_bind(string args, string? expected) =>
 		(await RunAsync(
@@ -85,6 +95,49 @@ public class OptionsScopeTests
 	[Arguments("NeedsName", "Needs", "--name n run", "n")]
 	public async Task Init_only_and_required_properties_bind(string type, string handler, string args, string expected) =>
 		(await RunAsync(Records, $"""app.UseGlobalOptions<{type}>(); app.Map("run", Handlers.{handler});""", args)).Should().Be(expected);
+
+	private const string Variables =
+		"""
+		public enum Mode { Fast, [EnumValue("slow-mo")] Slow }
+		public class Options { [Env("ARGH_SCOPE_LEVEL")] public int Level { get; set; } = 1; [Env("ARGH_SCOPE_MODE")] public Mode Mode { get; set; } = Mode.Fast; }
+		public class DeployOptions : Options { }
+
+		public static class Handlers
+		{
+			public static string Result = "";
+			public static void Run(Options o) => Result = $"{o.Level} {o.Mode}";
+			public static void Deploy([AsParameters] DeployOptions o) => Result = $"{o.Level} {o.Mode}";
+		}
+		""";
+
+	[Test]
+	[NotInParallel("ARGH_SCOPE")]
+	[Arguments("run", "5", "slow-mo", "5 Slow")]
+	[Arguments("--level 3 run", "5", null, "3 Fast")]
+	[Arguments("run --level 3", "5", null, "3 Fast")]
+	[Arguments("--level 3 deploy", "5", null, "3 Fast")]
+	[Arguments("--level 3 run", "x", null, "3 Fast")]
+	[Arguments("run", "x", null, null)]
+	[Arguments("run --mode slow-mo", null, null, "1 Slow")]
+	[Arguments("--mode slow-mo run", null, null, "1 Slow")]
+	public async Task The_command_line_wins_over_the_variable_wherever_the_option_is_given(string args, string? level, string? mode, string? expected)
+	{
+		Environment.SetEnvironmentVariable("ARGH_SCOPE_LEVEL", level);
+		Environment.SetEnvironmentVariable("ARGH_SCOPE_MODE", mode);
+		try
+		{
+			(await RunAsync(
+				Variables,
+				"""app.UseGlobalOptions<Options>(); app.Map("run", Handlers.Run); app.Map("deploy", Handlers.Deploy);""",
+				args
+			)).Should().Be(expected);
+		}
+		finally
+		{
+			Environment.SetEnvironmentVariable("ARGH_SCOPE_LEVEL", null);
+			Environment.SetEnvironmentVariable("ARGH_SCOPE_MODE", null);
+		}
+	}
 
 	private const string Shared =
 		"""

@@ -515,7 +515,6 @@ public sealed partial class CliParserGenerator
 		var baseNames = CollectBaseTypeMetadataNames(type);
 		var flattenedMembers = BuildFlattenedOptionsMembers(type, compilation);
 		var bestCtorParamOrder = ComputeBestCtorParamOrder(type, flattenedMembers);
-		var hasDefaultInstance = HasDefaultInstance(type);
 		var isPublic = type.DeclaredAccessibility == Accessibility.Public;
 		var isGeneric = type.TypeParameters.Length > 0;
 
@@ -528,21 +527,10 @@ public sealed partial class CliParserGenerator
 				flattenedMembers,
 				bestCtorParamOrder,
 				isPublic,
-				isGeneric,
-				hasDefaultInstance
+				isGeneric
 			);
 
-		return new OptionsTypeModel(
-			typeFq,
-			typeMetaName,
-			baseNames,
-			members.ToImmutable(),
-			flattenedMembers,
-			bestCtorParamOrder,
-			isPublic,
-			isGeneric,
-			hasDefaultInstance
-		);
+		return new OptionsTypeModel(typeFq, typeMetaName, baseNames, members.ToImmutable(), flattenedMembers, bestCtorParamOrder, isPublic, isGeneric);
 	}
 
 	private static ImmutableArray<ParameterModel> BuildFlattenedOptionsMembers(INamedTypeSymbol type, Compilation compilation)
@@ -617,23 +605,6 @@ public sealed partial class CliParserGenerator
 	}
 
 	private static bool IsPublicParameterless(IMethodSymbol ctor) => ctor.DeclaredAccessibility == Accessibility.Public && ctor.Parameters.IsEmpty;
-
-	private static bool HasDefaultInstance(INamedTypeSymbol type)
-	{
-		if (
-			!type.InstanceConstructors.Any(
-				static c => c.DeclaredAccessibility == Accessibility.Public && c.Parameters.All(static p => p.IsOptional || p.IsParams)
-			)
-		)
-			return false;
-		for (var t = type; t is not null; t = t.BaseType)
-		{
-			if (t.GetMembers().Any(static m => m is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true }))
-				return false;
-		}
-
-		return true;
-	}
 
 	private static string GetMetadataNameStatic(ITypeSymbol t) => t.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
 
