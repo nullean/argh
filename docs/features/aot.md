@@ -49,8 +49,8 @@ If you still need Hosting (or want to shave more off a bare `Nullean.Argh` app) 
 
 ```xml
 <PropertyGroup>
-  <!-- Argh's generated parsing/formatting code already uses CultureInfo.InvariantCulture
-       throughout, so this is behavior-neutral for Argh-based CLIs. -167 KB. -->
+  <!-- Argh parses and formats with CultureInfo.InvariantCulture unless the app calls
+       UseCulture, so this is behavior-neutral for other Argh-based CLIs. -167 KB. -->
   <InvariantGlobalization>true</InvariantGlobalization>
   <!-- Drops the method-name table used to symbolicate stack traces on unhandled
        exceptions. Only set this if you don't rely on readable stack traces in

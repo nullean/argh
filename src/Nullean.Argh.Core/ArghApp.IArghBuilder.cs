@@ -1,7 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using Nullean.Argh.Builder;
 using Nullean.Argh.Documentation;
 using Nullean.Argh.Middleware;
+using Nullean.Argh.Parsing;
 
 namespace Nullean.Argh;
 
@@ -46,6 +48,20 @@ public sealed partial class ArghApp
 	IArghRootBuilder IArghRootBuilder.UseSchemaVersion(string version)
 	{
 		_ = UseSchemaVersion(version);
+		return this;
+	}
+
+	/// <inheritdoc />
+	IArghRootBuilder IArghRootBuilder.UseCulture(CultureInfo culture)
+	{
+		_ = UseCulture(culture);
+		return this;
+	}
+
+	/// <inheritdoc />
+	IArghRootBuilder IArghRootBuilder.UseParserOptions(ParserOptions options)
+	{
+		_ = UseParserOptions(options);
 		return this;
 	}
 

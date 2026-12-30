@@ -100,7 +100,7 @@ public readonly struct NsPoint
 public sealed class NsPointParser : IArgumentParser<NsPoint>
 {
 	/// <inheritdoc />
-	public bool TryParse(string raw, out NsPoint value)
+	public bool TryParse(string raw, ParserOptions options, out NsPoint value)
 	{
 		var parts = raw.Split(',');
 		if (parts.Length == 2 && int.TryParse(parts[0], out var x) && int.TryParse(parts[1], out var y))

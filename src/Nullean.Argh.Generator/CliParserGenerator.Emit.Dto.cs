@@ -204,6 +204,21 @@ public sealed partial class CliParserGenerator
 					w.Line();
 				}
 
+				// ArghRuntime.ParserOptions returns the given options while the method runs
+				const string pushOptions = "global::Nullean.Argh.Runtime.ArghRuntime.PushParserOptions(options)";
+				const string optionsParameter = "global::Nullean.Argh.Parsing.ParserOptions options";
+				foreach (var name in new[] { "TryParseArgh", "TryParseArghExact" })
+				{
+					w.Line(
+						$"/// <summary>Like <c>{name}</c>, but parses values with <paramref name=\"options\"/> instead of the app's parser options.</summary>"
+					);
+					using (w.Block(
+						$"public static bool {name}<T>(this Type type, string[] args, {optionsParameter}, [NotNullWhen(true)] out T? value) where T : class"
+					))
+						w.Using(pushOptions, $"return {name}<T>(type, args, out value);");
+					w.Line();
+				}
+
 				foreach (var t in targets)
 				{
 					if (t.IsGeneric)
@@ -220,6 +235,11 @@ public sealed partial class CliParserGenerator
 					{
 						foreach (var (name, target) in methods)
 							w.Arrow($"{vis} static bool {name}(string[] args, [NotNullWhen(true)] out {fq}? value)", $"{target}(args, out value)");
+						foreach (var (name, target) in methods)
+						{
+							using (w.Block($"{vis} static bool {name}(string[] args, {optionsParameter}, [NotNullWhen(true)] out {fq}? value)"))
+								w.Using(pushOptions, $"return {target}(args, out value);");
+						}
 					}
 
 					w.Line();

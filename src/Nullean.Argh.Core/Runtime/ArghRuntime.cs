@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using Nullean.Argh.Parsing;
 using Nullean.Argh.Schema;
 
 namespace Nullean.Argh.Runtime;
@@ -12,6 +14,31 @@ public static class ArghRuntime
 	private static Func<string[], RouteMatch?>? _routeFunc;
 	private static Func<ArghCliSchemaDocument>? _cliSchemaFactory;
 	private static Func<string[], bool>? _intrinsicFunc;
+	private static ParserOptions _parserOptions = new();
+	private static readonly AsyncLocal<ParserOptions?> ScopedParserOptions = new();
+
+	/// <summary>
+	/// How Argh parses argument and environment-variable values. Set it with <c>UseParserOptions</c> or <c>UseCulture</c> on the
+	/// app or hosting builder; setting <see langword="null"/> restores the defaults.
+	/// </summary>
+	public static ParserOptions ParserOptions { get => ScopedParserOptions.Value ?? _parserOptions; set => _parserOptions = value ?? new ParserOptions(); }
+
+	/// <summary>
+	/// Makes <see cref="ParserOptions"/> return <paramref name="options"/> in the current async flow until the returned scope is disposed.
+	/// Used by the generated <c>TryParseArgh</c> overloads that take parser options; not intended for app code.
+	/// </summary>
+	[EditorBrowsable(EditorBrowsableState.Never)]
+	public static IDisposable PushParserOptions(ParserOptions options)
+	{
+		var scope = new ParserOptionsScope(ScopedParserOptions.Value);
+		ScopedParserOptions.Value = options ?? throw new ArgumentNullException(nameof(options));
+		return scope;
+	}
+
+	private sealed class ParserOptionsScope(ParserOptions? previous) : IDisposable
+	{
+		public void Dispose() => ScopedParserOptions.Value = previous;
+	}
 
 	/// <summary>
 	/// Registers the generated CLI runner. Called from emitted module initialization; not intended for app code.

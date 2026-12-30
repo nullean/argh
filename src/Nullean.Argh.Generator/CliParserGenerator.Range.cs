@@ -17,6 +17,12 @@ public sealed partial class CliParserGenerator
 		public string? MinText => MinLiteral is null ? null : NumericLiteralText(MinLiteral);
 
 		public string? MaxText => MaxLiteral is null ? null : NumericLiteralText(MaxLiteral);
+
+		/// <summary>The bound in the parsing culture (see <see cref="CultureText"/>).</summary>
+		public string? MinHelpText => MinLiteral is null ? null : CultureText(MinLiteral);
+
+		/// <inheritdoc cref="MinHelpText"/>
+		public string? MaxHelpText => MaxLiteral is null ? null : CultureText(MaxLiteral);
 	}
 
 	/// <summary>

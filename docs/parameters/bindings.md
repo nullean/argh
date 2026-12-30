@@ -8,20 +8,19 @@ A parameter that is a value type, delegate or array with no binding, and has no 
 
 ## Scalars
 
-All numeric and date parsing uses the invariant culture, whatever the machine's locale.
+Numbers, dates and times parse with the invariant culture, whatever the machine's locale, unless the app [sets another culture or styles](index.md#culture-and-styles).
 
 | Type | Accepts | Notes |
 |------|---------|-------|
 | `string` | the raw value | |
-| `byte` | 0 to 255 | invariant culture |
+| `byte` | 0 to 255 | digits only |
 | `char` | exactly one character | |
 | `Guid` | any form `Guid.TryParse` accepts | |
-| `int`, `long` | integers | `NumberStyles.Integer` |
-| `float`, `double` | decimal or exponent notation | thousands separators are allowed |
-| `decimal` | decimal notation | `NumberStyles.Number` |
+| `int`, `long` | whole numbers | `1e3` and `1.0` are whole numbers too |
+| `float`, `double`, `decimal` | decimal or exponent notation | no thousands separators by default |
 | `bool` | a switch: `--verbose`, or a value: `--verbose=false` | never required; see [Booleans](#booleans) |
 | `bool?` | `--verbose` or `--no-verbose` | absent means `null` |
-| `DateTime`, `DateTimeOffset` | anything `TryParse` accepts, such as `2026-01-31T10:00:00Z` | round-trip kind, surrounding whitespace allowed |
+| `DateTime`, `DateTimeOffset` | anything `TryParse` accepts, such as `2026-01-31T10:00:00Z` | round-trip kind, surrounding whitespace allowed by default |
 | `DateOnly` | `2026-01-31` | |
 | `TimeOnly` | `14:30`, `14:30:15` | |
 | `TimeSpan` | `30s`, `5m`, `2h`, `7d`, or `1.02:03:04`, `00:30:00` | see [TimeSpan](#timespan) |

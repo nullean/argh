@@ -101,6 +101,9 @@ internal sealed class CodeWriter
 	/// <summary><c>for (header)</c>, then <paramref name="statement"/> on the next line one level in.</summary>
 	public void For(string header, string statement) => Embedded($"for ({header})", statement);
 
+	/// <summary><c>using (resource)</c>, then <paramref name="statement"/> on the next line one level in.</summary>
+	public void Using(string resource, string statement) => Embedded($"using ({resource})", statement);
+
 	/// <summary><c>while (condition)</c> with a braced block.</summary>
 	public IDisposable While(string condition) => Block($"while ({condition})");
 

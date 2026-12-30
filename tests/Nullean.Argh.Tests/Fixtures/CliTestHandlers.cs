@@ -406,7 +406,7 @@ internal static class CliTestHandlers
 
 	internal sealed class PointParser : IArgumentParser<Point>
 	{
-		public bool TryParse(string raw, out Point value)
+		public bool TryParse(string raw, ParserOptions options, out Point value)
 		{
 			value = default;
 			var parts = raw.Split(',');
@@ -421,7 +421,7 @@ internal static class CliTestHandlers
 
 	internal sealed class StringSetParser : IArgumentParser<IReadOnlySet<string>>
 	{
-		public bool TryParse(string raw, out IReadOnlySet<string> value)
+		public bool TryParse(string raw, ParserOptions options, out IReadOnlySet<string> value)
 		{
 			value = new HashSet<string>(raw.Split(',', StringSplitOptions.RemoveEmptyEntries));
 			return true;

@@ -518,7 +518,7 @@ public sealed partial class CliParserGenerator
 			yield break;
 		}
 
-		var remarks = $"{{CliHelpFormatting.DocRemarksLine({Quote(validationLine)})}}";
+		var remarks = $"{{CliHelpFormatting.DocRemarksLine({HelpTextLiteral(validationLine)})}}";
 		if (continuationIndent is not null)
 		{
 			yield return WriteLine(nameCell + text);
@@ -828,7 +828,7 @@ public sealed partial class CliParserGenerator
 		if (p.Special == BoolSpecialKind.None || p.DefaultValueLiteral == "true")
 		{
 			if (HasShownDefault(p))
-				parts.Add($"[default: {FormatDefaultForHelp(p)}]");
+				parts.Add($"[default: {FormatDefaultForHelpText(p)}]");
 		}
 
 		var envVarName = ComputeEffectiveEnvVarName(p, environmentPrefix);
@@ -840,6 +840,10 @@ public sealed partial class CliParserGenerator
 
 	/// <summary>A <c>null</c> or <c>default</c> default, as in <c>int? n = null</c>, means "not given": help and <c>__schema</c> leave it out.</summary>
 	private static bool HasShownDefault(ParameterModel p) => p.DefaultValueLiteral is not (null or "null" or "default");
+
+	/// <summary>The default as help shows it: a number in the parsing culture (see <see cref="CultureText"/>). <c>__schema</c> stays invariant.</summary>
+	private static string FormatDefaultForHelpText(ParameterModel p) =>
+		IsNumber(p) && p.DefaultValueLiteral is { } literal ? CultureText($"({p.TypeName.TrimEnd('?')})({literal})") : FormatDefaultForHelp(p);
 
 	private static string FormatDefaultForHelp(ParameterModel p)
 	{

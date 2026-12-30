@@ -1,7 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using Nullean.Argh.Builder;
 using Nullean.Argh.Documentation;
 using Nullean.Argh.Help;
+using Nullean.Argh.Parsing;
 using Nullean.Argh.Runtime;
 
 namespace Nullean.Argh;
@@ -39,6 +41,29 @@ public sealed partial class ArghApp : IArghRootBuilder
 
 	/// <summary>Overrides the schema document's <c>version</c> field. Analyzed by the source generator; no-op at runtime.</summary>
 	public ArghApp UseSchemaVersion(string version) => this;
+
+	/// <summary>
+	/// Sets the culture that argument and environment-variable values are parsed with, and that help and errors show numbers in.
+	/// Defaults to <see cref="CultureInfo.InvariantCulture"/>. Keeps the styles set with <see cref="UseParserOptions"/>.
+	/// Unlike the other builder methods this takes effect at runtime: it replaces <see cref="ArghRuntime.ParserOptions"/>.
+	/// </summary>
+	public ArghApp UseCulture(CultureInfo culture)
+	{
+		if (culture is null)
+			throw new ArgumentNullException(nameof(culture));
+		var current = ArghRuntime.ParserOptions;
+		return UseParserOptions(new ParserOptions { Culture = culture, NumberStyles = current.NumberStyles, DateTimeStyles = current.DateTimeStyles });
+	}
+
+	/// <summary>
+	/// Sets how argument and environment-variable values are parsed: the culture, number styles and date styles.
+	/// Unlike the other builder methods this takes effect at runtime: it sets <see cref="ArghRuntime.ParserOptions"/>.
+	/// </summary>
+	public ArghApp UseParserOptions(ParserOptions options)
+	{
+		ArghRuntime.ParserOptions = options ?? throw new ArgumentNullException(nameof(options));
+		return this;
+	}
 
 	/// <summary>Sets a prefix for environment variable fallback names. Analyzed by the source generator; no-op at runtime.</summary>
 	public ArghApp UseEnvironmentPrefix(string prefix) => this;
