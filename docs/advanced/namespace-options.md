@@ -43,7 +43,7 @@ app.MapNamespace<StorageHandlers>("storage", ns =>
 ## Parsing order
 
 :::{note}
-In generated code, parsing follows this order: globals → namespace options along the path → command flags and positionals.
+In generated code, options are read in this order: globals → namespace options along the path → command flags and positionals. The command then binds them all, so a namespace option can also come after the command.
 :::
 
 ## Required parameter injection

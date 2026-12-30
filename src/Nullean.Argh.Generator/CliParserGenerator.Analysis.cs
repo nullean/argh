@@ -547,7 +547,7 @@ public sealed partial class CliParserGenerator
 		BuildAliases(context, app, sorted);
 		// GlobalOptionsModel is set during ProcessAnalyzedInvocationsForNode.
 
-		// Pre-compute injection chains once per command; reused by validation, FixOptionsParamsInCommands, EmitOptionsReconstructLocals, and emit.
+		// Pre-compute injection chains once per command; reused by validation, FixOptionsParamsInCommands, EmitOptionsBinding, and emit.
 		// [NoOptionsInjection] only suppresses handler parameters and AGH0021 — globals/namespaced flags must still splice as OptionsInjected
 		// for short/long parsing and static-field reconstruction after the route segment.
 		app.InjectionChains = app.AllCommands.ToImmutableDictionary(
@@ -904,7 +904,7 @@ public sealed partial class CliParserGenerator
 				: BuildOptionsInjectionChain(app.GlobalOptionsModel, GetNamespaceOptions(app, cmd.RoutePrefix));
 			if (chain.IsEmpty)
 				continue;
-			var (requiredTypeFq, requiredMetaName, requiredBaseNames, _, _, _, _) = chain[chain.Length - 1];
+			var (requiredTypeFq, requiredMetaName, requiredBaseNames, _, _, _) = chain[chain.Length - 1];
 
 			// Check method parameters first.
 			var injected = false;
@@ -944,43 +944,42 @@ public sealed partial class CliParserGenerator
 	/// <summary>
 	/// Returns the ordered chain of options entries (global → most-specific namespace) for injection into a command.
 	/// Walks the registry tree directly so namespace options types with zero own members are still included.
-	/// Each entry carries the static field name (pre-parsed fallback) and a local var name (command-runner reconstruction).
+	/// Each entry carries the name of the local variable that a command runner binds it to.
 	/// All fields are symbol-free (strings / pre-computed ParameterModel arrays).
 	/// </summary>
-	private static ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> BuildOptionsInjectionChain(
+	private static ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> BuildOptionsInjectionChain(
 		OptionsTypeModel? globalOptions,
 		IEnumerable<NamespaceOptions> namespaceOptions
 	)
 	{
-		var result = ImmutableArray.CreateBuilder<(string, string, ImmutableArray<string>, string, string, ImmutableArray<ParameterModel>, ImmutableArray<string>?)>();
+		var result = ImmutableArray.CreateBuilder<(string, string, ImmutableArray<string>, string, ImmutableArray<ParameterModel>, ImmutableArray<string>?)>();
 		if (globalOptions is not null)
-			Add(globalOptions, ImmutableArray<string>.Empty);
+			Add(globalOptions);
 		foreach (var options in namespaceOptions)
 		{
-			// A scope inside another one with the same type replaces it: it starts from the outer one's values.
+			// The same type in an outer scope is the same options.
 			for (var i = result.Count - 1; i >= 0; i--)
 			{
 				if (result[i].Item1 == options.Model.TypeFq)
 					result.RemoveAt(i);
 			}
 
-			Add(options.Model, options.Path);
+			Add(options.Model);
 		}
 
 		return result.ToImmutable();
 
-		void Add(OptionsTypeModel options, ImmutableArray<string> path) =>
+		void Add(OptionsTypeModel options) =>
 			result.Add(
-				(options.TypeFq, options.TypeMetadataName, options.AllBaseTypeMetadataNames, OptionsStaticFieldNameFq(
-					options.TypeFq,
-					path
-				), OptionsLocalVarNameFq(options.TypeFq), options.FlattenedMembers, options.BestCtorParamOrder)
+				(options.TypeFq, options.TypeMetadataName, options.AllBaseTypeMetadataNames, OptionsLocalVarNameFq(
+					options.TypeFq
+				), options.FlattenedMembers, options.BestCtorParamOrder)
 			);
 	}
 
 	/// <summary>
 	/// Removes options-type parameters from each command's <see cref="CommandModel.Parameters"/> so the
-	/// flag-parsing codegen ignores them. They are injected separately via static fields in <see cref="EmitInvocation"/>.
+	/// flag-parsing codegen ignores them. They are bound separately and passed in <see cref="EmitInvocation"/>.
 	/// </summary>
 	private static void FixOptionsParamsInCommands(AppEmitModel app)
 	{
@@ -1029,7 +1028,7 @@ public sealed partial class CliParserGenerator
 				if (p.Kind == ParameterKind.Flag)
 					seen.Add(p.CliLongName);
 
-			foreach (var (_, _, _, _, _, flatMembers, _) in injChain)
+			foreach (var (_, _, _, _, flatMembers, _) in injChain)
 			{
 				foreach (var m in flatMembers)
 				{

@@ -91,14 +91,7 @@ public sealed partial class CliParserGenerator
 		return map.Values.OrderBy(t => t.TypeFq, StringComparer.Ordinal).ToImmutableArray();
 	}
 
-	private static string OptionsStaticFieldName(INamedTypeSymbol type) =>
-		"s_opts_" + DtoMethodSuffix(type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
-
-	/// <summary>Name of the static field with the options that were given for a scope: the app for an empty <paramref name="path"/>, or a namespace.</summary>
-	private static string OptionsStaticFieldNameFq(string typeFq, ImmutableArray<string> path) =>
-		"s_opts_" + DtoMethodSuffix(typeFq) + (path.IsDefaultOrEmpty ? "" : "__" + CommandNamespacePathKey(path));
-
-	/// <summary>Name of the per-command-runner local variable that holds the reconstructed options instance.</summary>
+	/// <summary>Name of the per-command-runner local variable that holds the options instance.</summary>
 	private static string OptionsLocalVarName(INamedTypeSymbol type) =>
 		"__opts_" + DtoMethodSuffix(type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
 

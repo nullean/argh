@@ -24,6 +24,36 @@ public class ParseErrorTests
 	}
 
 	[Test]
+	public void Missing_required_namespace_option_is_reported_by_the_command()
+	{
+		var result = CliHostRunner.Run(new Dictionary<string, string>(StringComparer.Ordinal) { ["NO_COLOR"] = "1" }, "scalars-ns", "show");
+		result.ExitCode.Should().Be(2);
+		var err = ConsoleOutput.Normalize(CliHostRunner.StderrText(result));
+		err.Should().StartWith("Error: missing required flag --span.");
+		err.Should().Contain("--span <timeSpan>");
+		err.Should().Contain($"Run '{CliHostPaths.CliHostAssemblyName} scalars-ns show --help' for usage.");
+	}
+
+	[Test]
+	public void Help_works_without_a_required_namespace_option()
+	{
+		var result = CliHostRunner.Run(new Dictionary<string, string>(StringComparer.Ordinal) { ["NO_COLOR"] = "1" }, "scalars-ns", "show", "--help");
+		result.ExitCode.Should().Be(0);
+		CliHostRunner.StdoutText(result).Should().Contain("--span <timeSpan>");
+	}
+
+	[Test]
+	[Arguments("--severity", "bogus", "dry-run-cmd")]
+	[Arguments("dry-run-cmd", "--severity", "bogus")]
+	public void Invalid_global_option_has_the_same_error_before_and_after_the_command(params string[] args)
+	{
+		var result = CliHostRunner.Run(new Dictionary<string, string>(StringComparer.Ordinal) { ["NO_COLOR"] = "1" }, args);
+		result.ExitCode.Should().Be(2);
+		var err = ConsoleOutput.Normalize(CliHostRunner.StderrText(result));
+		err.Should().StartWith("Error: invalid value for --severity: 'bogus'.");
+	}
+
+	[Test]
 	public void Global_flag_missing_value_prints_flag_help_excerpt()
 	{
 		var result = CliHostRunner.Run(new Dictionary<string, string>(StringComparer.Ordinal) { ["NO_COLOR"] = "1" }, "--severity");

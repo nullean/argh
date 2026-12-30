@@ -500,17 +500,12 @@ public sealed partial class CliParserGenerator
 
 	private static void EmitEntryPointMembers(CodeWriter w, AppEmitModel app, string entryAssemblyName, string entryAssemblyVersion)
 	{
-		// Static fields that hold the parsed global/namespace options instances.
-		// Commands inject these via method or constructor parameters.
-		if (app.GlobalOptionsModel is { } globalOptModel)
-			EmitOptionsStaticField(w, globalOptModel, ImmutableArray<string>.Empty);
-		foreach ((var nsNode, var nsPath) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
+		if (HasOptions(app))
 		{
-			if (nsNode.CommandNamespaceOptionsModel is { } nsModel)
-				EmitOptionsStaticField(w, nsModel, nsPath);
+			w.Line("/// <summary>The global and namespace options given so far on the command line, as text.</summary>");
+			w.Line("private static Dictionary<string, string?> s_givenOptions = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
+			w.Line();
 		}
-
-		w.Line();
 
 		w.Arrow("public static Task<int> RunAsync(string[] args)", "RunWithCancellationAsync(args)");
 		w.Line();
@@ -525,27 +520,13 @@ public sealed partial class CliParserGenerator
 		var deferRootPrefetch = CollectDeferredRootAliasPrefetchFlags(app);
 		if (globalPrefetchMembers.Length > 0 || deferRootPrefetch.Length > 0)
 		{
-			if (app.GlobalOptionsModel is { } g)
-			{
-				EmitOptionsTryParse(
-					w,
-					"TryParseGlobalOptions",
-					globalPrefetchMembers,
-					storeTypeFq: g.TypeFq,
-					storeFieldName: OptionsStaticFieldNameFq(g.TypeFq, ImmutableArray<string>.Empty),
-					storeBestCtorParamOrder: g.BestCtorParamOrder,
-					entryAssemblyName: entryAssemblyName,
-					deferLeadingRootAliasFlags: deferRootPrefetch
-				);
-			}
-			else
-				EmitOptionsTryParse(
-					w,
-					"TryParseGlobalOptions",
-					globalPrefetchMembers,
-					entryAssemblyName: entryAssemblyName,
-					deferLeadingRootAliasFlags: deferRootPrefetch
-				);
+			EmitOptionsTryParse(
+				w,
+				"TryParseGlobalOptions",
+				globalPrefetchMembers,
+				entryAssemblyName: entryAssemblyName,
+				deferLeadingRootAliasFlags: deferRootPrefetch
+			);
 		}
 
 		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
@@ -553,18 +534,7 @@ public sealed partial class CliParserGenerator
 			// Use FLATTENED members (including inherited) so flags from parent options types are
 			// also recognised and consumed between the namespace segment and the sub-command.
 			if (node.CommandNamespaceOptionsModel is { FlattenedMembers.Length: > 0 } nsModel)
-				EmitOptionsTryParse(
-					w,
-					CommandNamespaceOptionsParseMethodName(path),
-					nsModel.FlattenedMembers,
-					storeTypeFq: nsModel.TypeFq,
-					storeFieldName: OptionsStaticFieldNameFq(nsModel.TypeFq, path),
-					storeBestCtorParamOrder: nsModel.BestCtorParamOrder,
-					outerValues: OptionsValueExpressions(
-						BuildOptionsInjectionChain(app.GlobalOptionsModel, GetNamespaceOptions(app, path.RemoveAt(path.Length - 1)))
-					),
-					entryAssemblyName: entryAssemblyName
-				);
+				EmitOptionsTryParse(w, CommandNamespaceOptionsParseMethodName(path), nsModel.FlattenedMembers, entryAssemblyName);
 		}
 
 		EmitTryParseRouteHierarchical(w, app);
@@ -598,12 +568,10 @@ public sealed partial class CliParserGenerator
 
 	private static string CommandNamespacePathKey(ImmutableArray<string> path) => path.IsDefaultOrEmpty ? "Root" : "_" + Naming.PathIdentifier(path);
 
-	private static void EmitOptionsStaticField(CodeWriter w, OptionsTypeModel options, ImmutableArray<string> path)
-	{
-		// Without a default instance the field is set when the scope's options are parsed, before any command reads it.
-		var value = options.HasDefaultInstance ? $"new {options.TypeFq}()" : "default!";
-		w.Line($"private static {options.TypeFq} {OptionsStaticFieldNameFq(options.TypeFq, path)} = {value};");
-	}
+	private static bool HasOptions(AppEmitModel app) =>
+		app.GlobalOptionsModel is { FlattenedMembers.IsEmpty: false } || EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty).Any(
+			static n => n.node.CommandNamespaceOptionsModel is { FlattenedMembers.IsEmpty: false }
+		);
 
 	private static string CommandNamespaceOptionsParseMethodName(ImmutableArray<string> path) =>
 		"TryParseCommandNamespaceOptions_" + CommandNamespacePathKey(path);
@@ -621,6 +589,8 @@ public sealed partial class CliParserGenerator
 			EmitRootSchemaBlock(w);
 			EmitRootPowerShellBlock(w);
 			w.Line("var idx = new int[1];");
+			if (HasOptions(app))
+				w.Line("s_givenOptions = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
 			if (hasLeadingOptionPrefetch)
 				w.Line("if (!TryParseGlobalOptions(args, idx)) return 2;");
 

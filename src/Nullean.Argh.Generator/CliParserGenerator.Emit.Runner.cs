@@ -32,38 +32,6 @@ public sealed partial class CliParserGenerator
 		return null;
 	}
 
-	/// <summary>
-	/// The options that an <c>[AsParameters]</c> type inherits from a global or namespace options type default to what was
-	/// given before the command.
-	/// </summary>
-	private static CommandModel WithGivenOptions(
-		CommandModel cmd,
-		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions
-	)
-	{
-		if (injectedOptions.IsDefaultOrEmpty || cmd.HandlerParamTypes.IsDefaultOrEmpty)
-			return cmd;
-
-		var parameters = cmd.Parameters.ToArray();
-		foreach (var handlerParam in cmd.HandlerParamTypes)
-		{
-			if (!handlerParam.IsAsParameters)
-				continue;
-			var given = injectedOptions.Where(
-				o => o.TypeMetadataName == handlerParam.TypeMetadataName || handlerParam.TypeAllBaseTypeMetadataNames.Contains(o.TypeMetadataName)
-			).ToImmutableArray();
-			var values = OptionsValueExpressions(given);
-			for (var i = 0; i < parameters.Length; i++)
-			{
-				var p = parameters[i];
-				if (p.AsParametersOwnerParamName == handlerParam.Name && p.Kind == ParameterKind.Flag && !p.IsCollection && p.ScalarKind != CliScalarKind.Union)
-					parameters[i] = WithOuterValues(ImmutableArray.Create(p), values)[0];
-			}
-		}
-
-		return cmd with { Parameters = parameters.ToImmutableArray() };
-	}
-
 	private static void EmitCommandRunner(
 		CodeWriter w,
 		CommandModel cmd,
@@ -74,13 +42,12 @@ public sealed partial class CliParserGenerator
 		string? dtoResultTypeFq = null,
 		string? dtoOptionsTypeFq = null,
 		ImmutableArray<string>? dtoOptionsBestCtorParamOrder = null,
-		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions =
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions =
 			default,
 		string? entryAssemblyName = null,
 		string? environmentPrefix = null
 	)
 	{
-		cmd = WithGivenOptions(cmd, injectedOptions);
 		var anyRepeatedCollection = cmd.Parameters.Any(static p => p is { IsCollection: true, Kind: ParameterKind.Flag } && p.CollectionSeparator is null);
 
 		var failureExit = emitDtoTryParse ? "return false" : "return 2";
@@ -312,6 +279,8 @@ public sealed partial class CliParserGenerator
 			}
 
 			w.Line();
+			if (!injectedOptions.IsDefaultOrEmpty && injectedOptions.Any(static o => !o.FlatMembers.IsEmpty))
+				w.Line(AddGivenOptions);
 
 			foreach (var p in cmd.Parameters)
 			{
@@ -342,30 +311,7 @@ public sealed partial class CliParserGenerator
 					continue;
 				}
 
-				var flagKey = Escape(p.CliLongName);
-				var text = ParamTemp(p, "text");
-				var effectiveEnvVar = ComputeEffectiveEnvVarName(p, environmentPrefix);
-				var missingRequired = $"Console.Error.WriteLine($\"Error: missing required flag --{flagKey}.\");";
-				using (w.If($"!flags.TryGetValue(\"{flagKey}\", out var {text})"))
-				{
-					if (effectiveEnvVar != null)
-						EmitEnvironmentFallback(w, p, effectiveEnvVar, text, ParamTemp(p, "envVal"));
-					if (p.IsRequired)
-					{
-						if (effectiveEnvVar != null)
-							EmitParseError(w, $"{text} == null", missingRequired, p, failure);
-						else
-						{
-							w.Line(missingRequired);
-							EmitAfterCliParseErrorHelp(w, p, failure);
-							w.Line(exit);
-						}
-					}
-					else if (effectiveEnvVar == null)
-						w.Line($"{text} = null;");
-				}
-
-				EmitParseAndAssign(w, p, text, p.LocalVarName, failure);
+				EmitValueFlagBinding(w, p, environmentPrefix, failure);
 			}
 
 			var posIndex = 0;
@@ -440,6 +386,38 @@ public sealed partial class CliParserGenerator
 		w.Line();
 	}
 
+	/// <summary>
+	/// Binds a flag that takes one value: from the command line, then its environment variable, else its default. A required
+	/// flag with neither is an error.
+	/// </summary>
+	private static void EmitValueFlagBinding(CodeWriter w, ParameterModel p, string? environmentPrefix, ParseFailure failure)
+	{
+		var flagKey = Escape(p.CliLongName);
+		var text = ParamTemp(p, "text");
+		var effectiveEnvVar = ComputeEffectiveEnvVarName(p, environmentPrefix);
+		var missingRequired = $"Console.Error.WriteLine($\"Error: missing required flag --{flagKey}.\");";
+		using (w.If($"!flags.TryGetValue(\"{flagKey}\", out var {text})"))
+		{
+			if (effectiveEnvVar != null)
+				EmitEnvironmentFallback(w, p, effectiveEnvVar, text, ParamTemp(p, "envVal"));
+			if (p.IsRequired)
+			{
+				if (effectiveEnvVar != null)
+					EmitParseError(w, $"{text} == null", missingRequired, p, failure);
+				else
+				{
+					w.Line(missingRequired);
+					EmitAfterCliParseErrorHelp(w, p, failure);
+					w.Line(failure.Exit + ";");
+				}
+			}
+			else if (effectiveEnvVar == null)
+				w.Line($"{text} = null;");
+		}
+
+		EmitParseAndAssign(w, p, text, p.LocalVarName, failure);
+	}
+
 	/// <summary>Reads the flag's environment variable into <paramref name="text"/> when the command line left it out.</summary>
 	private static void EmitEnvironmentFallback(CodeWriter w, ParameterModel p, string envVar, string text, string envValue)
 	{
@@ -455,7 +433,7 @@ public sealed partial class CliParserGenerator
 		CodeWriter w,
 		CommandModel cmd,
 		ImmutableArray<GlobalMiddlewareRegistration> globalMiddleware,
-		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions,
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions,
 		string? environmentPrefix,
 		ParseFailure failure
 	)
@@ -464,13 +442,11 @@ public sealed partial class CliParserGenerator
 
 		EmitValidationChecks(w, cmd, failure);
 
-		// Reconstruct options instances merging command-level flags with pre-parsed statics.
-		EmitOptionsReconstructLocals(w, injectedOptions, environmentPrefix, failure);
+		EmitOptionsBinding(w, injectedOptions, environmentPrefix, failure);
 		EmitOptionsMemberValidation(w, cmd, injectedOptions, failure);
 		if (!injectedOptions.IsDefaultOrEmpty)
 		{
-			var bound = injectedOptions.Select(static o => o.FlatMembers.IsEmpty ? o.StaticFieldName : o.LocalVarName);
-			w.Line($"ArghServices.Options = new object[] {{ {string.Join(", ", bound)} }};");
+			w.Line($"ArghServices.Options = new object[] {{ {string.Join(", ", injectedOptions.Select(static o => o.LocalVarName))} }};");
 		}
 		EmitRegisteredValidation(w, cmd, injectedOptions, failure);
 
@@ -574,7 +550,7 @@ public sealed partial class CliParserGenerator
 	/// <summary>The bound option objects a handler receives: [AsParameters] objects and injected options, each with its local variable and member-to-flag pairs.</summary>
 	private static List<(string Name, string VarName, List<BoundMember> Flags)> EnumerateBoundObjects(
 		CommandModel cmd,
-		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions
 	)
 	{
 		var result = new List<(string, string, List<BoundMember>)>();
@@ -635,7 +611,7 @@ public sealed partial class CliParserGenerator
 	private static void EmitCommandArguments(
 		CodeWriter w,
 		CommandModel cmd,
-		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions
 	)
 	{
 		w.Line("var __arguments = new global::System.Collections.Generic.List<CommandArgument>();");
@@ -647,7 +623,7 @@ public sealed partial class CliParserGenerator
 	private static void EmitRegisteredValidation(
 		CodeWriter w,
 		CommandModel cmd,
-		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions,
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions,
 		ParseFailure failure
 	)
 	{
@@ -1609,7 +1585,7 @@ public sealed partial class CliParserGenerator
 		CommandModel cmd,
 		string ctExpr = "ct",
 		string? commandContextVar = null,
-		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions =
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions =
 			default
 	)
 	{
@@ -1649,8 +1625,7 @@ public sealed partial class CliParserGenerator
 					continue;
 				}
 
-				// Options-type parameters are injected as locally-reconstructed instances that merge
-				// command-level flags (post-command) with pre-parsed static values (pre-command).
+				// Options-type parameters get the instances that EmitOptionsBinding built.
 				if (!injectedOptions.IsDefaultOrEmpty)
 				{
 					string? localVar = null;

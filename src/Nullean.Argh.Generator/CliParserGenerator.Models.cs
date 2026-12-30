@@ -57,7 +57,7 @@ public sealed partial class CliParserGenerator
 		public ImmutableArray<EnvVarDocEntry> EnvironmentVars = ImmutableArray<EnvVarDocEntry>.Empty;
 		public ImmutableArray<ConfigFileDocEntry> ConfigFiles = ImmutableArray<ConfigFileDocEntry>.Empty;
 		/// <summary>Pre-computed injection chains per command (keyed by <see cref="CommandModel.RunMethodName"/>). Set once in <c>TryBuildAppEmitModel</c> after <c>AllCommands</c> is populated.</summary>
-		public ImmutableDictionary<string, ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)>> InjectionChains = ImmutableDictionary<string, ImmutableArray<(string, string, ImmutableArray<string>, string, string, ImmutableArray<ParameterModel>, ImmutableArray<string>?)>>.Empty;
+		public ImmutableDictionary<string, ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)>> InjectionChains = ImmutableDictionary<string, ImmutableArray<(string, string, ImmutableArray<string>, string, ImmutableArray<ParameterModel>, ImmutableArray<string>?)>>.Empty;
 	}
 
 	private sealed record ArglessNamespaceCodegenEntry(string TypeFq, string Segment);
@@ -73,9 +73,7 @@ public sealed partial class CliParserGenerator
 		/// <summary>Parameter names of the public constructor to call, all matching member names; null for <c>new()</c>. The other members are set in an object initializer.</summary>
 		EquatableArray<string>? BestCtorParamOrder,
 		bool IsPublic,
-		bool IsGeneric,
-		/// <summary>False when <c>new()</c> doesn't compile: a constructor argument or a <c>required</c> member.</summary>
-		bool HasDefaultInstance
+		bool IsGeneric
 	);
 
 	/// <summary>The XML doc summary of an enum member, by C# name.</summary>

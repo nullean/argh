@@ -1,6 +1,6 @@
 # Global options
 
-Share state across commands without repeating parameters on every method signature. Globals are parsed before routing and available to every command.
+Share state across commands without repeating parameters on every method signature. Globals are available to every command, and can be given before or after it.
 
 ## Registration
 
@@ -11,19 +11,20 @@ app.UseGlobalOptions<GlobalOptions>();
 app.Map("build", (GlobalOptions g) => { if (g.Verbose) … });
 ```
 
-Running `myapp build --verbose` applies the global flag.
+`myapp build --verbose` and `myapp --verbose build` both apply the global flag.
 
 ## How it works
 
 - `UseGlobalOptions<T>()` registers the type as the global options record.
-- The generator parses global options **before** routing to a specific command.
+- An option counts wherever it's given. When it's given twice, the last one wins. The command line wins over `[Env]`.
+- A required option can also come after the command. The command reports a missing or invalid option, so `--help` always works.
 - Every command handler can accept the global options type as a parameter.
 - Global options appear in the `Global options:` section of `--help` for every command.
 
 ## Parsing order
 
 :::{note}
-In generated code, parsing follows this order: globals → namespace options along the path → command flags and positionals.
+In generated code, options are read in this order: globals → namespace options along the path → command flags and positionals. The command then binds them all.
 :::
 
 ## Combining with `[AsParameters]`

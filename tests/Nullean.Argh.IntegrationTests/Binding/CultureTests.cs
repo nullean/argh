@@ -166,7 +166,7 @@ public class CultureTests
 	/// <summary>Regression: <c>int</c> and <c>long</c> options after the command used <c>CultureInfo.CurrentCulture</c>.</summary>
 	[Test]
 	public void The_culture_of_the_machine_does_not_matter() =>
-		Output(With("ARGH_TEST_CURRENT_CULTURE", "sv-SE"), "culture", "options", $"--limit={MinusSign}5").Should().StartWith("limit=1|");
+		Error(With("ARGH_TEST_CURRENT_CULTURE", "sv-SE"), "culture", "options", $"--limit={MinusSign}5").Should().Contain("invalid int for --limit");
 
 	[Test]
 	public void Union_case_properties_parse_with_the_options()
