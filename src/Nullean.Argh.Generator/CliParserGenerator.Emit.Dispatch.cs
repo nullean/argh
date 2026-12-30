@@ -464,10 +464,9 @@ public sealed partial class CliParserGenerator
 				environmentPrefix: input.EnvironmentPrefix
 			);
 			EmitPowerShellCommandMethod(w, input.Command);
-			if (input.Command.IsRootDefault)
-				return;
-			EmitCommandCompletion(w, input);
-			EmitCommandSchemaMethod(w, input);
+			EmitCommandCompletion(w, input.Command);
+			if (!input.Command.IsRootDefault)
+				EmitCommandSchemaMethod(w, input);
 		});
 
 	/// <summary>A file with a part of the generated class.</summary>
@@ -616,7 +615,7 @@ public sealed partial class CliParserGenerator
 		using (w.Block("private static async Task<int> RunCoreAsync(string[] args, CancellationToken ct)"))
 		{
 			EmitRootCompletionScriptBlock(w, entryAssemblyName);
-			EmitRootCompleteBlock(w);
+			EmitRootCompleteBlock(w, app);
 			EmitRootSchemaBlock(w);
 			EmitRootPowerShellBlock(w);
 			w.Line("var idx = new int[1];");

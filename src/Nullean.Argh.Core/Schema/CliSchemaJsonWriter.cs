@@ -123,10 +123,42 @@ internal sealed class CliSchemaJsonWriter
 	private void WriteConstraint(CliConstraintSchema c)
 	{
 		WriteString("kind", c.Kind);
-		WriteString("min", c.Min);
-		WriteString("max", c.Max);
+		var isDuration = c.Kind == "timeSpanRange";
+		WriteString("min", isDuration ? ToIsoDuration(c.Min) : c.Min);
+		WriteString("max", isDuration ? ToIsoDuration(c.Max) : c.Max);
 		WriteString("pattern", c.Pattern);
 		WriteStringArray("values", c.Values);
+	}
+
+	/// <summary>
+	/// A duration as cli-schema wants it: <c>5m</c> becomes <c>PT5M</c>, and <c>1.02:00:00.5</c> becomes <c>P1DT2H0.5S</c>.
+	/// Not <c>XmlConvert</c>, which adds <c>System.Xml</c> to an AOT-published app.
+	/// </summary>
+	internal static string? ToIsoDuration(string? value)
+	{
+		if (!ArghTimeSpan.TryParse(value, out var duration))
+			return value;
+		if (duration == TimeSpan.Zero)
+			return "PT0S";
+
+		// Unsigned, as TimeSpan.MinValue has no positive counterpart.
+		var ticks = duration.Ticks < 0 ? unchecked(0UL - (ulong)duration.Ticks) : (ulong)duration.Ticks;
+		var result = new StringBuilder(duration.Ticks < 0 ? "-P" : "P");
+		Append(TimeSpan.TicksPerDay, 'D');
+		if (ticks > 0)
+			result.Append('T');
+		Append(TimeSpan.TicksPerHour, 'H');
+		Append(TimeSpan.TicksPerMinute, 'M');
+		if (ticks > 0)
+			result.Append((ticks / (decimal)TimeSpan.TicksPerSecond).ToString("0.#######", CultureInfo.InvariantCulture)).Append('S');
+		return result.ToString();
+
+		void Append(long unit, char letter)
+		{
+			if (ticks >= (ulong)unit)
+				result.Append((ticks / (ulong)unit).ToString(CultureInfo.InvariantCulture)).Append(letter);
+			ticks %= (ulong)unit;
+		}
 	}
 
 	/// <summary>

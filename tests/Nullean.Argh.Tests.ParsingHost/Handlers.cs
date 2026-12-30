@@ -3,7 +3,13 @@ using Nullean.Argh;
 
 namespace Nullean.Argh.Tests.ParsingHost;
 
-public class GlobalOptions
+public class OutputOptions
+{
+	/// <summary>Output without colour.</summary>
+	public bool Plain { get; set; }
+}
+
+public class GlobalOptions : OutputOptions
 {
 	/// <summary>Less output.</summary>
 	public bool Quiet { get; set; }
@@ -13,6 +19,21 @@ public class ZoneOptions : GlobalOptions
 {
 	/// <summary>-z, The zone.</summary>
 	public string Zone { get; set; } = "none";
+}
+
+/// <summary>An argument with the name and type of a global option.</summary>
+public class NoiseOptions
+{
+	/// <summary>Whether it is quiet.</summary>
+	[Argument]
+	public bool Quiet { get; set; }
+}
+
+/// <summary>Inherits the options of the namespace.</summary>
+public class CopyOptions : ZoneOptions
+{
+	/// <summary>How many copies.</summary>
+	public int Copies { get; set; } = 1;
 }
 
 public record Target([Argument] string Name);
@@ -84,4 +105,14 @@ internal static class Handlers
 	public static void Run() => Print("run");
 
 	public static void RunZone(ZoneOptions options) => Print(options.Zone);
+
+	[NoOptionsInjection]
+	public static void Noise([AsParameters] NoiseOptions options) => Print(options.Quiet);
+
+	public static void Copy([AsParameters] CopyOptions options) => Print(options.Zone, options.Copies);
+
+	/// <param name="verify">-v, Verify it.</param>
+	/// <param name="version">-V, The version.</param>
+	[NoOptionsInjection]
+	public static void Letters(bool verify = false, string version = "none") => Print(verify, version);
 }

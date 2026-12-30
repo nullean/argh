@@ -24,6 +24,7 @@ public sealed partial class CliParserGenerator
 	private static void EmitBuildCliSchemaDocumentHierarchical(CodeWriter w, AppEmitModel app, string entryAssemblyName, string entryAssemblyVersion)
 	{
 		var prefix = app.EnvironmentPrefix;
+		var globals = OptionsMembers(app.GlobalOptionsModel);
 		var args = new List<string>
 		{
 			"1",
@@ -31,22 +32,38 @@ public sealed partial class CliParserGenerator
 			Quote(entryAssemblyVersion),
 			QuoteOrNull(app.RootSummary),
 			"new[] { \"__complete\", \"__completion\", \"__schema\", \"__powershell-module\" }",
-			SchemaOptionsExpression(app.GlobalOptionsModel, prefix),
-			SchemaDefaultHandlerExpression("root", app.Root.RootCommand, entryAssemblyName, prefix),
+			SchemaParametersExpression(globals, ImmutableArray<ParameterModel>.Empty, prefix),
+			SchemaDefaultHandlerExpression("root", app.Root, globals, entryAssemblyName, prefix),
 			SchemaCommandsExpression(app.Root),
-			SchemaNamespacesExpression(app.Root.Children, entryAssemblyName, prefix),
+			SchemaNamespacesExpression(app.Root.Children, globals, entryAssemblyName, prefix),
 		};
 		if (SchemaEnvironmentExpression(app) is { } environment)
 			args.Add("Environment: " + environment);
 		w.Arrow("internal static ArghCliSchemaDocument BuildCliSchemaDocument()", CodeWriter.ItemList("new ArghCliSchemaDocument(", args, ",", ")", ""));
 	}
 
-	/// <summary>The flags of a global or namespace options type.</summary>
-	private static string SchemaOptionsExpression(OptionsTypeModel? options, string? environmentPrefix) =>
-		SchemaParametersExpression(options?.Members.Where(static p => p.Kind == ParameterKind.Flag) ?? Enumerable.Empty<ParameterModel>(), environmentPrefix);
+	/// <summary>
+	/// The flags and positionals of a command or options type. One that is an option of an enclosing scope, in <paramref name="inScope"/>,
+	/// is listed only there.
+	/// </summary>
+	private static string SchemaParametersExpression(
+		ImmutableArray<ParameterModel> parameters,
+		ImmutableArray<ParameterModel> inScope,
+		string? environmentPrefix
+	)
+	{
+		var own = parameters.Where(p => p.Kind is ParameterKind.Flag or ParameterKind.Positional && !inScope.Any(o => IsSameOption(o, p)));
+		return CodeWriter.NewArray("CliParameterSchema", ExpandUnionSchemaRows(own).Select(p => CliParameterSchemaExpression(p, environmentPrefix)).ToList());
+	}
 
-	private static string SchemaParametersExpression(IEnumerable<ParameterModel> parameters, string? environmentPrefix) =>
-		CodeWriter.NewArray("CliParameterSchema", ExpandUnionSchemaRows(parameters).Select(p => CliParameterSchemaExpression(p, environmentPrefix)).ToList());
+	/// <summary>Whether <paramref name="p"/> is <paramref name="option"/>, inherited by an options or <c>[AsParameters]</c> type.</summary>
+	private static bool IsSameOption(ParameterModel option, ParameterModel p) =>
+		option.Kind == p.Kind && string.Equals(option.CliLongName, p.CliLongName, StringComparison.OrdinalIgnoreCase) && option.SymbolName ==
+			(p.AsParametersClrName ?? p.SymbolName) && option.TypeName == p.TypeName;
+
+	/// <summary>The options of every scope a command is in.</summary>
+	private static ImmutableArray<ParameterModel> OptionsInScope(OptionsTypeModel? globals, IEnumerable<NamespaceOptions> namespaces) =>
+		OptionsMembers(globals).AddRange(namespaces.SelectMany(static o => o.Model.FlattenedMembers));
 
 	/// <summary>A union's case flags follow its selector, one parameter each.</summary>
 	private static List<ParameterModel> ExpandUnionSchemaRows(IEnumerable<ParameterModel> parameters)
@@ -62,25 +79,32 @@ public sealed partial class CliParserGenerator
 		return rows;
 	}
 
-	private static string SchemaDefaultHandlerExpression(string kind, CommandModel? rootCmd, string entryAssemblyName, string? environmentPrefix)
+	/// <summary>The command that runs when the root or a namespace is given no name: a handler of its own, or an alias for a command.</summary>
+	private static string SchemaDefaultHandlerExpression(
+		string kind,
+		RegistryNode node,
+		ImmutableArray<ParameterModel> inScope,
+		string entryAssemblyName,
+		string? environmentPrefix
+	)
 	{
-		if (rootCmd is not { IsRootDefault: true } rc)
+		if ((node.RootCommand ?? node.RootAlias) is not { } handler)
 			return "null";
 
-		return CodeWriter.New(
-			"CliDefaultHandlerSchema",
-			[
-				Quote(kind),
-				QuoteOrNull(rc.SummaryOneLiner),
-				QuoteOrNull(rc.RemarksRendered),
-				QuoteOrNull(BuildCommandUsageSynopsisTail(rc, entryAssemblyName)),
-				SchemaExamplesExpression(rc.ExamplesRendered),
-				SchemaParametersExpression(
-					rc.Parameters.Where(static p => p.Kind is not (ParameterKind.Injected or ParameterKind.EnvironmentOnly)),
-					environmentPrefix
-				),
-			]
-		);
+		// Without the name of the command: the user doesn't type it.
+		var usage = string.Join(" ", new[] { entryAssemblyName }.Concat(handler.RoutePrefix).Append(handler.UsageHints)).TrimEnd();
+		var args = new List<string>
+		{
+			Quote(kind),
+			QuoteOrNull(handler.SummaryOneLiner),
+			QuoteOrNull(handler.RemarksRendered),
+			Quote(usage),
+			SchemaExamplesExpression(handler.ExamplesRendered),
+			SchemaParametersExpression(handler.Parameters, inScope, environmentPrefix),
+		};
+		if (handler.IsHiddenInSchema)
+			args.Add("Hidden: true");
+		return CodeWriter.New("CliDefaultHandlerSchema", args);
 	}
 
 	private static string SchemaCommandsExpression(RegistryNode node) =>
@@ -100,12 +124,17 @@ public sealed partial class CliParserGenerator
 	{
 		w.Arrow(
 			$"private static CliCommandSchema {CommandSchemaMethodName(input.Command)}()",
-			CliCommandSchemaExpression(input.Command, input.AssemblyName, input.EnvironmentPrefix)
+			CliCommandSchemaExpression(input.Command, OptionsInScope(input.GlobalOptions, input.NamespaceOptions), input.AssemblyName, input.EnvironmentPrefix)
 		);
 		w.Line();
 	}
 
-	private static string CliCommandSchemaExpression(CommandModel cmd, string entryAssemblyName, string? environmentPrefix)
+	private static string CliCommandSchemaExpression(
+		CommandModel cmd,
+		ImmutableArray<ParameterModel> inScope,
+		string entryAssemblyName,
+		string? environmentPrefix
+	)
 	{
 		var args = new List<string>
 		{
@@ -115,10 +144,7 @@ public sealed partial class CliParserGenerator
 			QuoteOrNull(cmd.RemarksRendered),
 			QuoteOrNull(BuildCommandUsageSynopsisTail(cmd, entryAssemblyName)),
 			SchemaExamplesExpression(cmd.ExamplesRendered),
-			SchemaParametersExpression(
-				cmd.Parameters.Where(static p => p.Kind is not (ParameterKind.Injected or ParameterKind.EnvironmentOnly)),
-				environmentPrefix
-			),
+			SchemaParametersExpression(cmd.Parameters, inScope, environmentPrefix),
 		};
 		if (!cmd.CommandAliases.IsDefaultOrEmpty)
 			args.Add("Aliases: " + InlineStringArray(cmd.CommandAliases));
@@ -158,6 +184,7 @@ public sealed partial class CliParserGenerator
 
 	private static string SchemaNamespacesExpression(
 		List<RegistryNode.NamedCommandNamespaceChild> children,
+		ImmutableArray<ParameterModel> inScope,
 		string entryAssemblyName,
 		string? environmentPrefix
 	) =>
@@ -165,23 +192,30 @@ public sealed partial class CliParserGenerator
 			"CliNamespaceSchema",
 			children
 				.OrderBy(c => c.Segment, StringComparer.OrdinalIgnoreCase)
-				.Select(ch => CliNamespaceSchemaExpression(ch, entryAssemblyName, environmentPrefix))
+				.Select(ch => CliNamespaceSchemaExpression(ch, inScope, entryAssemblyName, environmentPrefix))
 				.ToList()
 		);
 
-	private static string CliNamespaceSchemaExpression(RegistryNode.NamedCommandNamespaceChild ch, string entryAssemblyName, string? environmentPrefix)
+	private static string CliNamespaceSchemaExpression(
+		RegistryNode.NamedCommandNamespaceChild ch,
+		ImmutableArray<ParameterModel> enclosing,
+		string entryAssemblyName,
+		string? environmentPrefix
+	)
 	{
 		var node = ch.Node;
+		var options = OptionsMembers(node.CommandNamespaceOptionsModel);
+		var inScope = enclosing.AddRange(options);
 		return CodeWriter.New(
 			"CliNamespaceSchema",
 			[
 				Quote(ch.Segment),
 				QuoteOrNull(ch.SummaryOneLiner),
 				QuoteOrNull(FlattenTypeRemarksInnerXml(node.RemarksInnerXml)),
-				SchemaOptionsExpression(node.CommandNamespaceOptionsModel, environmentPrefix),
-				SchemaDefaultHandlerExpression("namespace", node.RootCommand, entryAssemblyName, environmentPrefix),
+				SchemaParametersExpression(options, enclosing, environmentPrefix),
+				SchemaDefaultHandlerExpression("namespace", node, inScope, entryAssemblyName, environmentPrefix),
 				SchemaCommandsExpression(node),
-				SchemaNamespacesExpression(node.Children, entryAssemblyName, environmentPrefix),
+				SchemaNamespacesExpression(node.Children, inScope, entryAssemblyName, environmentPrefix),
 			]
 		);
 	}
@@ -342,7 +376,8 @@ public sealed partial class CliParserGenerator
 						parts.Add($"new CliConstraintSchema(\"range\", Min: {QuoteOrNull(r.MinText)}, Max: {QuoteOrNull(r.MaxText)})");
 						break;
 					case TimeSpanRangeConstraint ts:
-						parts.Add($"new CliConstraintSchema(\"timeSpanRange\", Min: {Quote(ts.MinLiteral)}, Max: {Quote(ts.MaxLiteral)})");
+						// CliSchemaJsonWriter writes them as ISO 8601 durations
+						parts.Add($"new CliConstraintSchema(\"timeSpanRange\", Min: {ts.MinLiteral}, Max: {ts.MaxLiteral})");
 						break;
 					case CollectionCountConstraint cc:
 						var ccMin = cc.Min.HasValue ? $"\"{cc.Min.Value}\"" : "null";
@@ -373,7 +408,7 @@ public sealed partial class CliParserGenerator
 						parts.Add($"new CliConstraintSchema(\"uriScheme\", Values: {InlineStringArray(us.Schemes)})");
 						break;
 					case FileExtensionsConstraint fe:
-						parts.Add($"new CliConstraintSchema(\"fileExtensions\", Values: {InlineStringArray(fe.Extensions)})");
+						parts.Add($"new CliConstraintSchema(\"fileExtensions\", Values: {InlineStringArray(fe.Extensions.Select(static e => "." + e))})");
 						break;
 					case ExistingPathConstraint:
 						parts.Add("new CliConstraintSchema(\"existing\")");
@@ -397,6 +432,11 @@ public sealed partial class CliParserGenerator
 				}
 			}
 		}
+
+		// enumValues is for the type enum only; a collection of enums is an array of strings
+		var restricted = !p.Validations.IsDefaultOrEmpty && p.Validations.Any(static v => v is AllowedValuesConstraint);
+		if (p.IsCollection && !restricted && ElementEnumValues(p).ToList() is { Count: > 0 } members)
+			parts.Add($"new CliConstraintSchema(\"allowed\", Values: {InlineStringArray(members)})");
 
 		// expandUserProfile is an Argh path-expansion behaviour, not a cli-schema constraint kind — omit it
 
