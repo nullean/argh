@@ -17,7 +17,7 @@ namespace Nullean.Argh;
 public sealed partial class CliParserGenerator
 {
 	private sealed record CommandModel(
-		ImmutableArray<string> RoutePrefix,
+		EquatableArray<string> RoutePrefix,
 		string CommandName,
 		string RunMethodName,
 		string ContainingTypeFq,
@@ -27,11 +27,11 @@ public sealed partial class CliParserGenerator
 		string ReturnTypeFq,
 		bool ReturnIsAsync,
 		bool ReturnIsVoid,
-		ImmutableArray<ParameterModel> Parameters,
+		EquatableArray<ParameterModel> Parameters,
 		bool HandlerHasNoOptionsInjection,
-		ImmutableArray<HandlerParam> HandlerParamTypes,
+		EquatableArray<HandlerParam> HandlerParamTypes,
 		SourceSpanInfo HandlerSpanInfo,
-		ImmutableArray<(string Name, string TypeMetadataName)> ContainingTypeCtorParams,
+		EquatableArray<(string Name, string TypeMetadataName)> ContainingTypeCtorParams,
 		string HandlerDocCommentId,
 		string SummaryOneLiner,
 		string RemarksRendered,
@@ -39,20 +39,20 @@ public sealed partial class CliParserGenerator
 		string RemarksInnerXml,
 		string ExamplesRendered,
 		string UsageHints,
-		ImmutableArray<(string Fq, bool HasParameterlessCtor)> CommandMiddlewareData,
+		EquatableArray<(string Fq, bool HasParameterlessCtor)> CommandMiddlewareData,
 		bool IsRootDefault = false,
 		bool IsLambda = false,
 		string LambdaStorageKey = "",
 		string LambdaDelegateFq = "",
 		bool IsIntrinsic = false,
-		ImmutableArray<string> CommandAliases = default,
+		EquatableArray<string> CommandAliases = default,
 		bool IsHidden = false,
 		bool IsHiddenInSchema = false,
 		bool IsDeprecated = false,
 		string? DeprecationMessage = null,
 		CommandIntentData? Intent = null,
 		CommandOutputData? Output = null,
-		ImmutableArray<AliasSpec> AliasSpecs = default
+		EquatableArray<AliasSpec> AliasSpecs = default
 	)
 	{
 		/// <summary>Overload for the per-invocation Select step — uses <see cref="DiagnosticAccumulator"/> instead of SourceProductionContext.</summary>

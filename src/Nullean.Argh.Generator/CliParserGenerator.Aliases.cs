@@ -9,14 +9,14 @@ namespace Nullean.Argh;
 public sealed partial class CliParserGenerator
 {
 	/// <summary>An alias or shortcut declared by an attribute on a command method. Single segment: a sibling; several: a path from the app root.</summary>
-	private sealed record AliasSpec(ImmutableArray<string> Path, bool Visible, bool Notice);
+	private sealed record AliasSpec(EquatableArray<string> Path, bool Visible, bool Notice);
 
 	/// <summary><c>MapAlias</c> / <c>MapShortcut</c> call site; paths are absolute.</summary>
 	private sealed record AIMapAlias(
 		string FilePath,
 		int SpanStart,
-		ImmutableArray<string> From,
-		ImmutableArray<string> To,
+		EquatableArray<string> From,
+		EquatableArray<string> To,
 		bool Visible,
 		bool Notice,
 		string? RewriteFq = null,
@@ -25,8 +25,8 @@ public sealed partial class CliParserGenerator
 
 	/// <summary>A resolved alias: invoking <see cref="From"/> runs the command or namespace at <see cref="To"/>.</summary>
 	private sealed record AppAlias(
-		ImmutableArray<string> From,
-		ImmutableArray<string> To,
+		EquatableArray<string> From,
+		EquatableArray<string> To,
 		bool Visible,
 		bool Notice,
 		bool TargetIsNamespace,
@@ -180,7 +180,7 @@ public sealed partial class CliParserGenerator
 	private static string AliasKey(IEnumerable<string> path) => string.Join(" ", path).ToLowerInvariant();
 
 	/// <summary>Resolves attribute and call-site aliases against the registry tree into <see cref="AppEmitModel.Aliases"/>.</summary>
-	private static void BuildAliases(SourceProductionContext context, AppEmitModel app, List<AnalyzedInvocation> sorted)
+	private static void BuildAliases(DiagnosticSink context, AppEmitModel app, List<AnalyzedInvocation> sorted)
 	{
 		var commandPaths = new HashSet<string>();
 		var namespacePaths = new HashSet<string>();
@@ -213,7 +213,7 @@ public sealed partial class CliParserGenerator
 				var target = AppendSegment(path, cmd.CommandName);
 				foreach (var spec in cmd.AliasSpecs)
 				{
-					var from = spec.Path.Length == 1 ? AppendSegment(path, spec.Path[0]) : spec.Path;
+					var from = spec.Path.Length == 1 ? AppendSegment(path, spec.Path[0]) : spec.Path.AsImmutableArray();
 					raw.Add((from, target, spec.Visible, spec.Notice, cmd.HandlerSpanInfo.ToLocation(), null));
 				}
 			}
@@ -229,7 +229,7 @@ public sealed partial class CliParserGenerator
 			if (ai is not AIMapAlias m)
 				continue;
 			if (m.RewriteInvalid)
-				context.ReportDiagnostic(Diagnostic.Create(AliasRewriteInvalid, Location.None, string.Join(" ", m.From)));
+				context.ReportDiagnostic(DiagnosticInfo.Create(AliasRewriteInvalid, Location.None, string.Join(" ", m.From)));
 			else
 				raw.Add((m.From, m.To, m.Visible, m.Notice, Location.None, m.RewriteFq));
 		}
@@ -243,7 +243,7 @@ public sealed partial class CliParserGenerator
 			var isNs = namespacePaths.Contains(toKey);
 			if (!isCmd && !isNs)
 			{
-				context.ReportDiagnostic(Diagnostic.Create(AliasTargetNotFound, loc, string.Join(" ", from), string.Join(" ", to)));
+				context.ReportDiagnostic(DiagnosticInfo.Create(AliasTargetNotFound, loc, string.Join(" ", from), string.Join(" ", to)));
 				continue;
 			}
 
@@ -256,7 +256,7 @@ public sealed partial class CliParserGenerator
 
 			if (collides)
 			{
-				context.ReportDiagnostic(Diagnostic.Create(AliasCollision, loc, string.Join(" ", from)));
+				context.ReportDiagnostic(DiagnosticInfo.Create(AliasCollision, loc, string.Join(" ", from)));
 				continue;
 			}
 

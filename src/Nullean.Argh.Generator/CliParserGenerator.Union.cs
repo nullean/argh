@@ -179,7 +179,7 @@ public sealed partial class CliParserGenerator
 	/// the command's scope. The scoped option would consume the token, so the case flag could never bind.
 	/// The per-command check (<see cref="ReportUnionFlagCollisionsAcc"/>) cannot see these options.
 	/// </summary>
-	private static void ValidateUnionFlagsAgainstScopedOptions(SourceProductionContext context, AppEmitModel app)
+	private static void ValidateUnionFlagsAgainstScopedOptions(DiagnosticSink context, AppEmitModel app)
 	{
 		foreach (var cmd in app.AllCommands)
 		{
@@ -235,7 +235,7 @@ public sealed partial class CliParserGenerator
 				foreach (var name in names)
 				{
 					if (scoped.TryGetValue(name, out var scope) && reported.Add(name))
-						context.ReportDiagnostic(Diagnostic.Create(UnionFlagCollision, location, p.SymbolName, $"--{name} (also in {scope})"));
+						context.ReportDiagnostic(DiagnosticInfo.Create(UnionFlagCollision, location, p.SymbolName, $"--{name} (also in {scope})"));
 				}
 			}
 		}

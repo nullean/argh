@@ -37,6 +37,14 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 	private static readonly Regex WhitespaceCollapsePattern = new(@"\s+", RegexOptions.Compiled);
 	private static readonly Regex IdentifierSegmentPattern = new(@"^[a-zA-Z0-9_-]+$", RegexOptions.Compiled);
 
+	/// <summary>Whether a node looks like a call that registers something, going by syntax alone.</summary>
+	private static bool IsRegistration(SyntaxNode node)
+	{
+		if (node is not InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax member } invocation)
+			return false;
+		return IsTrackedArghInvocation(invocation, member, member.Name.Identifier.Text);
+	}
+
 	/// <summary>Syntax-only filter for Argh builder invocations; <c>Map</c> is narrowed to generic or two-arg forms.</summary>
 	private static bool IsTrackedArghInvocation(InvocationExpressionSyntax inv, MemberAccessExpressionSyntax ma, string methodName)
 	{
@@ -102,86 +110,87 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 
 	public void Initialize(IncrementalGeneratorInitializationContext context)
 	{
-		RegisterPolyfills(context);
+		// ── Compilation ── the last one whose declarations differ. An edit in the body of a handler, or any other edit that
+		// can't change the CLI, stops here: nothing below looks at a symbol, except to place the diagnostics.
+		var declarations = context.CompilationProvider.WithComparer(new DeclarationComparer(IsRegistration));
 
-		// ── Assembly metadata ── stable, only changes on version bump
-		var assemblyInfo = context.CompilationProvider.Select(
+		RegisterPolyfills(context, declarations);
+
+		var assemblyInfo = declarations.Select(
 			static (c, _) => (Name: c.Assembly.Identity.Name ?? "app", Ver: GetEntryAssemblyDisplayVersion(c), SchemaVer: GetEntryAssemblyMajorVersion(c))
-		);
+		).WithTrackingName(TrackingNames.AssemblyInfo);
 
-		// ── Parse options ── changes only when LangVersion/nullable/defines change
-		var parseOpts = context.ParseOptionsProvider.Select(static (o, _) => o as CSharpParseOptions ?? CSharpParseOptions.Default);
-
-		// ── Capabilities from metadata references ──
-		var capabilities = context.MetadataReferencesProvider.Collect().Select(static (refs, _) => ReferenceMetadataCapabilities.Compute(refs));
-
-		// ── Artifacts layout — used for robust XML doc resolution from cross-assembly references ──
-		// ArtifactsPath (from <ArtifactsPath>) is exposed via CompilerVisibleProperty in
-		// build/Nullean.Argh.Core.props so that the generator can resolve companion XML documentation
-		// files for types in projects that use <UseArtifactsOutput>true</UseArtifactsOutput>.
-		var artifactsPath = context.AnalyzerConfigOptionsProvider.Select(static (opts, _) =>
-		{
-			opts.GlobalOptions.TryGetValue("build_property.ArtifactsPath", out var path);
-			return string.IsNullOrWhiteSpace(path) ? null : path!.Trim();
-		});
-
-		// ── Per-invocation semantic analysis — cached per-invocation by Roslyn ──
-		// Each invocation is analyzed independently and produces a symbol-free AnalyzedInvocation.
-		// Roslyn caches the result per invocation; only changed invocations are re-analyzed.
-		var analyzed = context
+		// ── Files with registrations ── from syntax alone. A syntax provider that asked for symbols would bind every
+		// registration again on every keystroke, because Roslyn runs it for each new compilation.
+		var registrationFiles = context
 			.SyntaxProvider
-			.CreateSyntaxProvider(static (node, _) =>
-			{
-				if (node is not InvocationExpressionSyntax inv || inv.Expression is not MemberAccessExpressionSyntax ma)
-					return false;
-				var methodName = ma.Name switch
-				{
-					GenericNameSyntax gn => gn.Identifier.Text,
-					SimpleNameSyntax sn => sn.Identifier.Text,
-					_ => (string?)null
-				};
-				return methodName is not null && IsTrackedArghInvocation(inv, ma, methodName);
-			}, static (ctx, ct) =>
-			{
-				var invocation = (InvocationExpressionSyntax)ctx.Node;
-				if (invocation.Expression is not MemberAccessExpressionSyntax member)
-					return null;
-				var receiverType = ctx.SemanticModel.GetTypeInfo(member.Expression, ct).Type;
-				if (receiverType is null)
-					return null;
-				// Quick namespace filter — only Nullean.Argh types
-				if (!IsArghNamespace(receiverType))
-				{
-					if (receiverType is not INamedTypeSymbol named2)
-						return null;
-					var isArgh = false;
-					foreach (var iface in named2.AllInterfaces)
-					{
-						if (IsArghNamespace(iface))
-						{
-							isArgh = true;
-							break;
-						}
-					}
-					if (!isArgh)
-						return null;
-				}
-				return AnalyzeInvocation(invocation, ctx.SemanticModel, ct);
+			.CreateSyntaxProvider(static (node, _) => IsRegistration(node), static (ctx, _) => ctx.Node.SyntaxTree.FilePath)
+			.Collect()
+			.Select(static (paths, _) => new EquatableArray<string>(paths.Distinct(StringComparer.Ordinal).ToImmutableArray()))
+			.WithTrackingName(TrackingNames.RegistrationFiles);
 
-				static bool IsArghNamespace(ITypeSymbol t) =>
-					t.ContainingNamespace?.ToDisplayString().StartsWith("Nullean.Argh", StringComparison.Ordinal) == true;
-			})
-			.Where(x => x is not null)
-			.Select(static (x, _) => x!)
-			.Collect();
+		// ── Semantic analysis ── one symbol-free AnalyzedInvocation per registration.
+		var analyzed = declarations
+			.Combine(registrationFiles)
+			.SelectMany(static (input, ct) => AnalyzeRegistrations(input.Left, input.Right, ct))
+			.WithTrackingName(TrackingNames.AnalyzedInvocation)
+			.Collect()
+			.WithTrackingName(TrackingNames.AnalyzedInvocations);
 
-		var combined = analyzed.Combine(assemblyInfo).Combine(capabilities).Combine(parseOpts).Combine(artifactsPath);
-
-		context.RegisterSourceOutput(combined, static (spc, tuple) =>
+		// ── Diagnostics ── their positions are those of the compilation that was analyzed, so each is moved to where its
+		// code is now. Without diagnostics there is nothing to run.
+		var diagnostics = analyzed.SelectMany(static (invocations, _) => FindDiagnostics(invocations)).WithTrackingName(TrackingNames.Diagnostics);
+		context.RegisterSourceOutput(diagnostics.Combine(declarations).Combine(context.CompilationProvider), static (spc, input) =>
 		{
-			var ((((analyzedArray, (asmName, asmVer, asmSchemaVer)), caps), po), artifactsPathValue) = tuple;
-			Execute(spc, analyzedArray, asmName, asmVer, asmSchemaVer, caps, po, artifactsPathValue);
+			var ((diagnostic, analyzedCompilation), compilation) = input;
+			spc.ReportDiagnostic(diagnostic.ToDiagnostic(analyzedCompilation, compilation, spc.CancellationToken));
 		});
+
+		// ── Source ── takes the same records without positions, so an edit that only moves handlers or registrations
+		// regenerates nothing.
+		var positionFree = analyzed.Select(static (invocations, _) => RemovePositions(invocations)).WithTrackingName(TrackingNames.PositionFreeInvocations);
+
+		context.RegisterSourceOutput(positionFree.Combine(assemblyInfo), static (spc, tuple) =>
+		{
+			var (invocations, (asmName, asmVer, asmSchemaVer)) = tuple;
+			Execute(spc, invocations, asmName, asmVer, asmSchemaVer);
+		});
+	}
+
+	private static ImmutableArray<AnalyzedInvocation> AnalyzeRegistrations(Compilation compilation, EquatableArray<string> files, CancellationToken ct)
+	{
+		var paths = new HashSet<string>(files, StringComparer.Ordinal);
+		var result = ImmutableArray.CreateBuilder<AnalyzedInvocation>();
+		foreach (var tree in compilation.SyntaxTrees)
+		{
+			if (!paths.Contains(tree.FilePath))
+				continue;
+			var model = compilation.GetSemanticModel(tree);
+			foreach (var node in tree.GetRoot(ct).DescendantNodes().Where(IsRegistration))
+			{
+				ct.ThrowIfCancellationRequested();
+				var invocation = (InvocationExpressionSyntax)node;
+				var receiver = model.GetTypeInfo(((MemberAccessExpressionSyntax)invocation.Expression).Expression, ct).Type;
+				if (IsArghType(receiver) && AnalyzeInvocation(invocation, model, ct) is { } registration)
+					result.Add(registration);
+			}
+		}
+
+		return result.ToImmutable();
+
+		static bool IsArghType(ITypeSymbol? type) =>
+			type is not null && (IsArghNamespace(type) || (type is INamedTypeSymbol named && named.AllInterfaces.Any(IsArghNamespace)));
+
+		static bool IsArghNamespace(ITypeSymbol t) => t.ContainingNamespace?.ToDisplayString().StartsWith("Nullean.Argh", StringComparison.Ordinal) == true;
+	}
+
+	private static ImmutableArray<DiagnosticInfo> FindDiagnostics(ImmutableArray<AnalyzedInvocation> invocations)
+	{
+		if (invocations.IsDefaultOrEmpty)
+			return ImmutableArray<DiagnosticInfo>.Empty;
+		var found = ImmutableArray.CreateBuilder<DiagnosticInfo>();
+		TryBuildAppEmitModel(new DiagnosticSink(found.Add), invocations, out _);
+		return found.ToImmutable();
 	}
 
 	/// <summary>New Execute — fully incremental: no Compilation reference, works with symbol-free AnalyzedInvocation[].</summary>
@@ -190,10 +199,7 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 		ImmutableArray<AnalyzedInvocation> analyzed,
 		string entryAsmName,
 		string entryAsmVersion,
-		string entrySchemaVersion,
-		ReferenceMetadataCapabilities.Capabilities referenceCapabilities,
-		CSharpParseOptions parseOpts,
-		string? artifactsPath = null
+		string entrySchemaVersion
 	)
 	{
 		if (analyzed.IsDefaultOrEmpty)
@@ -202,7 +208,7 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 			return;
 		}
 
-		var built = TryBuildAppEmitModel(context, analyzed, out var appModel);
+		var built = TryBuildAppEmitModel(DiagnosticSink.None, analyzed, out var appModel);
 		if (appModel is not null)
 			EmitNamespaceSegmentCodegen(context, appModel);
 
@@ -212,7 +218,7 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 			return;
 		}
 
-		EmitApp(context, appModel, parseOpts, entryAsmName, entryAsmVersion, entrySchemaVersion, referenceCapabilities);
+		EmitApp(context, appModel, entryAsmName, entryAsmVersion, entrySchemaVersion);
 	}
 
 	/// <summary>Legacy Execute — kept for reference / fallback; not wired into the pipeline.</summary>

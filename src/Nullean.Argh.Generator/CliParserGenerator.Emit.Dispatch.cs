@@ -382,15 +382,11 @@ public sealed partial class CliParserGenerator
 	private static void EmitApp(
 		SourceProductionContext context,
 		AppEmitModel app,
-		CSharpParseOptions parseOptions,
 		string entryAssemblyName,
 		string entryAssemblyVersion,
-		string entrySchemaVersion,
-		ReferenceMetadataCapabilities.Capabilities referenceCapabilities
+		string entrySchemaVersion
 	)
 	{
-		_ = referenceCapabilities;
-		_ = parseOptions; // no longer needed for DTO building; kept in signature for future use
 		var dtoTargets = CollectDtoBindingTargets(app);
 		var root = GetArghGeneratedRootTypeName(entryAssemblyName);
 		EmitHierarchical(context, app, dtoTargets, entryAssemblyName, entryAssemblyVersion, entrySchemaVersion, root);

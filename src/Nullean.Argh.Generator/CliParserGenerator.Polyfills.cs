@@ -27,14 +27,14 @@ public sealed partial class CliParserGenerator
 	/// Its own output, apart from the command models: an edit runs only the metadata-name lookups, and the file is written again only when the
 	/// answer changes.
 	/// </summary>
-	private static void RegisterPolyfills(IncrementalGeneratorInitializationContext context)
+	private static void RegisterPolyfills(IncrementalGeneratorInitializationContext context, IncrementalValueProvider<Compilation> declarations)
 	{
-		var needs = context.CompilationProvider.Select(static (c, _) => DetectPolyfillNeeds(c)).WithTrackingName(PolyfillsTrackingName);
+		var needs = declarations.Select(static (c, _) => DetectPolyfillNeeds(c)).WithTrackingName(PolyfillsTrackingName);
 		context.RegisterSourceOutput(needs, static (spc, n) => EmitPolyfills(spc, n));
 	}
 
 	/// <summary>
-	/// Runs once per compilation, so it does only a few metadata-name lookups. The compilation it sees never contains
+	/// Does only a few metadata-name lookups. The compilation it sees never contains
 	/// this generator's own output, so an emitted polyfill can't switch the answer off again.
 	/// </summary>
 	private static PolyfillNeeds DetectPolyfillNeeds(Compilation compilation)

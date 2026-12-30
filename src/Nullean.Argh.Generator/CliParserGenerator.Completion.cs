@@ -30,7 +30,7 @@ public sealed partial class CliParserGenerator
 	private static void EmitCompletionHierarchical(CodeWriter w, AppEmitModel app)
 	{
 		var globalMembers = app.GlobalOptionsModel is { FlattenedMembers.Length: > 0 }
-			? app.GlobalOptionsModel.FlattenedMembers
+			? app.GlobalOptionsModel.FlattenedMembers.AsImmutableArray()
 			: ImmutableArray<ParameterModel>.Empty;
 
 		w.Line("private static readonly string[] __c_meta_root = new string[] { \"--help\", \"-h\", \"--version\" };");

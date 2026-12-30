@@ -371,6 +371,30 @@ public sealed partial class CliParserGenerator
 			_diagnostics is null ? ImmutableArray<PendingDiagnostic>.Empty : _diagnostics.ToImmutableArray();
 	}
 
+	/// <summary>
+	/// Receives the diagnostics found while the app model is built. The emit pass passes <see cref="None"/>: its input has
+	/// no source positions, and the diagnostics output reports the same diagnostics with their locations.
+	/// </summary>
+	private readonly struct DiagnosticSink(Action<DiagnosticInfo>? report)
+	{
+		public static readonly DiagnosticSink None = new(null);
+
+		public void ReportDiagnostic(DiagnosticInfo diagnostic) => report?.Invoke(diagnostic);
+	}
+
+	/// <summary>A <see cref="Diagnostic"/> as a value, so it can go through the pipeline and move with the code it is about.</summary>
+	private readonly record struct DiagnosticInfo(DiagnosticDescriptor Descriptor, SourceSpanInfo Span, EquatableArray<string> Args)
+	{
+		public static DiagnosticInfo Create(DiagnosticDescriptor descriptor, Location location, params string[] args) =>
+			new(descriptor, SourceSpanInfo.From(location), args.ToImmutableArray());
+
+		/// <param name="analyzed">The compilation the diagnostic was found in.</param>
+		/// <param name="current">The compilation to report it for. Its declarations and registrations are the same.</param>
+		/// <param name="ct">Cancels the search.</param>
+		public Diagnostic ToDiagnostic(Compilation analyzed, Compilation current, CancellationToken ct) =>
+			Diagnostic.Create(Descriptor, Span.MoveTo(analyzed, current, ct).ToLocation(), Args.Cast<object>().ToArray());
+	}
+
 	private static DiagnosticDescriptor GetDescriptorById(string id) => id switch
 	{
 		"AGH0002" => HandlerMustBeMethod,
