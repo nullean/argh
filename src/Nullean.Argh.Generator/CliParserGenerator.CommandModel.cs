@@ -52,7 +52,9 @@ public sealed partial class CliParserGenerator
 		string? DeprecationMessage = null,
 		CommandIntentData? Intent = null,
 		CommandOutputData? Output = null,
-		EquatableArray<AliasSpec> AliasSpecs = default
+		EquatableArray<AliasSpec> AliasSpecs = default,
+		/// <summary>The function name from <c>[PowerShellVerb]</c>.</summary>
+		string? PowerShellFunction = null
 	)
 	{
 		/// <summary>Overload for the per-invocation Select step — uses <see cref="DiagnosticAccumulator"/> instead of SourceProductionContext.</summary>
@@ -113,7 +115,9 @@ public sealed partial class CliParserGenerator
 				docs.ExamplesRendered,
 				usage,
 				mwData,
-				IsRootDefault: true
+				IsRootDefault: true,
+				Intent: TryGetCommandIntentData(method),
+				PowerShellFunction: GetPowerShellFunction(method, acc, diagnosticLocation)
 			);
 		}
 
@@ -186,7 +190,8 @@ public sealed partial class CliParserGenerator
 				DeprecationMessage: deprecationMsg,
 				Intent: TryGetCommandIntentData(method),
 				Output: BuildCommandOutputFromParameters(withDocs),
-				AliasSpecs: ReadAliasSpecs(method)
+				AliasSpecs: ReadAliasSpecs(method),
+				PowerShellFunction: GetPowerShellFunction(method, acc, diagnosticLocation)
 			);
 		}
 

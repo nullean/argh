@@ -18,4 +18,7 @@ internal static class CliHostPaths
 	internal const string BoolHostDllFileName = BoolHostAssemblyName + ".dll";
 
 	internal const string BoolHostAssemblyName = "Nullean.Argh.Tests.BoolHost";
+
+	/// <summary>The host for <c>__powershell-module</c>.</summary>
+	internal const string PowerShellHostDllFileName = "psapp.dll";
 }

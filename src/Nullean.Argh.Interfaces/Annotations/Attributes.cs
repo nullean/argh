@@ -123,6 +123,21 @@ public sealed class UriSchemeAttribute : Attribute
 }
 
 /// <summary>
+/// Names the function that <c>__powershell-module</c> writes for this command, instead of <c>Invoke-{App}{Namespace}{Command}</c>.
+/// Has no effect on the command line.
+/// </summary>
+/// <example><code>
+/// [PowerShellVerb("Get-MyappBlob")]
+/// public static void List() { ... }
+/// </code></example>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class PowerShellVerbAttribute(string functionName) : Attribute
+{
+	/// <summary>The name of the function, in the form <c>Verb-Noun</c>.</summary>
+	public string FunctionName { get; } = functionName;
+}
+
+/// <summary>
 /// Marks a command method as intrinsic — a command that returns information about the CLI itself
 /// (e.g. version info, status, or diagnostic output) and does not perform application business logic.
 /// <para>

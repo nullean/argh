@@ -2,7 +2,7 @@
 
 When the host starts up, configuration providers, logging infrastructure, and other services initialize before the CLI runs. This means commands like `--help` or `--version` can be preceded by startup noise in the output.
 
-`AddArgh` addresses this automatically. If the invocation is an **intrinsic command** - a built-in (`--help`, `-h`, `--version`, `__schema`, `__completion`, `__complete`) or a user-defined method marked `[CommandIntrinsic]` - it configures logging to suppress entries below `Warning` before the host builds.
+`AddArgh` addresses this automatically. If the invocation is an **intrinsic command** - a built-in (`--help`, `-h`, `--version`, `__schema`, `__powershell-module`, `__completion`, `__complete`) or a user-defined method marked `[CommandIntrinsic]` - it configures logging to suppress entries below `Warning` before the host builds.
 
 ## User-defined intrinsic commands
 

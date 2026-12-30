@@ -171,6 +171,7 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 		RegisterSharedFile("ArghGenerated.g.cs", static cli => GenerateEntryPoint(cli));
 		RegisterSharedFile("ArghGenerated.Completion.g.cs", static cli => GenerateCompletion(cli));
 		RegisterSharedFile("ArghGenerated.Help.g.cs", static cli => GenerateHelp(cli));
+		RegisterSharedFile("ArghGenerated.PowerShell.g.cs", static cli => GeneratePowerShellModule(cli));
 		RegisterSharedFile("ArghGenerated.Schema.g.cs", static cli => GenerateSchema(cli));
 		RegisterSharedFile("ArghTypeBindingExtensions.g.cs", static cli => GenerateDtoTypeExtensions(cli));
 		RegisterSharedFile("ArghNamespaceSegmentInitializer.g.cs", static cli => GenerateNamespaceSegments(cli));

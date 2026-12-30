@@ -17,6 +17,7 @@ toc:
       - file: source-generated.md
       - file: help.md
       - file: completions.md
+      - file: powershell.md
       - file: schema.md
       - file: validation.md
       - file: fuzzy-matching.md

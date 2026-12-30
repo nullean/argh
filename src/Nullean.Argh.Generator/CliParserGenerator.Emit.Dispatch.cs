@@ -142,6 +142,9 @@ public sealed partial class CliParserGenerator
 							return 0;
 						}
 
+						if (global::Nullean.Argh.PowerShell.PowerShellModuleCommand.IsInvocation(args))
+							return global::Nullean.Argh.PowerShell.PowerShellModuleCommand.Run(args, new("__ARGH_EMBED_ASM_NAME__", "__ARGH_EMBED_ASM_VER__", null, Array.Empty<global::Nullean.Argh.PowerShell.PowerShellCommand>()));
+
 						if (args.Length > 0 && (args[0] == "--help" || args[0] == "-h"))
 						{
 							System.Console.Out.WriteLine("No commands are registered.");
@@ -177,7 +180,7 @@ public sealed partial class CliParserGenerator
 							"__ARGH_EMBED_ASM_NAME__",
 							"__ARGH_EMBED_ASM_VER__",
 							null,
-							new[] { "__complete", "__completion", "__schema" },
+							new[] { "__complete", "__completion", "__schema", "__powershell-module" },
 							Array.Empty<CliParameterSchema>(),
 							null,
 							Array.Empty<CliCommandSchema>(),
@@ -437,7 +440,7 @@ public sealed partial class CliParserGenerator
 			)
 			: null;
 
-	/// <summary>The help printers, runner, completion and schema of one command.</summary>
+	/// <summary>The help printers, runner, completion, schema and PowerShell description of one command.</summary>
 	private static string GenerateCommand(CommandInput input) =>
 		GenerateMembers(input.RootTypeName, input.WarningPragma, w =>
 		{
@@ -451,6 +454,7 @@ public sealed partial class CliParserGenerator
 				entryAssemblyName: input.AssemblyName,
 				environmentPrefix: input.EnvironmentPrefix
 			);
+			EmitPowerShellCommandMethod(w, input.Command);
 			if (input.Command.IsRootDefault)
 				return;
 			EmitCommandCompletion(w, input);
@@ -615,6 +619,7 @@ public sealed partial class CliParserGenerator
 			EmitRootCompletionScriptBlock(w, entryAssemblyName);
 			EmitRootCompleteBlock(w);
 			EmitRootSchemaBlock(w);
+			EmitRootPowerShellBlock(w);
 			w.Line("var idx = new int[1];");
 			if (hasLeadingOptionPrefetch)
 				w.Line("if (!TryParseGlobalOptions(args, idx)) return 2;");

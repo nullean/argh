@@ -52,7 +52,7 @@ public class SchemaTests
 			.EnumerateArray()
 			.Select(e => e.GetString())
 			.Should()
-			.Contain(new[] { "__complete", "__completion", "__schema" });
+			.Contain(new[] { "__complete", "__completion", "__schema", "__powershell-module" });
 		root.GetProperty("globalOptions").ValueKind.Should().Be(JsonValueKind.Array);
 		// rootDefault is optional; absent when the app has no MapRoot default handler
 		root.TryGetProperty("rootDefault", out var rootDefaultProp);
