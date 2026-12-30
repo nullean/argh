@@ -14,7 +14,7 @@ myapp __schema > cli-schema.json
 
 ## Schema shape
 
-The shape is defined by `ArghCliSchemaDocument` and conforms to the [cli-schema v1 specification](https://github.com/cli-schema/cli-schema). Output is indented camelCase JSON. Reserved meta-commands (`__complete`, `__completion`, `__schema`) appear under `reservedMetaCommands`.
+The shape is defined by `ArghCliSchemaDocument` and conforms to the [cli-schema v1 specification](https://github.com/cli-schema/cli-schema). Output is indented camelCase JSON. Reserved meta-commands (`__complete`, `__completion`, `__schema`, `__powershell-module`) appear under `reservedMetaCommands`.
 
 ## Schema enrichment attributes
 

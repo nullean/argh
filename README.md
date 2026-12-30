@@ -85,6 +85,7 @@ await builder.Build().RunAsync();
 - **DTO binding with `[AsParameters]`**: records and classes expand into flags without a custom bind loop.
 - **Shell completions built in**: bash, zsh, fish, PowerShell; one install command per shell.
 - **Agent-ready schema**: `myapp __schema` emits full JSON, conforming to [cli-schema v1](https://github.com/cli-schema/cli-schema).
+- **PowerShell module**: `myapp __powershell-module` writes a typed PowerShell function for each command.
 - **Fuzzy matching**: typos produce actionable errors with suggestions.
 - **DataAnnotations validation**: `[Range]`, `[StringLength]`, `[AllowedValues]`, `[Existing]` and more; constraints show in `--help`, failures exit 2.
 - **CancellationToken injection**: add it to a handler and it tracks Ctrl+C (or host shutdown with Hosting).

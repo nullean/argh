@@ -14,6 +14,8 @@ Every feature listed here is implemented at compile time by the Roslyn source ge
 
 [**Shell completions**](completions.md) - Tab completion for commands, namespaces, and flags. One install command for bash, zsh, fish, or PowerShell.
 
+[**PowerShell module**](powershell.md) - `myapp __powershell-module` writes a module with a typed PowerShell function for each command.
+
 [**Fuzzy matching**](fuzzy-matching.md) - Typos produce actionable error messages with the correct qualified command path and a `--help` suggestion.
 
 ## Data and validation

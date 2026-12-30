@@ -142,7 +142,7 @@ public sealed partial class ArghApp : IArghRootBuilder
 
 	/// <summary>
 	/// Returns <see langword="true"/> if <paramref name="args"/> resolve to a built-in intrinsic command
-	/// (<c>--help</c>, <c>-h</c>, <c>--version</c>, <c>__schema</c>, <c>__completion</c>, <c>__complete</c>)
+	/// (<c>--help</c>, <c>-h</c>, <c>--version</c>, <c>__schema</c>, <c>__powershell-module</c>, <c>__completion</c>, <c>__complete</c>)
 	/// or a user-defined command marked <c>[CommandIntrinsic]</c>.
 	/// <para>
 	/// This is the predicate used by <c>AddArgh</c> to suppress host startup logs for intrinsic invocations.
@@ -153,7 +153,7 @@ public sealed partial class ArghApp : IArghRootBuilder
 
 	/// <summary>
 	/// Pre-host fast path for built-in intrinsic commands. If <paramref name="args"/> match a built-in
-	/// (<c>--help</c>, <c>-h</c>, <c>--version</c>, <c>__schema</c>, <c>__completion</c>, <c>__complete</c>),
+	/// (<c>--help</c>, <c>-h</c>, <c>--version</c>, <c>__schema</c>, <c>__powershell-module</c>, <c>__completion</c>, <c>__complete</c>),
 	/// the command is executed and the process exits via <see cref="Environment.Exit(int)"/>.
 	/// If <paramref name="args"/> do not match, this method returns normally and the caller should continue
 	/// building and running the host.

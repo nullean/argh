@@ -7,8 +7,8 @@ Nullean.Argh uses a Roslyn incremental source generator that runs at build time.
 The generator adds these files to your compilation:
 
 - **`ArghGenerated.g.cs`** - dispatch switch tree, global and namespace option parsers, module initializer
-- **`ArghGenerated.Run_<command>.g.cs`** - one per command: its option parser, runner, help printer, completion and schema
-- **`ArghGenerated.Help.g.cs`**, **`.Completion.g.cs`**, **`.Schema.g.cs`** - root and namespace help, namespace completion, schema document
+- **`ArghGenerated.Run_<command>.g.cs`** - one per command: its option parser, runner, help printer, completion, schema and PowerShell description
+- **`ArghGenerated.Help.g.cs`**, **`.Completion.g.cs`**, **`.Schema.g.cs`**, **`.PowerShell.g.cs`** - root and namespace help, namespace completion, schema document, PowerShell module
 - **`ArghGenerated.Dto_<type>.g.cs`** - one per `[AsParameters]` type: its parser
 - **`ArghTypeBindingExtensions.g.cs`** - static extension methods for DTO binding (`[AsParameters]`)
 - **`ArghNamespaceSegmentInitializer.g.cs`** - module initializer for namespace segment registration
@@ -30,7 +30,7 @@ With source generation, all of that shifts to compile time:
 
 - Zero startup cost from CLI plumbing
 - Fully AOT-compatible, no trimmer warnings
-- Diagnostic errors at build time (AGH0001-AGH0043)
+- Diagnostic errors at build time (AGH0001-AGH0047)
 - Generated code is plain C# you can read in your IDE
 
 ## No runtime dependencies

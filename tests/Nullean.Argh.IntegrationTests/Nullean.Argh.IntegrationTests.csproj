@@ -23,6 +23,7 @@
     <ProjectReference Include="..\Nullean.Argh.Tests.NetstandardHost.NullableDisabled\Nullean.Argh.Tests.NetstandardHost.NullableDisabled.csproj" ReferenceOutputAssembly="false" />
     <!-- Builds every target framework of the multi-targeted host (the outer build), not just the nearest one. -->
     <ProjectReference Include="..\Nullean.Argh.Tests.FrameworkHost\Nullean.Argh.Tests.FrameworkHost.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+    <ProjectReference Include="..\Nullean.Argh.Tests.PowerShellHost\Nullean.Argh.Tests.PowerShellHost.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <!--
@@ -59,6 +60,7 @@
       <_AliasHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.AliasHost', '$(_CliHostCfg)'))\</_AliasHostDir>
       <_HostedHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.HostedHost', '$(_CliHostCfg)'))\</_HostedHostDir>
       <_BoolHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.BoolHost', '$(_CliHostCfg)'))\</_BoolHostDir>
+      <_PowerShellHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.PowerShellHost', '$(_CliHostCfg)'))\</_PowerShellHostDir>
     </PropertyGroup>
     <ItemGroup>
       <_CliHostFiles Include="$(_CliHostDir)*.*" Exclude="$(_CliHostDir)*.pdb" />
@@ -67,6 +69,7 @@
       <!-- In a folder of its own: it comes with the Microsoft.Extensions assemblies. -->
       <_HostedHostFiles Include="$(_HostedHostDir)**" Exclude="$(_HostedHostDir)**\*.pdb" />
       <_CliHostFiles Include="$(_BoolHostDir)Nullean.Argh.Tests.BoolHost.*" Exclude="$(_BoolHostDir)*.pdb" />
+      <_CliHostFiles Include="$(_PowerShellHostDir)psapp.*" Exclude="$(_PowerShellHostDir)*.pdb" />
     </ItemGroup>
     <Copy SourceFiles="@(_CliHostFiles)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" Condition="'@(_CliHostFiles)' != ''" />
     <Copy SourceFiles="@(_HostedHostFiles)" DestinationFiles="@(_HostedHostFiles->'$(OutDir)hosted\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />

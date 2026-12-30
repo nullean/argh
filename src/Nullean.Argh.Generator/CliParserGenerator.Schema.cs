@@ -30,7 +30,7 @@ public sealed partial class CliParserGenerator
 			Quote(entryAssemblyName),
 			Quote(entryAssemblyVersion),
 			QuoteOrNull(app.RootSummary),
-			"new[] { \"__complete\", \"__completion\", \"__schema\" }",
+			"new[] { \"__complete\", \"__completion\", \"__schema\", \"__powershell-module\" }",
 			SchemaOptionsExpression(app.GlobalOptionsModel, prefix),
 			SchemaDefaultHandlerExpression("root", app.Root.RootCommand, entryAssemblyName, prefix),
 			SchemaCommandsExpression(app.Root),
@@ -188,12 +188,12 @@ public sealed partial class CliParserGenerator
 		return Documentation.ParseMethod(wrapped, CSharpParseOptions.Default).RemarksRendered;
 	}
 
-	private static string SchemaExamplesExpression(string? examplesRendered) =>
-		StringArrayExpression(
-			string.IsNullOrWhiteSpace(examplesRendered)
-				? Enumerable.Empty<string>()
-				: examplesRendered!.Split(new[] { "\r\n\r\n", "\n\n" }, StringSplitOptions.None).Select(s => s.Trim()).Where(s => s.Length > 0)
-		);
+	private static string SchemaExamplesExpression(string? examplesRendered) => StringArrayExpression(SplitExamples(examplesRendered));
+
+	private static IEnumerable<string> SplitExamples(string? examplesRendered) =>
+		string.IsNullOrWhiteSpace(examplesRendered)
+			? Enumerable.Empty<string>()
+			: examplesRendered!.Split(new[] { "\r\n\r\n", "\n\n" }, StringSplitOptions.None).Select(s => s.Trim()).Where(s => s.Length > 0);
 
 	private static string? SchemaEnvironmentExpression(AppEmitModel app)
 	{

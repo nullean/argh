@@ -28,11 +28,11 @@ public static class CompletionProtocol
 	public static bool IsSchemaInvocation(string[] args) => args is { Length: 1 } && args[0] == "__schema";
 
 	/// <summary>
-	/// Returns <see langword="true"/> when <paramref name="args"/> starts a meta-invocation (<c>__complete</c>, <c>__completion</c>, or <c>__schema</c>).
+	/// Returns <see langword="true"/> when <paramref name="args"/> starts a meta-invocation (<c>__complete</c>, <c>__completion</c>, <c>__schema</c>, or <c>__powershell-module</c>).
 	/// Routing and middleware should ignore these (same as root <c>--help</c> / <c>--version</c> style bypasses).
 	/// </summary>
 	public static bool IsArghMetaCompletionInvocation(string[] args) =>
-		args is { Length: > 0 } && (args[0] == "__complete" || args[0] == "__completion" || args[0] == "__schema");
+		args is { Length: > 0 } && (args[0] == "__complete" || args[0] == "__completion" || args[0] == "__schema" || args[0] == "__powershell-module");
 
 	/// <summary>
 	/// Parses <c>__completion bash|zsh|fish|powershell</c> for printing install scripts from <see cref="CompletionScriptTemplates"/>.

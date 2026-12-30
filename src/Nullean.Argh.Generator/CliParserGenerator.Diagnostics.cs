@@ -406,6 +406,7 @@ public sealed partial class CliParserGenerator
 
 	private static DiagnosticDescriptor GetDescriptorById(string id) => id switch
 	{
+		"AGH0044" => PowerShellFunctionNameInvalid,
 		"AGH0002" => HandlerMustBeMethod,
 		"AGH0003" => ArgumentOrder,
 		"AGH0004" => CommandNamespaceOptionsMustExtendParent,
