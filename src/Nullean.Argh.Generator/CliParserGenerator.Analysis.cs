@@ -173,7 +173,7 @@ public sealed partial class CliParserGenerator
 					return new AIUseEnvironmentPrefix(filePath, spanStart, prefix);
 				}
 			case "DocumentEnvironmentVariables":
-				return AnalyzeDocumentEnvironmentVariables(invocation, filePath, spanStart);
+				return AnalyzeDocumentEnvironmentVariables(invocation, semanticModel, filePath, spanStart);
 			case "MapRoot":
 				{
 					if (invocation.ArgumentList.Arguments.Count < 1)

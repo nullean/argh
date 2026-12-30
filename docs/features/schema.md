@@ -70,17 +70,17 @@ public static void OldCmd(...) { }
 builder.DocumentEnvironmentVariables(
     variables:
     [
-        new CliEnvVar("GITHUB_TOKEN", Description: "GitHub API token", Required: true),
-        new CliEnvVar("XDG_CONFIG_HOME", Description: "Config directory override"),
+        new CliEnvVar("GITHUB_TOKEN", description: "GitHub API token", required: true),
+        new CliEnvVar("XDG_CONFIG_HOME", description: "Config directory override"),
     ],
     configFiles:
     [
-        new CliConfigFile("~/.config/myapp/config.json", Description: "Main config"),
+        new CliConfigFile("~/.config/myapp/config.json", description: "Main config"),
     ]);
 ```
 
 :::{important}
-Arguments must be `new CliEnvVar(...)` / `new CliConfigFile(...)` object creation expressions with string/bool literals so the source generator can extract them statically.
+Arguments must be `new CliEnvVar(...)` / `new CliConfigFile(...)` object creation expressions with constant values so the source generator can extract them statically.
 :::
 
 Variables read by [`[Env(…, Only = true)]` options](../parameters/flags.md#options-read-only-from-the-environment) are listed without documenting them. Such a variable is `required` when every command that reads it requires it.

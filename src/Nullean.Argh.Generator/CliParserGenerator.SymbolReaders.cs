@@ -256,81 +256,37 @@ public sealed partial class CliParserGenerator
 		return null;
 	}
 
-	private static AIDocumentEnvironmentVariables? AnalyzeDocumentEnvironmentVariables(InvocationExpressionSyntax invocation, string filePath, int spanStart)
+	/// <summary>Reads each <c>new CliEnvVar(…)</c> and <c>new CliConfigFile(…)</c> in the call's arrays or collection expressions.</summary>
+	private static AIDocumentEnvironmentVariables? AnalyzeDocumentEnvironmentVariables(
+		InvocationExpressionSyntax invocation,
+		SemanticModel model,
+		string filePath,
+		int spanStart
+	)
 	{
-		var varsBuilder = ImmutableArray.CreateBuilder<EnvVarDocEntry>();
-		var cfgBuilder = ImmutableArray.CreateBuilder<ConfigFileDocEntry>();
-
-		foreach (var arg in invocation.ArgumentList.Arguments)
+		var variables = ImmutableArray.CreateBuilder<EnvVarDocEntry>();
+		var configFiles = ImmutableArray.CreateBuilder<ConfigFileDocEntry>();
+		foreach (var creation in invocation.ArgumentList.DescendantNodes().OfType<BaseObjectCreationExpressionSyntax>())
 		{
-			var nameColon = arg.NameColon?.Name.Identifier.Text;
-
-			if (arg.Expression is not (ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax))
+			if (model.GetOperation(creation) is not IObjectCreationOperation { Type: { } type, Arguments: var arguments })
 				continue;
 
-			ArgumentListSyntax? ctorArgs = arg.Expression switch
-			{
-				ObjectCreationExpressionSyntax o => o.ArgumentList,
-				ImplicitObjectCreationExpressionSyntax i => i.ArgumentList,
-				_ => null
-			};
-			if (ctorArgs is null)
-				continue;
+			// Defaults that the call leaves out are arguments here too.
+			object? Constant(string parameter) =>
+				arguments.FirstOrDefault(a => a.Parameter?.Name == parameter)?.Value.ConstantValue is { HasValue: true } constant ? constant.Value : null;
 
-			// Determine type from name colon or array element pattern
-			var typeName = arg.Expression is ObjectCreationExpressionSyntax oce ? oce.Type.ToString() : null;
-			bool isConfigFile = typeName?.Contains("ConfigFile") == true || nameColon == "configFiles";
-
-			if (isConfigFile)
-			{
-				var path = ctorArgs.Arguments.Count >= 1 ? TryGetStringLiteral(ctorArgs.Arguments[0].Expression) : null;
-				if (path is null)
-					continue;
-				string? desc = null;
-				bool req = false;
-				foreach (var ca in ctorArgs.Arguments)
-				{
-					var n = ca.NameColon?.Name.Identifier.Text;
-					if (n == "Description")
-						desc = TryGetStringLiteral(ca.Expression);
-					if (n == "Required")
-						req = TryGetBoolLiteral(ca.Expression) ?? false;
-				}
-				cfgBuilder.Add(new ConfigFileDocEntry(path, desc, req));
-			}
-			else
-			{
-				var name = ctorArgs.Arguments.Count >= 1 ? TryGetStringLiteral(ctorArgs.Arguments[0].Expression) : null;
-				if (name is null)
-					continue;
-				string? desc = null;
-				bool req = false;
-				string? defVal = null;
-				foreach (var ca in ctorArgs.Arguments)
-				{
-					var n = ca.NameColon?.Name.Identifier.Text;
-					if (n == "Description")
-						desc = TryGetStringLiteral(ca.Expression);
-					if (n == "Required")
-						req = TryGetBoolLiteral(ca.Expression) ?? false;
-					if (n == "DefaultValue")
-						defVal = TryGetStringLiteral(ca.Expression);
-				}
-				varsBuilder.Add(new EnvVarDocEntry(name, desc, req, defVal));
-			}
+			var description = Constant("description") as string;
+			var required = Constant("required") is true;
+			if (type.Name == "CliEnvVar" && Constant("name") is string name)
+				variables.Add(new EnvVarDocEntry(name, description, required, Constant("defaultValue") as string));
+			else if (type.Name == "CliConfigFile" && Constant("path") is string path)
+				configFiles.Add(new ConfigFileDocEntry(path, description, required));
 		}
 
-		if (varsBuilder.Count == 0 && cfgBuilder.Count == 0)
-			return null;
-		return new AIDocumentEnvironmentVariables(filePath, spanStart, varsBuilder.ToImmutable(), cfgBuilder.ToImmutable());
+		return variables.Count == 0 && configFiles.Count == 0
+			? null
+			: new AIDocumentEnvironmentVariables(filePath, spanStart, variables.ToImmutable(), configFiles.ToImmutable());
 	}
-
-	private static bool? TryGetBoolLiteral(ExpressionSyntax expr) => expr.Kind() switch
-	{
-		Microsoft.CodeAnalysis.CSharp.SyntaxKind.TrueLiteralExpression => true,
-		Microsoft.CodeAnalysis.CSharp.SyntaxKind.FalseLiteralExpression => false,
-		_ => null
-	};
 
 	private static ExpressionSyntax? TryGetPropertyInitializerValueSyntax(IPropertySymbol prop)
 	{
