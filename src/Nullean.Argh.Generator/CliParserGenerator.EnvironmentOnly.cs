@@ -138,12 +138,11 @@ public sealed partial class CliParserGenerator
 			.Select(static g =>
 			{
 				var parameters = g.SelectMany(static r => r.Parameters).ToList();
-				var defaults = parameters.Select(GetSchemaDefaultValue).Distinct().ToList();
 				return new EnvVarDocEntry(
 					g.Key,
 					parameters.Select(static p => p.Description).FirstOrDefault(static d => !string.IsNullOrWhiteSpace(d)),
 					g.All(static r => r.Required),
-					defaults.Count == 1 ? defaults[0] : null
+					DefaultValue: null
 				);
 			});
 		return documented.AddRange(read);

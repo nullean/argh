@@ -103,7 +103,7 @@ public class EnvironmentOnlyTests
 					"\n"
 				)
 			);
-		Run("", "ns", "show", "--help").Out.Should().Contain("ENVHOST_WAIT  Seconds to wait. [default: 5] [range: 1-60]");
+		Run("", "ns", "show", "--help").Out.Should().Contain("ENVHOST_WAIT  Seconds to wait. [range: 1-60]");
 		Run("", "--help")
 			.Out
 			.Should()
@@ -143,6 +143,15 @@ public class EnvironmentOnlyTests
 		variables.Should().Contain("ENVHOST_KEY", true).And.Contain("ENVHOST_TOKEN", true).And.Contain("ENVHOST_WAIT", false);
 		variables.Should().Contain("ENVHOST_PASSWORD", false, "one of the commands that read it doesn't require it");
 		json.Should().NotContain("\"db-password\"").And.NotContain("\"token\"").And.NotContain("\"key\"");
+		document
+			.RootElement
+			.GetProperty("environment")
+			.GetProperty("variables")
+			.EnumerateArray()
+			.Single(static v => v.GetProperty("name").GetString() == "ENVHOST_WAIT")
+			.TryGetProperty("defaultValue", out _)
+			.Should()
+			.BeFalse("a default may be a secret too");
 	}
 
 	[Test]

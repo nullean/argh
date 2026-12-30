@@ -98,7 +98,7 @@ Environment variables:
   DB_PASSWORD  [required] The database password.
 ```
 
-The value is parsed and validated like any option. A missing or invalid one is an error that names the variable and never shows its value. `--password` is an unknown option, and the error says which variable to set.
+The value is parsed and validated like any option. A missing or invalid one is an error that names the variable and never shows its value. Help and `__schema` don't show a default. `--password` is an unknown option, and the error says which variable to set.
 
 It works on parameters, `[AsParameters]` members, and global and namespace options, but not on an `[Argument]`, a collection or a union (`AGH0048`). `AGH0049` reports an empty variable name.
 
