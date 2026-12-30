@@ -631,9 +631,7 @@ public sealed partial class CliParserGenerator
 						var prefixed = cmd with
 						{
 							RoutePrefix = currentPath,
-							RunMethodName = currentPath.IsDefaultOrEmpty
-								? cmd.RunMethodName
-								: CommandModel.BuildRunMethodNameStatic(currentPath, cmd.CommandName),
+							RunMethodName = currentPath.IsDefaultOrEmpty ? cmd.RunMethodName : CommandModel.BuildRunMethodName(currentPath, cmd.CommandName),
 							UsageHints = cmd.UsageHints
 						};
 						if (cmd.IsRootDefault)
@@ -777,7 +775,7 @@ public sealed partial class CliParserGenerator
 		CommandModel? prefixedAlias = null;
 		foreach (var cmd in snap.Commands)
 		{
-			var prefixed = cmd with { RoutePrefix = path, RunMethodName = CommandModel.BuildRunMethodNameStatic(path, cmd.CommandName) };
+			var prefixed = cmd with { RoutePrefix = path, RunMethodName = CommandModel.BuildRunMethodName(path, cmd.CommandName) };
 			target.Commands.Add(prefixed);
 			// Track the re-prefixed alias if this command was designated as the alias target.
 			if (snap.AliasCommand is not null && cmd.CommandName == snap.AliasCommand.CommandName)
