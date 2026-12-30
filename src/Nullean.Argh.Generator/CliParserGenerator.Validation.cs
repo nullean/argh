@@ -314,6 +314,8 @@ public sealed partial class CliParserGenerator
 								min = (int?)n.Value.Value;
 						if (isCollection)
 							builder.Add(new CollectionCountConstraint(min, max));
+						else if (scalarKind == CliScalarKind.Glob)
+							builder.Add(new GlobMatchCountConstraint(min, max));
 						else
 							builder.Add(new StringLengthConstraint(min, max));
 					}
@@ -323,6 +325,8 @@ public sealed partial class CliParserGenerator
 					{
 						if (isCollection)
 							builder.Add(new CollectionCountConstraint((int?)attr.ConstructorArguments[0].Value, null));
+						else if (scalarKind == CliScalarKind.Glob)
+							builder.Add(new GlobMatchCountConstraint((int?)attr.ConstructorArguments[0].Value, null));
 						else
 							builder.Add(new StringLengthConstraint((int?)attr.ConstructorArguments[0].Value, null));
 					}
@@ -332,6 +336,8 @@ public sealed partial class CliParserGenerator
 					{
 						if (isCollection)
 							builder.Add(new CollectionCountConstraint(null, (int?)attr.ConstructorArguments[0].Value));
+						else if (scalarKind == CliScalarKind.Glob)
+							builder.Add(new GlobMatchCountConstraint(null, (int?)attr.ConstructorArguments[0].Value));
 						else
 							builder.Add(new StringLengthConstraint(null, (int?)attr.ConstructorArguments[0].Value));
 					}
@@ -341,6 +347,8 @@ public sealed partial class CliParserGenerator
 					{
 						if (isCollection)
 							builder.Add(new CollectionCountConstraint((int?)attr.ConstructorArguments[0].Value, (int?)attr.ConstructorArguments[1].Value));
+						else if (scalarKind == CliScalarKind.Glob)
+							builder.Add(new GlobMatchCountConstraint((int?)attr.ConstructorArguments[0].Value, (int?)attr.ConstructorArguments[1].Value));
 						else
 							builder.Add(new StringLengthConstraint((int?)attr.ConstructorArguments[0].Value, (int?)attr.ConstructorArguments[1].Value));
 					}
@@ -376,7 +384,7 @@ public sealed partial class CliParserGenerator
 					break;
 				case "global::System.ComponentModel.DataAnnotations.FileExtensionsAttribute":
 					{
-						if (fsKind != CliScalarKind.FileInfo)
+						if (fsKind is not (CliScalarKind.FileInfo or CliScalarKind.Glob))
 							break;
 						string? extsStr = null;
 						foreach (var n in attr.NamedArguments)
@@ -402,7 +410,7 @@ public sealed partial class CliParserGenerator
 					}
 					break;
 				case "global::Nullean.Argh.ExistingAttribute":
-					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo)
+					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo or CliScalarKind.Glob)
 						builder.Add(new ExistingPathConstraint());
 					break;
 				case "global::Nullean.Argh.NonExistingAttribute":
@@ -410,8 +418,20 @@ public sealed partial class CliParserGenerator
 						builder.Add(new NonExistingPathConstraint());
 					break;
 				case "global::Nullean.Argh.RejectSymbolicLinksAttribute":
-					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo)
+					if (fsKind is CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo or CliScalarKind.Glob)
 						builder.Add(new RejectSymbolicLinksConstraint());
+					break;
+				case "global::Nullean.Argh.FilesAttribute":
+					if (fsKind == CliScalarKind.Glob)
+						builder.Add(new GlobKindConstraint(false));
+					break;
+				case "global::Nullean.Argh.DirectoriesAttribute":
+					if (fsKind == CliScalarKind.Glob)
+						builder.Add(new GlobKindConstraint(true));
+					break;
+				case "global::Nullean.Argh.AllowEmptyAttribute":
+					if (fsKind == CliScalarKind.Glob)
+						builder.Add(new GlobAllowEmptyConstraint());
 					break;
 			}
 		}
@@ -558,6 +578,21 @@ public sealed partial class CliParserGenerator
 					case RejectSymbolicLinksConstraint:
 						tokens.Add("[no symlinks]");
 						break;
+					case GlobKindConstraint gk:
+						tokens.Add(gk.DirectoriesOnly ? "[directories]" : "[files]");
+						break;
+					case GlobAllowEmptyConstraint:
+						tokens.Add("[may match nothing]");
+						break;
+					case GlobMatchCountConstraint gm when gm.Min.HasValue && gm.Max.HasValue:
+						tokens.Add($"[matches: {gm.Min}–{gm.Max}]");
+						break;
+					case GlobMatchCountConstraint gm when gm.Min.HasValue:
+						tokens.Add($"[min-matches: {gm.Min}]");
+						break;
+					case GlobMatchCountConstraint gm when gm.Max.HasValue:
+						tokens.Add($"[max-matches: {gm.Max}]");
+						break;
 					case TimeSpanRangeConstraint ts:
 						tokens.Add($"[time-span-range: {ts.MinLiteral.Trim('"')}–{ts.MaxLiteral.Trim('"')}]");
 						break;
@@ -600,4 +635,12 @@ public sealed partial class CliParserGenerator
 	private sealed record NonExistingPathConstraint : ValidationConstraint;
 
 	private sealed record RejectSymbolicLinksConstraint : ValidationConstraint;
+
+	/// <summary>[Files] (<c>DirectoriesOnly == false</c>) or [Directories] on a <c>Glob</c>.</summary>
+	private sealed record GlobKindConstraint(bool DirectoriesOnly) : ValidationConstraint;
+
+	private sealed record GlobAllowEmptyConstraint : ValidationConstraint;
+
+	/// <summary>[MinLength]/[MaxLength]/[Length] on a scalar <c>Glob</c>: the number of matched entries.</summary>
+	private sealed record GlobMatchCountConstraint(int? Min, int? Max) : ValidationConstraint;
 }

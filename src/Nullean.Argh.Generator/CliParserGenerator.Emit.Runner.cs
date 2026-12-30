@@ -789,6 +789,8 @@ public sealed partial class CliParserGenerator
 				return "global::System.IO.FileSystemInfo";
 			case CliScalarKind.Uri:
 				return "global::System.Uri";
+			case CliScalarKind.Glob:
+				return "global::Nullean.Argh.Glob";
 			case CliScalarKind.CustomParser when p.ElementCustomValueTypeFq is not null:
 				return p.ElementCustomValueTypeFq;
 			default:
@@ -922,6 +924,8 @@ public sealed partial class CliParserGenerator
 					: "global::System.IO.FileSystemInfo?";
 			case CliScalarKind.Uri:
 				return (p.IsRequired || p.UsesRuntimeDefault) && !p.IsNullableAnnotated ? "global::System.Uri" : "global::System.Uri?";
+			case CliScalarKind.Glob:
+				return (p.IsRequired || p.UsesRuntimeDefault) && !p.IsNullableAnnotated ? "global::Nullean.Argh.Glob" : "global::Nullean.Argh.Glob?";
 			case CliScalarKind.CustomParser when p.CustomValueTypeFq is not null:
 				return (p.IsRequired || p.UsesRuntimeDefault) && !p.IsNullableAnnotated ? p.CustomValueTypeFq : p.CustomValueTypeFq + "?";
 			default:
@@ -973,7 +977,7 @@ public sealed partial class CliParserGenerator
 
 		if (
 			!p.IsRequired &&
-			p.ScalarKind is CliScalarKind.Enum or CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo or CliScalarKind.Uri or CliScalarKind.CustomParser
+			p.ScalarKind is CliScalarKind.Enum or CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo or CliScalarKind.Uri or CliScalarKind.Glob or CliScalarKind.CustomParser
 		)
 			return "null";
 
@@ -1363,6 +1367,12 @@ public sealed partial class CliParserGenerator
 			return;
 		}
 
+		if (p.ScalarKind == CliScalarKind.Glob)
+		{
+			EmitGlobParseFromString(sb, p, rawExpr, targetVar, ind, outVarKeyword, failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
+			return;
+		}
+
 		if (p.ScalarKind == CliScalarKind.Uri)
 		{
 			EmitUriParseFromString(sb, p, rawExpr, targetVar, ind, outVarKeyword, failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
@@ -1608,6 +1618,70 @@ public sealed partial class CliParserGenerator
 		else
 			sb.AppendLine($"{ind}{targetVar} = new global::System.IO.DirectoryInfo({pathSrcDir});");
 		return;
+	}
+
+	/// <summary>The <c>GlobKind</c> a Glob parameter is built with: [Directories], else [Files] (implied by [FileExtensions]), else both.</summary>
+	private static string GlobKindLiteral(ParameterModel p)
+	{
+		var kind = "FilesAndDirectories";
+		if (!p.Validations.IsDefaultOrEmpty)
+		{
+			foreach (var c in p.Validations)
+			{
+				if (c is GlobKindConstraint gk)
+					return gk.DirectoriesOnly ? "Directories" : "Files";
+				if (c is FileExtensionsConstraint)
+					kind = "Files";
+			}
+		}
+
+		return kind;
+	}
+
+	private static void EmitGlobParseFromString(
+		StringBuilder sb,
+		ParameterModel p,
+		string rawExpr,
+		string targetVar,
+		string ind,
+		bool outVarKeyword,
+		string failureExit,
+		string? helpMethodName,
+		string? flagHelpStdErrMethodName,
+		string? parseFailureRunHint
+	)
+	{
+		var e = Escape(p.CliLongName);
+		var suffix = Naming.SanitizeIdentifier(p.LocalVarName);
+		var globVar = "__glob_" + suffix;
+		var errVar = "__globErr_" + suffix;
+		var kind = $"global::Nullean.Argh.GlobKind.{GlobKindLiteral(p)}";
+		var tryParse = $"global::Nullean.Argh.Glob.TryParse({rawExpr}, {kind}, out var {globVar}, out var {errVar})";
+		if (!p.IsRequired)
+		{
+			var tmp = "__nullableGlob_" + suffix;
+			sb.AppendLine($"{ind}{GetCSharpCliType(p)} {tmp} = null;");
+			sb.AppendLine($"{ind}if (!string.IsNullOrWhiteSpace({rawExpr}))");
+			sb.AppendLine($"{ind}{{");
+			sb.AppendLine($"{ind}\tif (!{tryParse})");
+			sb.AppendLine($"{ind}\t{{");
+			sb.AppendLine($"{ind}\t\tConsole.Error.WriteLine($\"Error: invalid value for --{e}: '{{{rawExpr}}}': {{{errVar}}}\");");
+			EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
+			sb.AppendLine($"{ind}\t\t{failureExit};");
+			sb.AppendLine($"{ind}\t}}");
+			sb.AppendLine($"{ind}\t{tmp} = {globVar};");
+			sb.AppendLine($"{ind}}}");
+			sb.AppendLine(outVarKeyword ? $"{ind}var {targetVar} = {tmp};" : $"{ind}{targetVar} = {tmp};");
+			return;
+		}
+
+		sb.AppendLine($"{ind}if (!{tryParse})");
+		sb.AppendLine($"{ind}{{");
+		sb.AppendLine($"{ind}\tConsole.Error.WriteLine($\"Error: invalid value for --{e}: '{{{rawExpr}}}': {{{errVar}}}\");");
+		EmitAfterCliParseErrorHelp(sb, p, $"{ind}\t", helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
+		sb.AppendLine($"{ind}\t{failureExit};");
+		sb.AppendLine($"{ind}}}");
+		sb.AppendLine(outVarKeyword ? $"{ind}var {targetVar} = {globVar}!;" : $"{ind}{targetVar} = {globVar}!;");
 	}
 
 	private static void EmitUriParseFromString(
@@ -2575,6 +2649,9 @@ public sealed partial class CliParserGenerator
 		var hasExpandProfile = false;
 		var hasRejectSymlinks = false;
 		var hasFileExtensions = false;
+		var hasFiles = false;
+		var hasDirectories = false;
+		var hasAllowEmpty = false;
 
 		foreach (var attr in host.GetAttributes())
 		{
@@ -2596,8 +2673,38 @@ public sealed partial class CliParserGenerator
 				case "global::System.ComponentModel.DataAnnotations.FileExtensionsAttribute":
 					hasFileExtensions = true;
 					break;
+				case "global::Nullean.Argh.FilesAttribute":
+					hasFiles = true;
+					break;
+				case "global::Nullean.Argh.DirectoriesAttribute":
+					hasDirectories = true;
+					break;
+				case "global::Nullean.Argh.AllowEmptyAttribute":
+					hasAllowEmpty = true;
+					break;
 			}
 		}
+
+		var isGlob = fsKind == CliScalarKind.Glob;
+		if (isGlob)
+		{
+			if (hasNonExisting)
+				acc?.Add(GlobAttributeMisuse, loc, declaredName, "[NonExisting] cannot apply to a Glob: it only matches paths that exist.");
+			if (hasExpandProfile)
+				acc?.Add(GlobAttributeMisuse, loc, declaredName, "[ExpandUserProfile] is not needed on a Glob: a leading ~ is always expanded.");
+			if (hasFiles && hasDirectories)
+				acc?.Add(GlobAttributeMisuse, loc, declaredName, "[Files] and [Directories] conflict.");
+			if (hasFileExtensions && hasDirectories)
+				acc?.Add(GlobAttributeMisuse, loc, declaredName, "[FileExtensions] only matches files, so it conflicts with [Directories].");
+			return;
+		}
+
+		if (hasFiles)
+			acc?.Add(GlobAttributeMisuse, loc, declaredName, "[Files] only applies to Glob parameters and properties (or a collection of Glob).");
+		if (hasDirectories)
+			acc?.Add(GlobAttributeMisuse, loc, declaredName, "[Directories] only applies to Glob parameters and properties (or a collection of Glob).");
+		if (hasAllowEmpty)
+			acc?.Add(GlobAttributeMisuse, loc, declaredName, "[AllowEmpty] only applies to Glob parameters and properties (or a collection of Glob).");
 
 		if (hasExisting && hasNonExisting)
 			acc?.Add(PathExistenceAttributesConflict, loc, declaredName);

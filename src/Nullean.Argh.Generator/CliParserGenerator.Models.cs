@@ -294,7 +294,9 @@ public sealed partial class CliParserGenerator
 		Uri,
 		CustomParser,
 		Collection,
-		Union
+		Union,
+		/// <summary><c>Nullean.Argh.Glob</c>: a glob pattern expanded against the filesystem.</summary>
+		Glob
 	}
 
 	private enum BoolSpecialKind

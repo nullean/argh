@@ -204,6 +204,8 @@ public sealed partial class CliParserGenerator
 					return "<path>";
 				case CliScalarKind.Uri:
 					return "<uri>";
+				case CliScalarKind.Glob:
+					return "<glob>";
 				case CliScalarKind.CustomParser:
 					return "<value>";
 				default:

@@ -621,6 +621,16 @@ public sealed partial class CliParserGenerator
 					case RejectSymbolicLinksConstraint:
 						parts.Add("new CliConstraintSchema(\"rejectSymbolicLinks\")");
 						break;
+					// [Files], [Directories] and [AllowEmpty] are Argh behaviours, not cli-schema v1 constraint kinds, so
+					// like expandUserProfile they are left out. The match count is a plain count constraint.
+					case GlobKindConstraint:
+					case GlobAllowEmptyConstraint:
+						break;
+					case GlobMatchCountConstraint gm:
+						var gmMin = gm.Min.HasValue ? $"\"{gm.Min.Value}\"" : "null";
+						var gmMax = gm.Max.HasValue ? $"\"{gm.Max.Value}\"" : "null";
+						parts.Add($"new CliConstraintSchema(\"count\", Min: {gmMin}, Max: {gmMax})");
+						break;
 				}
 			}
 		}

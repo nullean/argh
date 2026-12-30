@@ -937,6 +937,13 @@ public sealed partial class CliParserGenerator
 					return;
 				}
 
+				if (fq == "global::Nullean.Argh.Glob")
+				{
+					kind = CliScalarKind.Glob;
+					primitiveName = "Glob";
+					return;
+				}
+
 				if (IsUnionSymbol(named))
 				{
 					kind = CliScalarKind.Union;
@@ -1035,6 +1042,13 @@ public sealed partial class CliParserGenerator
 				{
 					kind = CliScalarKind.Uri;
 					primitiveName = "Uri";
+					return;
+				}
+
+				if (fq == "global::Nullean.Argh.Glob")
+				{
+					kind = CliScalarKind.Glob;
+					primitiveName = "Glob";
 					return;
 				}
 

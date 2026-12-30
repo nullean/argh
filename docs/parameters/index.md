@@ -8,6 +8,7 @@ Nullean.Argh supports several parameter binding modes:
 
 - **[Flags](flags.md)** - named options (`--output-dir ./bin`), derived from C# parameter names
 - **[Arguments](arguments.md)** - positional parameters (`myapp deploy production`), marked with `[Argument]`
+- **[Globs](globs.md)** - `Glob` patterns (`src/**/*.cs`) expanded against the filesystem, with per-match validation
 - **[Unions](unions.md)** - C# 15 `union` types; the caller picks a case (`--format json --json-pretty`)
 - **[DTO binding](../features/dto-binding.md)** - expand records/classes into individual flags with `[AsParameters]`
 - **[Custom parsers](custom-parsers.md)** - `IArgumentParser<T>` for types with no built-in support
@@ -19,6 +20,7 @@ Nullean.Argh supports several parameter binding modes:
 |----------|-------|
 | Primitives | `string`, `bool`, `byte`, `char`, `int`, `long`, `float`, `double`, `decimal`, and the nullable form of each |
 | System | `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan`, `DateOnly` (nullable too), `enum`, `FileInfo`, `DirectoryInfo`, `FileSystemInfo`, `Uri` |
+| Filesystem patterns | [`Glob`](globs.md) |
 | Collections | `T[]`, `List<T>`, `IList<T>`, `ICollection<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `IEnumerable<T>`, `ImmutableArray<T>`, `HashSet<T>`, `ISet<T>`, `IReadOnlySet<T>` |
 
 Numbers, `Guid` and the date types parse with the invariant culture. A `char` takes exactly one character, and a `byte` takes 0 to 255. A bad value exits with code 2 and `Error: invalid <type> for --<flag>: '<raw>'.`

@@ -528,6 +528,14 @@ public sealed partial class CliParserGenerator
 							sb.AppendLine($"\t\t\t\t{tmpName} = new global::System.IO.DirectoryInfo({tmpName}Txt);");
 						sb.AppendLine("\t\t\t}");
 					}
+					else if (m.ScalarKind == CliScalarKind.Glob)
+					{
+						var globVar = "__glob_ropt_" + m.LocalVarName;
+						sb.AppendLine(
+							$"\t\t\tif ({tmpName}Txt is not null && global::Nullean.Argh.Glob.TryParse({tmpName}Txt, global::Nullean.Argh.GlobKind.{GlobKindLiteral(m)}, out var {globVar}, out _))"
+						);
+						sb.AppendLine($"\t\t\t\t{tmpName} = {globVar};");
+					}
 					else if (m.ScalarKind == CliScalarKind.Uri)
 					{
 						var uriVar = "__uri_ropt_" + m.LocalVarName;
@@ -847,7 +855,8 @@ public sealed partial class CliParserGenerator
 		{
 			if (p.Kind == ParameterKind.Injected || p.Kind == ParameterKind.OptionsInjected)
 				continue;
-			if (p.Validations.IsDefaultOrEmpty)
+			var isGlob = IsGlobParameter(p);
+			if (p.Validations.IsDefaultOrEmpty && !isGlob)
 				continue;
 
 			var cliName = p.CliLongName;
@@ -861,11 +870,20 @@ public sealed partial class CliParserGenerator
 				runHint = $"Run '{Escape(entryAssemblyName)} {Escape(route)}{Escape(cmd.CommandName)} --help' for usage.";
 			}
 
-			if (p.IsCollection)
+			if (isGlob)
+				EmitGlobValidation(sb, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
+			else if (p.IsCollection)
 				EmitCollectionFilesystemValidation(sb, p, cliName, varName, failureExit, flagHelpStdErrMethodName, runHint);
 
 			foreach (var constraint in p.Validations)
 			{
+				// Glob constraints (kind, empty, match count, per-match filesystem checks) are handled by EmitGlobValidation.
+				if (
+					isGlob &&
+					(IsCollectionFilesystemConstraint(constraint) || constraint is GlobKindConstraint or GlobAllowEmptyConstraint or GlobMatchCountConstraint)
+				)
+					continue;
+
 				// Filesystem-path-family constraints on collections are handled per-element above
 				// (varName is the whole list/array, not a single FileInfo/DirectoryInfo instance).
 				if (p.IsCollection && IsCollectionFilesystemConstraint(constraint))
@@ -1363,6 +1381,147 @@ public sealed partial class CliParserGenerator
 		EmitValidationErrorFooter(sb, p, cliName, "\t\t\t\t", flagHelpStdErrMethodName, runHint);
 		sb.AppendLine($"\t\t\t\t{failureExit};");
 		sb.AppendLine("\t\t\t}");
+	}
+
+	private static bool IsGlobParameter(ParameterModel p) =>
+		p.ScalarKind == CliScalarKind.Glob || (p.IsCollection && p.ElementScalarKind == CliScalarKind.Glob);
+
+	/// <summary>
+	/// Expands every bound <c>Glob</c> (a scalar, or each element of a collection), fails when one matches nothing unless
+	/// <c>[AllowEmpty]</c>, and applies the filesystem attributes and the match count to every match. Like the collection
+	/// filesystem validation, all failures are collected and printed together before exiting once.
+	/// </summary>
+	private static void EmitGlobValidation(
+		StringBuilder sb,
+		ParameterModel p,
+		string cliName,
+		string varName,
+		string failureExit,
+		string? flagHelpStdErrMethodName,
+		string? runHint
+	)
+	{
+		var local = Naming.SanitizeIdentifier(p.LocalVarName);
+		var failuresVar = "__gf_" + local;
+		var msgVar = "__gmsg_" + local;
+		var globVar = "__gg_" + local;
+		var matchesVar = "__gm_" + local;
+		var itemVar = "__gx_" + local;
+		var argToken = p.Kind == ParameterKind.Positional ? $"<{Escape(cliName)}>" : $"--{Escape(cliName)}";
+		var allowEmpty = p.Validations.Any(static c => c is GlobAllowEmptyConstraint);
+		// [MinLength] and [MaxLength] arrive as separate constraints; fold them into one range.
+		var countConstraints = p.Validations.OfType<GlobMatchCountConstraint>().ToList();
+		var count = countConstraints.Count == 0
+			? null
+			: new GlobMatchCountConstraint(
+				countConstraints.Where(static c => c.Min.HasValue).Select(static c => c.Min).DefaultIfEmpty(null).Max(),
+				countConstraints.Where(static c => c.Max.HasValue).Select(static c => c.Max).DefaultIfEmpty(null).Min()
+			);
+		var fsConstraints = p.Validations.Where(IsCollectionFilesystemConstraint).ToList();
+		const string outer = "\t\t\t";
+
+		sb.AppendLine($"{outer}var {failuresVar} = new List<string>();");
+
+		string bodyIndent;
+		if (p.IsCollection)
+		{
+			var guard = !p.IsRequired && p.DeclaredNullableAnnotated ? $"if ({varName} != null) " : "";
+			sb.AppendLine($"{outer}{guard}foreach (var {globVar} in {varName})");
+			sb.AppendLine($"{outer}{{");
+			bodyIndent = outer + "\t";
+		}
+		else
+		{
+			if (p.IsRequired)
+				sb.AppendLine($"{outer}{{");
+			else
+			{
+				sb.AppendLine($"{outer}if ({varName} != null)");
+				sb.AppendLine($"{outer}{{");
+			}
+
+			sb.AppendLine($"{outer}\tvar {globVar} = {varName}{(p.IsRequired ? "" : "!")};");
+			bodyIndent = outer + "\t";
+		}
+
+		sb.AppendLine($"{bodyIndent}var {matchesVar} = {globVar}.Matches;");
+		if (allowEmpty)
+			sb.AppendLine($"{bodyIndent}if ({matchesVar}.Count > 0)");
+		else
+		{
+			sb.AppendLine($"{bodyIndent}if ({matchesVar}.Count == 0)");
+			sb.AppendLine($"{bodyIndent}\t{failuresVar}.Add({globVar}.DescribeNoMatch());");
+			sb.AppendLine($"{bodyIndent}else");
+		}
+
+		sb.AppendLine($"{bodyIndent}{{");
+		var inner = bodyIndent + "\t";
+		if (count is not null && !p.IsCollection)
+		{
+			var wording = count.Min.HasValue && count.Max.HasValue
+				? $"between {count.Min} and {count.Max}"
+				: count.Min.HasValue ? $"at least {count.Min}" : $"at most {count.Max}";
+			var cond = count.Min.HasValue && count.Max.HasValue
+				? $"{matchesVar}.Count < {count.Min} || {matchesVar}.Count > {count.Max}"
+				: count.Min.HasValue ? $"{matchesVar}.Count < {count.Min}" : $"{matchesVar}.Count > {count.Max}";
+			sb.AppendLine($"{inner}if ({cond})");
+			sb.AppendLine(
+				$"{inner}\t{failuresVar}.Add(\"pattern '\" + {globVar}.Pattern + \"' produced \" + {matchesVar}.Count + \" match(es), expected {wording}.\");"
+			);
+		}
+
+		if (fsConstraints.Count > 0)
+		{
+			sb.AppendLine($"{inner}foreach (var {itemVar} in {matchesVar})");
+			sb.AppendLine($"{inner}{{");
+			var itemIndent = inner + "\t";
+			foreach (var c in fsConstraints)
+			{
+				switch (c)
+				{
+					case RejectSymbolicLinksConstraint:
+						sb.AppendLine($"{itemIndent}if (global::Nullean.Argh.ArghIO.PathIsSymbolicOrReparsePoint({itemVar}.FullName))");
+						sb.AppendLine($"{itemIndent}{{");
+						sb.AppendLine($"{itemIndent}\t{failuresVar}.Add({itemVar}.FullName + \": path must not be a symbolic link or reparse point.\");");
+						sb.AppendLine($"{itemIndent}\tcontinue;");
+						sb.AppendLine($"{itemIndent}}}");
+						break;
+					case ExistingPathConstraint:
+						sb.AppendLine($"{itemIndent}{itemVar}.Refresh();");
+						sb.AppendLine($"{itemIndent}if (!{itemVar}.Exists)");
+						sb.AppendLine($"{itemIndent}\t{failuresVar}.Add({itemVar}.FullName + \": path does not exist.\");");
+						break;
+					case FileExtensionsConstraint fe:
+						{
+							var extChecks = fe
+								.Extensions
+								.Select(
+									ext =>
+										$"!string.Equals(global::System.IO.Path.GetExtension({itemVar}.Name).TrimStart('.'), \"{Escape(ext)}\", global::System.StringComparison.OrdinalIgnoreCase)"
+								)
+								.ToList();
+							sb.AppendLine($"{itemIndent}if ({string.Join(" && ", extChecks)})");
+							sb.AppendLine(
+								$"{itemIndent}\t{failuresVar}.Add({itemVar}.FullName + \": extension must be one of: {Escape(string.Join(", ", fe.Extensions))}.\");"
+							);
+							break;
+						}
+				}
+			}
+
+			sb.AppendLine($"{inner}}}");
+		}
+
+		sb.AppendLine($"{bodyIndent}}}");
+		sb.AppendLine($"{outer}}}");
+
+		sb.AppendLine($"{outer}if ({failuresVar}.Count > 0)");
+		sb.AppendLine($"{outer}{{");
+		sb.AppendLine($"{outer}\tforeach (var {msgVar} in {failuresVar})");
+		sb.AppendLine($"{outer}\t\tConsole.Error.WriteLine(\"Error: {argToken}: \" + {msgVar});");
+		EmitValidationErrorFooter(sb, p, cliName, outer + "\t", flagHelpStdErrMethodName, runHint);
+		sb.AppendLine($"{outer}\t{failureExit};");
+		sb.AppendLine($"{outer}}}");
 	}
 
 	private static bool IsCollectionFilesystemConstraint(ValidationConstraint c) =>

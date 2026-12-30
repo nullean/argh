@@ -35,6 +35,7 @@ public class RootHelpFullTextTests
 			  billing         Billing commands
 			  bind            Binding type coverage
 			  env-ns          Env binding namespace options tests.
+			  glob            Glob binding tests.
 			  storage         Commands under storage. Nested BlobCommands must be registered
 			                  explicitly via MapNamespace<BlobCommands>.
 			  support         Support commands
