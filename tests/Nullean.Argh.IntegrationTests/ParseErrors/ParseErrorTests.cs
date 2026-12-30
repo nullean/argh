@@ -137,4 +137,28 @@ public class ParseErrorTests
 		var result = CliHostRunner.Run(new Dictionary<string, string>(StringComparer.Ordinal) { ["NO_COLOR"] = "1" }, "validate-non-nullable-range");
 		result.ExitCode.Should().Be(0);
 	}
+
+	[Test]
+	public void Surplus_positional_is_an_error_not_silently_dropped()
+	{
+		var result = CliHostRunner.Run(new Dictionary<string, string>(StringComparer.Ordinal) { ["NO_COLOR"] = "1" }, "union-format-arg", "csv", "extra.txt");
+		result.ExitCode.Should().Be(2);
+		var err = ConsoleOutput.Normalize(CliHostRunner.StderrText(result));
+		err.Should().Contain("Error: unexpected argument 'extra.txt'.");
+		ConsoleOutput.Normalize(CliHostRunner.StdoutText(result)).Should().NotContain("format:");
+	}
+
+	[Test]
+	public void Variadic_positional_still_takes_every_remaining_argument()
+	{
+		var result = CliHostRunner.Run(
+			new Dictionary<string, string>(StringComparer.Ordinal) { ["NO_COLOR"] = "1" },
+			"compile-variadic",
+			"a.cs",
+			"b.cs",
+			"c.cs"
+		);
+		result.ExitCode.Should().Be(0);
+		ConsoleOutput.Normalize(CliHostRunner.StdoutText(result)).Should().Contain("sources:a.cs,b.cs,c.cs");
+	}
 }
