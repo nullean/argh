@@ -25,6 +25,14 @@ internal static class CliHostRunner
 	internal static ProcessCaptureResult RunAliasHost(params string[] cliArgs) =>
 		RunHost(CliHostPaths.AliasHostDllFileName, new Dictionary<string, string>(StringComparer.Ordinal) { ["NO_COLOR"] = "1" }, cliArgs);
 
+	/// <summary>Runs <c>Nullean.Argh.Tests.HostedHost</c>, which uses the generic host.</summary>
+	internal static ProcessCaptureResult RunHostedHost(params string[] cliArgs) =>
+		RunHost(
+			Path.Combine("hosted", "Nullean.Argh.Tests.HostedHost.dll"),
+			new Dictionary<string, string>(StringComparer.Ordinal) { ["NO_COLOR"] = "1" },
+			cliArgs
+		);
+
 	private static ProcessCaptureResult RunHost(string dllFileName, IReadOnlyDictionary<string, string>? environment, string[] cliArgs)
 	{
 		var dll = Path.Combine(AppContext.BaseDirectory, dllFileName);

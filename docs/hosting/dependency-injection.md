@@ -29,6 +29,7 @@ builder.Services.AddArgh(args, b => b.Map<DeployCommands>()); // <2>
 | `Map<T>()` | Register `T` as transient and add all its public methods as commands. |
 | `MapTransient<T>()` / `MapScoped<T>()` / `MapSingleton<T>()` | Same, with an explicit DI lifetime. |
 | `UseGlobalOptions<T>()` | Register `T` as the global options type and add it to DI. |
+| `UseNamespaceOptions<T>()` | Register `T` as the options type of a namespace and add it to DI. |
 | `UseMiddleware<TMiddleware>()` | Register middleware as transient. |
 | `UseMiddleware<TMiddleware>(lifetime)` | Register middleware with an explicit DI lifetime. |
 
@@ -48,6 +49,17 @@ builder.Services.AddArgh(args, b =>
 1. Resolved per command invocation
 2. Single instance for the process
 3. Static method - no DI lifetime needed
+
+## Options in a constructor
+
+A handler, middleware or service that takes a global or namespace options type in its constructor gets the values from the command line. A service that is created before the command runs, such as one that a hosted service registered before `AddArgh` needs, gets a new instance with the defaults.
+
+```csharp
+public class DeployCommands(IDeployService deployer, GlobalOptions globals)
+{
+    public Task Run(string environment) => deployer.DeployAsync(environment, globals.Verbose);
+}
+```
 
 ## Without hosting
 

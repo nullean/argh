@@ -449,6 +449,11 @@ public sealed partial class CliParserGenerator
 
 		// Reconstruct options instances merging command-level flags with pre-parsed statics.
 		EmitOptionsReconstructLocals(w, injectedOptions, environmentPrefix);
+		if (!injectedOptions.IsDefaultOrEmpty)
+		{
+			var bound = injectedOptions.Select(static o => o.FlatMembers.IsEmpty ? o.StaticFieldName : o.LocalVarName);
+			w.Line($"ArghServices.Options = new object[] {{ {string.Join(", ", bound)} }};");
+		}
 		EmitRegisteredValidation(w, cmd, injectedOptions, failure);
 
 		if (cmd.RequiresInstance)

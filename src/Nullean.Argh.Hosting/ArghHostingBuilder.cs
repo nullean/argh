@@ -65,10 +65,23 @@ public sealed class ArghHostingBuilder : IArghHostingBuilder
 		ServiceLifetime lifetime
 	) where T : class
 	{
-		_services.Add(new ServiceDescriptor(typeof(T), typeof(T), lifetime));
+		AddOptions<T>(_services, lifetime);
 		_ = _inner.UseGlobalOptions<T>();
 		return this;
 	}
+
+	/// <summary>Registers an options type that resolves to the instance bound from the command line, or a new one when no command runs yet.</summary>
+	private static void AddOptions<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(
+		IServiceCollection services,
+		ServiceLifetime lifetime
+	) where T : class =>
+		services.Add(
+			new ServiceDescriptor(
+				typeof(T),
+				static sp => ArghServices.Options?.FirstOrDefault(static o => o.GetType() == typeof(T)) ?? ActivatorUtilities.CreateInstance<T>(sp),
+				lifetime
+			)
+		);
 
 	/// <inheritdoc />
 	public IArghHostingBuilder UseMiddleware<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMiddleware>() where TMiddleware : ICommandMiddleware =>
@@ -226,6 +239,7 @@ public sealed class ArghHostingBuilder : IArghHostingBuilder
 	/// <inheritdoc />
 	IArghBuilder IArghBuilder.UseNamespaceOptions<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>() where T : class
 	{
+		AddOptions<T>(_services, ServiceLifetime.Transient);
 		_ = _inner.UseNamespaceOptions<T>();
 		return this;
 	}
