@@ -144,4 +144,18 @@ public class EnvironmentOnlyTests
 		variables.Should().Contain("ENVHOST_PASSWORD", false, "one of the commands that read it doesn't require it");
 		json.Should().NotContain("\"db-password\"").And.NotContain("\"token\"").And.NotContain("\"key\"");
 	}
+
+	[Test]
+	public void Schema_has_the_documented_variables_and_files()
+	{
+		using var document = JsonDocument.Parse(Run("", "__schema").Out);
+		var environment = document.RootElement.GetProperty("environment");
+		var variables = environment.GetProperty("variables").EnumerateArray().ToLookup(static v => v.GetProperty("name").GetString()!);
+		variables["ENVHOST_KEY"].Should().ContainSingle().Which.GetProperty("description").GetString().Should().Be("Signs requests");
+		variables["ENVHOST_REGION"].Should().ContainSingle().Which.GetProperty("defaultValue").GetString().Should().Be("eu");
+
+		var file = environment.GetProperty("configFiles").EnumerateArray().Should().ContainSingle().Subject;
+		file.GetProperty("path").GetString().Should().Be("~/.envhost.json");
+		file.GetProperty("required").GetBoolean().Should().BeTrue();
+	}
 }
