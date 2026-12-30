@@ -25,12 +25,38 @@ jobs:
     permissions:
       contents: read
     with:
-      # Windows: two help-text tests expect the en dash in `[length: 2–100]`, which the Windows console output mangles
       os: >-
         ${{ github.event_name == 'push'
           && '["ubuntu-latest", "macos-latest"]'
           || '["ubuntu-latest"]' }}
       packages-path: build/output
+
+  # .NET encodes stdout in the Windows console code page, so the tests run under common ones: 437 (US), 932 (Japanese) and
+  # 65001 (UTF-8). The test CLI host switches its console to ARGH_TEST_CONSOLE_CODEPAGE.
+  test-windows:
+    if: github.event_name != 'release'
+    name: test (windows-latest, code page ${{ matrix.codepage }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        codepage: [437, 932, 65001]
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      with:
+        cache: false # this workflow publishes what it builds; never restore a cache a PR could have written
+      env:
+        MISE_JOBS: "1" # dotnet versions share one DOTNET_ROOT; installing them in parallel races
+    - name: Test
+      run: dotnet test -c Release
+      env:
+        ARGH_TEST_CONSOLE_CODEPAGE: ${{ matrix.codepage }}
 
   zizmor:
     uses: nullean/.github/.github/workflows/zizmor.yml@0fb15f4b8fa934bf33af71b9127816f94ab7380a # v1.6.2

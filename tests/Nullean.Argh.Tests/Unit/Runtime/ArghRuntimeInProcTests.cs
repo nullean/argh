@@ -58,6 +58,29 @@ public class ArghRuntimeInProcTests
 		}
 	}
 
+	// In-process, so the text is checked before the console encodes it: a Windows code page may not have these characters.
+	[Test]
+	[Arguments("non-ascii-docs", "Speed — fast or slow, 速い, 🚀.")]
+	[Arguments("non-ascii-docs", "Remarks: naïve café, 日本語, 😀. Entities: é 🚀.")]
+	[Arguments("unicode", "unicode café")]
+	[Arguments("unicode", "unicode 日本語")]
+	public async Task Help_keeps_non_ascii_text(string command, string expected)
+	{
+		var prev = Console.Out;
+		var sw = new StringWriter();
+		try
+		{
+			Console.SetOut(sw);
+			var code = await ArghRuntime.RunAsync([command, "--help"]);
+			code.Should().Be(0);
+			sw.ToString().Should().Contain(expected);
+		}
+		finally
+		{
+			Console.SetOut(prev);
+		}
+	}
+
 	[Test]
 	public async Task RunAsync_parses_enum_flags()
 	{

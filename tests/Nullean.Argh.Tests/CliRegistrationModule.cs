@@ -35,6 +35,7 @@ internal static class CliRegistrationModule
 		app.Map("as-params-optional-collection-syntax", CliTestHandlers.AsParamsOptionalCollectionSyntax);
 		app.Map("as-params-referenced-dto", CliTestHandlers.AsParamsReferencedDto);
 		app.Map("brace-doc", CliTestHandlers.BraceDoc);
+		app.Map("non-ascii-docs", CliTestHandlers.NonAsciiDocs);
 		app.Map("severity-cmd", CliTestHandlers.SeverityCmd);
 		app.Map("dry-run-cmd", CliTestHandlers.DryRunCmd);
 		app.Map("count-cmd", CliTestHandlers.CountCmd);
@@ -166,6 +167,8 @@ internal static class CliRegistrationModule
 			"Support commands",
 			g => g.MapNamespace("tools", "Shared tools segment", h => h.Map("status", SupportToolsHandlers.Status))
 		);
+		// The segment and its summary stay ASCII so that the root help does; the command names inside are not.
+		app.MapNamespace("unicode", "Commands with non-ASCII names.", g => g.Map<UnicodeNameCommands>());
 		// MapAndRootAlias: multi-command class; Build is [DefaultCommand] and also the root alias for this namespace.
 		app.MapNamespace("alias-scope", "Root-alias integration test namespace.", g => g.MapAndRootAlias<RootAliasTestCommands>());
 		app.MapNamespace("alias-followed", "Root alias followed by additional mapped command classes.", g =>
