@@ -42,8 +42,9 @@ public sealed partial class CliParserGenerator
 		EquatableArray<(string Fq, bool HasParameterlessCtor)> CommandMiddlewareData,
 		bool IsRootDefault = false,
 		bool IsLambda = false,
-		string LambdaStorageKey = "",
 		string LambdaDelegateFq = "",
+		/// <summary>The parameter list of the delegate type to declare for a lambda that no <c>Func</c> or <c>Action</c> fits.</summary>
+		string? LambdaDelegateParameters = null,
 		bool IsIntrinsic = false,
 		EquatableArray<string> CommandAliases = default,
 		bool IsHidden = false,
@@ -57,6 +58,9 @@ public sealed partial class CliParserGenerator
 		string? PowerShellFunction = null
 	)
 	{
+		/// <summary>The delegate type that the runner calls a lambda through.</summary>
+		public string LambdaDelegateType => LambdaDelegateParameters is null ? LambdaDelegateFq : "Lambda_" + RunMethodName;
+
 		/// <summary>The namespaces and the command as a user types them; a default handler has no name of its own.</summary>
 		public IEnumerable<string> Path => IsRootDefault ? RoutePrefix : RoutePrefix.Append(CommandName);
 
@@ -92,7 +96,7 @@ public sealed partial class CliParserGenerator
 			var containingFq = method.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 			var hasParamlessCtor = method.ContainingType is INamedTypeSymbol namedCt && HasPublicParameterlessCtor(namedCt);
 			var (retFq, retIsAsync, retIsVoid, handlerNoInj, handlerParams, handlerLoc, ctorParams, mwData, docId) = ExtractHandlerAnalysis(method);
-			return new CommandModel(
+			var command = new CommandModel(
 				routePrefix,
 				RootDefaultInternalCommandName,
 				runName,
@@ -120,6 +124,7 @@ public sealed partial class CliParserGenerator
 				Intent: TryGetCommandIntentData(method),
 				PowerShellFunction: GetPowerShellFunction(method, acc, diagnosticLocation)
 			);
+			return CallThroughDelegate(command, method);
 		}
 
 		/// <summary>Overload for the per-invocation Select step — uses <see cref="DiagnosticAccumulator"/> instead of SourceProductionContext.</summary>
@@ -157,7 +162,7 @@ public sealed partial class CliParserGenerator
 			var (retFq, retIsAsync, retIsVoid, handlerNoInj, handlerParams, handlerLoc, ctorParams, mwData, docId) = ExtractHandlerAnalysis(method);
 			var (isDeprecated, deprecationMsg) = TryGetObsoleteAttribute(method);
 			var (_cmdHideHelp, _cmdHideSchema) = GetHiddenFlags(method);
-			return new CommandModel(
+			var command = new CommandModel(
 				routePrefix,
 				commandName,
 				runName,
@@ -192,7 +197,44 @@ public sealed partial class CliParserGenerator
 				AliasSpecs: ReadAliasSpecs(method),
 				PowerShellFunction: GetPowerShellFunction(method, acc, diagnosticLocation)
 			);
+			return CallThroughDelegate(command, method);
 		}
+
+		/// <summary>For a lambda, the model that calls the registered delegate; any other handler's model as it is.</summary>
+		private static CommandModel CallThroughDelegate(CommandModel command, IMethodSymbol method)
+		{
+			if (method.MethodKind != MethodKind.AnonymousFunction)
+				return command;
+
+			// Func<> and Action<> take up to 16 parameters, by value.
+			var hasBclType = method.Parameters.Length <= 16 && method.Parameters.All(static p => p.RefKind == RefKind.None);
+			var types = method.Parameters.Select(static p => p.Type).Concat(method.ReturnsVoid ? [] : [method.ReturnType]).Select(TypeName).ToList();
+			var bclType = (method.ReturnsVoid ? "global::System.Action" : "global::System.Func") + (types.Count == 0 ? "" : $"<{string.Join(", ", types)}>");
+			return command with
+			{
+				ContainingTypeFq = "object",
+				MethodName = "__lambda",
+				RequiresInstance = false,
+				ContainingTypeHasParameterlessCtor = false,
+				ContainingTypeCtorParams = ImmutableArray<(string, string)>.Empty,
+				HandlerDocCommentId = "",
+				IsLambda = true,
+				LambdaDelegateFq = hasBclType ? bclType : "",
+				LambdaDelegateParameters = hasBclType
+					? null
+					: string.Join(", ", method.Parameters.Select(static (p, i) => $"{RefModifier(p)}{TypeName(p.Type)} p{i}"))
+			};
+
+			static string TypeName(ITypeSymbol type) => type.ToDisplayString(FullyQualifiedFormatWithNullableRefAnnotations);
+		}
+
+		private static string RefModifier(IParameterSymbol p) => p.RefKind switch
+		{
+			RefKind.None => "",
+			RefKind.In => "in ",
+			RefKind.Out => "out ",
+			_ => "ref "
+		};
 
 		private static ImmutableArray<ParameterModel> BuildParameterModels(
 			IMethodSymbol method,
@@ -343,7 +385,8 @@ public sealed partial class CliParserGenerator
 						asParamTypeFq,
 						asParamIsPublic,
 						asParamIsGeneric,
-						asParamBestCtor
+						asParamBestCtor,
+						RefModifier(p)
 					)
 				);
 			}

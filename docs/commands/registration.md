@@ -13,6 +13,8 @@ The command name determines the CLI invocation path: `myapp deploy …`, `myapp 
 
 The generator reads these calls at build time, so names and descriptions must be string literals or constants. A method group must name a method the generated code can call: not a local function or a private method. [Build diagnostics](#build-diagnostics) lists what is reported.
 
+A lambda takes the same parameters as a method: default values, options types, `[AsParameters]` and `CancellationToken`. It can be async and return an exit code.
+
 ## Map&lt;T&gt;()
 
 Register every public method on `T` as a command. Method names are converted to kebab-case:

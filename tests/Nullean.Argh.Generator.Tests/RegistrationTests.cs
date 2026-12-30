@@ -168,6 +168,14 @@ public class RegistrationTests
 		Diagnose(registration).Should().ContainSingle().Which.Should().StartWith("AGH0007 ");
 
 	[Test]
+	[Arguments("app.Map(\"x\", (string userName, string UserName) => { });", "AGH0007")]
+	[Arguments("app.MapRoot((string userName, string UserName) => { });", "AGH0007")]
+	[Arguments("app.Map(\"x\", (string help) => { });", "AGH0054")]
+	[Arguments("app.Map(\"x\", (string name, [Argument] string who) => { });", "AGH0003")]
+	public void Lambda_is_checked_like_a_method(string registration, string id) =>
+		Generate(registration).Diagnostics.Should().ContainSingle().Which.Id.Should().Be(id);
+
+	[Test]
 	[Arguments("app.Map(\"x\", Handlers.ShortHelp);", "'-h'")]
 	[Arguments("app.Map(\"x\", Handlers.AliasHelp);", "'--help'")]
 	[Arguments("app.Map(\"x\", Handlers.LongHelp);", "'--help'")]

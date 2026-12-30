@@ -90,12 +90,15 @@ public sealed partial class CliParserGenerator
 
 		void AddHandler(ExpressionSyntax handlerExpr)
 		{
-			// A lambda declares its parameter types in the user's code, where the compiler already reports them.
-			if (handlerExpr is LambdaExpressionSyntax)
-				return;
 			if (ResolveHandlerMethodForAnalyze(semanticModel, handlerExpr) is not { } handler)
 				return;
 			walker.MarkReferencedByCaller(handler);
+			if (handler.MethodKind == MethodKind.AnonymousFunction)
+			{
+				foreach (var p in handler.Parameters)
+					walker.MarkReferencedByCaller(p.Type);
+			}
+
 			walker.AddMethod(handler);
 		}
 	}
