@@ -30,8 +30,10 @@ internal static class SchemaSpecificHandlers
 	/// <summary>Schema test: command with a hidden parameter.</summary>
 	/// <param name="name">Visible name flag.</param>
 	/// <param name="internalId">Internal ID (hidden).</param>
+	/// <param name="tint">Hidden enum flag.</param>
 	[NoOptionsInjection]
-	public static void SchemaHiddenParam(string name, [Hidden(Schema = true)] string? internalId = null) => Console.Out.WriteLine($"name:{name}");
+	public static void SchemaHiddenParam(string name, [Hidden(Schema = true)] string? internalId = null, [Hidden] TestColor? tint = null) =>
+		Console.Out.WriteLine($"name:{name}");
 }
 
 /// <summary>Schema test: hidden command.</summary>

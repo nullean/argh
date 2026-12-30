@@ -58,7 +58,7 @@ In argument mode a shared flag appears once: `--pretty  Applies when <format> is
 
 ## Schema and completions
 
-`__schema` describes the selector as an `enum` whose values are the case names, followed by one parameter for each case flag. Shell completion offers the case flags of every case.
+`__schema` describes the selector as an `enum` whose values are the case names, followed by one parameter for each case flag. Shell completion offers the case names after the selector flag, the case flags of every case, and the values of case flags that are enums.
 
 ## Errors
 

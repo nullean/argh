@@ -42,16 +42,115 @@ public sealed partial class CliParserGenerator
 			var key = CommandNamespacePathKey(path);
 			EmitNextSegmentsArray(w, $"__c_next_{key}", node, ShortcutNamesAt(app, path));
 			var mergedNs = MergeCompletionFlags(globalMembers, NamespaceOptionMembers(node));
+			mergedNs.AddRange(s_helpFlags);
+			mergedNs.Sort(StringComparer.OrdinalIgnoreCase);
 			EmitCompletionStringArray(w, $"__c_flags_ns_{key}", mergedNs);
 		}
 
 		EmitCompleteHierarchicalBody(w, app, globalMembers);
+		EmitTryWriteFlagValues(w, app, globalMembers);
+	}
+
+	private static readonly string[] s_helpFlags = { "--help", "-h" };
+
+	private static string CommandFlagValuesName(CommandModel cmd) => "__c_values_cmd_" + cmd.RunMethodName;
+
+	/// <summary>Whether <see cref="EmitFlagValuesTable"/> writes a table. A hidden flag isn't suggested, but once typed its values complete like any other.</summary>
+	private static bool HasFlagValues(IEnumerable<ParameterModel> members) => members.Any(static p => FixedValuesFor(p).Count > 0);
+
+	/// <summary>A <c>FlagChoices</c> table of the flags with a fixed set of values, or nothing when there are none.</summary>
+	private static void EmitFlagValuesTable(CodeWriter w, string name, IReadOnlyCollection<ParameterModel> members)
+	{
+		var rows = members
+			.Select(static p => (Flag: p, Values: FixedValuesFor(p)))
+			.Where(static r => r.Values.Count > 0)
+			.Select(static r => $"new FlagChoices({InlineStringArray(ExpandFlagStrings(r.Flag))}, {InlineStringArray(r.Values)})")
+			.ToList();
+		if (rows.Count > 0)
+			w.Line($"private static readonly FlagChoices[] {name} = {CodeWriter.NewArray("FlagChoices", rows)};");
+	}
+
+	/// <summary>
+	/// Emits the tables of the global and namespace options, and <c>TryWriteFlagValues</c>, which hands a scope's tables to
+	/// <c>FlagValueCompletion</c>. A command's own table is in its file.
+	/// </summary>
+	private static void EmitTryWriteFlagValues(CodeWriter w, AppEmitModel app, ImmutableArray<ParameterModel> globalMembers)
+	{
+		var scopes = new List<(string Scope, List<string> Tables)>();
+		var outer = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+
+		var global = new List<string>();
+		if (HasFlagValues(globalMembers))
+			global.Add("__c_values_global");
+		EmitFlagValuesTable(w, "__c_values_global", globalMembers);
+		scopes.Add(("Root", global));
+
+		// Innermost scope first, so its flag wins over an outer one spelled the same.
+		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
+		{
+			var key = CommandNamespacePathKey(path);
+			var tables = new List<string>();
+			if (NamespaceOptionMembers(node) is var members && HasFlagValues(members))
+			{
+				EmitFlagValuesTable(w, $"__c_values_ns_{key}", members);
+				tables.Add($"__c_values_ns_{key}");
+			}
+
+			outer[key] = tables;
+			scopes.Add((key, tables.Concat(global).ToList()));
+		}
+
+		foreach (var cmd in app.AllCommands.Where(static c => !c.IsRootDefault))
+		{
+			var tables = new List<string>();
+			if (HasFlagValues(ExpandUnionHelpRows(cmd.Parameters, cmd.Parameters)))
+				tables.Add(CommandFlagValuesName(cmd));
+			for (var i = cmd.RoutePrefix.Length; i > 0; i--)
+			{
+				if (outer.TryGetValue(CommandNamespacePathKey(cmd.RoutePrefix.Take(i).ToImmutableArray()), out var ofNamespace))
+					tables.AddRange(ofNamespace);
+			}
+
+			scopes.Add(("cmd:" + cmd.RunMethodName, tables.Concat(global).ToList()));
+		}
+
+		using (w.Block("private static bool TryWriteFlagValues(string scope, string[] committed, string partial)"))
+		{
+			using (w.Switch("scope"))
+			{
+				foreach (var (scope, tables) in scopes.Where(static s => s.Tables.Count > 0))
+					w.Line($"case {Quote(scope)}: return FlagValueCompletion.TryWrite(committed, partial, {string.Join(", ", tables)});");
+				w.Line("default: return false;");
+			}
+		}
+
+		w.Line();
+	}
+
+	/// <summary>The fixed set of values a flag accepts, as the user types them; empty when any value may do.</summary>
+	private static List<string> FixedValuesFor(ParameterModel p)
+	{
+		var values = new List<string>();
+		if (p.Kind != ParameterKind.Flag && p.Kind != ParameterKind.OptionsInjected)
+			return values;
+
+		if (p.ScalarKind == CliScalarKind.Union && !p.UnionCases.IsDefaultOrEmpty)
+			values.AddRange(p.UnionCases.Select(static c => c.CliName));
+		else if (p.ScalarKind == CliScalarKind.Enum && !p.EnumMemberNames.IsDefaultOrEmpty)
+			values.AddRange(p.EnumMemberNames.Select((m, i) => ResolveEnumMemberCliName(p.EnumMemberCliNames, i, m)));
+		else if (p.IsCollection && p.ElementScalarKind == CliScalarKind.Enum && !p.ElementEnumMemberNames.IsDefaultOrEmpty)
+			values.AddRange(p.ElementEnumMemberNames.Select((m, i) => ResolveEnumMemberCliName(p.ElementEnumMemberCliNames, i, m)));
+
+		// On an enum, [AllowedValues] narrows the members.
+		if (!p.Validations.IsDefaultOrEmpty && p.Validations.OfType<AllowedValuesConstraint>().FirstOrDefault() is { } allowed)
+			return ConstantsAsTyped(p, allowed.Values.Where(static v => v != "null")).ToList();
+		return values;
 	}
 
 	private static void EmitCommandCompletion(CodeWriter w, CommandInput input)
 	{
 		var cmd = input.Command;
-		var flags = new List<string>();
+		var flags = new List<string>(s_helpFlags);
 		foreach (var (_, _, _, _, _, flat, _) in BuildOptionsInjectionChain(input.GlobalOptions, input.NamespaceOptions))
 			flags.AddRange(CollectCompletionFlagStrings(flat));
 		flags.AddRange(CollectCompletionFlagStrings(cmd.Parameters));
@@ -64,6 +163,7 @@ public sealed partial class CliParserGenerator
 
 		var distinct = flags.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(s => s, StringComparer.Ordinal).ToList();
 		EmitCompletionStringArray(w, $"__c_flags_cmd_{cmd.RunMethodName}", distinct);
+		EmitFlagValuesTable(w, CommandFlagValuesName(cmd), ExpandUnionHelpRows(cmd.Parameters, cmd.Parameters).ToList());
 		EmitOptionsConsumeForComplete(w, $"ConsumeForComplete_Command_{cmd.RunMethodName}", cmd.Parameters);
 	}
 
@@ -93,6 +193,7 @@ public sealed partial class CliParserGenerator
 
 			using (w.If("pos == committed.Length"))
 			{
+				w.If("TryWriteFlagValues(\"Root\", committed, partial)", "return;");
 				w.If("partial.Length > 0 && partial[0] == '-'", "CompletionWriter.WriteFiltered(MergeSpans(__c_flags_global, __c_meta_root), partial);");
 				w.Else("CompletionWriter.WriteFiltered(__c_next_Root, partial);");
 				w.Line("return;");
@@ -104,14 +205,19 @@ public sealed partial class CliParserGenerator
 			using (w.While("pos < committed.Length"))
 			{
 				w.Line("var tok = committed[pos];");
-				w.If("tok.Length > 0 && tok[0] == '-'", "return;");
+				using (w.If("tok.Length > 0 && tok[0] == '-'"))
+				{
+					w.Line("TryWriteFlagValues(current, committed, partial);");
+					w.Line("return;");
+				}
+
 				using (w.If("TryDescendNamespace(ref current, tok)"))
 				{
 					w.Line("pos++;");
 					w.Line("pos = ConsumeForNamespace(current, committed, pos, committed.Length);");
 					using (w.If("pos == committed.Length"))
 					{
-						w.Line("WriteAtNamespace(current, partial);");
+						w.If("!TryWriteFlagValues(current, committed, partial)", "WriteAtNamespace(current, partial);");
 						w.Line("return;");
 					}
 
@@ -120,6 +226,7 @@ public sealed partial class CliParserGenerator
 
 				using (w.If("TryMatchCommand(current, tok, out var runName)"))
 				{
+					w.If("TryWriteFlagValues(\"cmd:\" + runName, committed, partial)", "return;");
 					w.Line("pos++;");
 					w.Line("pos = ConsumeCommandTail(runName, committed, pos, committed.Length);");
 					w.If("partial.Length > 0 && partial[0] == '-'", "CompletionWriter.WriteFiltered(FlagsForCommand(runName), partial);");

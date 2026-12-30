@@ -146,6 +146,71 @@ public class CompletionsTests
 	}
 
 	[Test]
+	public void Hidden_flag_value_completes_once_the_flag_is_typed() => Suggestions("schema-hidden-param", "--tint", "").Should().Equal("blue", "red");
+
+	[Test]
+	public void Enum_flag_value_uses_cli_names() => Suggestions("enum-value-cmd", "--palette", "").Should().Equal("fire-red", "green", "ocean-blue");
+
+	[Test]
+	public void Enum_flag_value_is_filtered_by_the_typed_text() => Suggestions("enum-value-cmd", "--palette", "f").Should().Equal("fire-red");
+
+	[Test]
+	public void Enum_flag_value_completes_after_a_short_option() => Suggestions("enum-cmd", "-c", "").Should().Equal("blue", "red");
+
+	[Test]
+	public void Long_flag_matches_ignoring_case_and_short_option_does_not()
+	{
+		Suggestions("enum-value-cmd", "--PALETTE", "g").Should().Equal("green");
+		Suggestions("enum-cmd", "-C", "").Should().BeEmpty();
+	}
+
+	[Test]
+	public void Inline_flag_value_keeps_the_flag()
+	{
+		Suggestions("enum-value-cmd", "--palette=o").Should().Equal("--palette=ocean-blue");
+		Suggestions("enum-cmd", "-c=").Should().Equal("-c=blue", "-c=red");
+	}
+
+	[Test]
+	public void Inline_flag_value_split_at_the_equals_sign_by_bash_completes()
+	{
+		Suggestions("enum-value-cmd", "--palette", "=").Should().Equal("fire-red", "green", "ocean-blue");
+		Suggestions("enum-value-cmd", "--palette", "=", "g").Should().Equal("green");
+	}
+
+	[Test]
+	[Arguments("--severity")]
+	[Arguments("hello --severity")]
+	[Arguments("storage --severity")]
+	[Arguments("storage blob upload --severity")]
+	public void Global_enum_flag_value_completes_in_any_scope(string words) =>
+		Suggestions([.. words.Split(' '), ""]).Should().Equal("information", "trace", "warning");
+
+	[Test]
+	public void Enum_collection_flag_value_completes_each_time() => Suggestions("color-set", "--colors", "red", "--colors", "").Should().Equal("blue", "red");
+
+	[Test]
+	public void Allowed_values_complete_as_typed()
+	{
+		Suggestions("validate-allowed", "--env", "").Should().Equal("dev", "prod", "staging");
+		Suggestions("schema-quoted-values", "--quote", "").Should().Equal(@"C:\temp\", "it's", "plain", "say \"hi\"");
+	}
+
+	[Test]
+	public void Allowed_values_on_an_enum_narrow_its_members() => Suggestions("schema-quoted-values", "--tone", "").Should().Equal("fire-red", "green");
+
+	[Test]
+	public void Open_ended_flag_value_suggests_nothing() => Suggestions("hello", "--name", "").Should().BeEmpty();
+
+	[Test]
+	public void Flag_after_an_enum_flag_suggests_flags() => Suggestions("hello", "--severity", "--n").Should().Equal("--name");
+
+	[Test]
+	[Arguments("hello")]
+	[Arguments("storage")]
+	public void Command_and_namespace_flags_include_help(string word) => Suggestions(word, "-").Should().Contain("--help").And.Contain("-h");
+
+	[Test]
 	public void Hidden_command_still_runs()
 	{
 		var result = CliHostRunner.Run("hidden-cmd");
