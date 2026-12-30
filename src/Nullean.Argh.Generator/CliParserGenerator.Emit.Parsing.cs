@@ -778,12 +778,14 @@ public sealed partial class CliParserGenerator
 	}
 
 	/// <summary><c>Console.Error.WriteLine("Error: --name: <paramref name="message"/>");</c>, the message already escaped.</summary>
-	private static string FlagErrorLine(ValidationTarget t, string message) =>
-		ErrorLine($"Error: {(t.P.Kind == ParameterKind.EnvironmentOnly ? Escape(t.P.EnvVarName!) : $"--{Escape(t.CliName)}")}: {message}");
+	private static string FlagErrorLine(ValidationTarget t, string message) => ErrorLine($"Error: {Escape(ErrorSubject(t))}: {message}");
 
 	/// <summary>Like <see cref="FlagErrorLine"/> for a message that isn't escaped and may hold <see cref="CultureText"/>.</summary>
 	private static string FlagErrorTextLine(ValidationTarget t, string message) =>
-		$"Console.Error.WriteLine({HelpTextLiteral($"Error: --{t.CliName}: {message}")});";
+		$"Console.Error.WriteLine({HelpTextLiteral($"Error: {ErrorSubject(t)}: {message}")});";
+
+	/// <summary>What a validation error names: the flag, or the variable of an environment-only option.</summary>
+	private static string ErrorSubject(ValidationTarget t) => t.P.Kind == ParameterKind.EnvironmentOnly ? t.P.EnvVarName! : $"--{t.CliName}";
 
 	/// <summary>
 	/// Whether a check reads a value that may be unset: a nullable value type is read through <c>.Value</c> after a
