@@ -242,6 +242,12 @@ public sealed partial class CliParserGenerator
 					return "<glob>";
 				case CliScalarKind.CustomParser:
 					return "<value>";
+				case CliScalarKind.Parsable or CliScalarKind.ParsableNumber:
+					{
+						// The type name in camel case, like <dateOnly>: <orderId>, <guid>, <short>
+						var name = p.TypeName.TrimEnd('?');
+						return $"<{char.ToLowerInvariant(name[0])}{name.Substring(1)}>";
+					}
 				default:
 					break;
 			}

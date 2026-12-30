@@ -25,6 +25,10 @@ public static Task<int> Release([ArgumentParser(typeof(SemVerParser))] SemVer ve
 
 A parser for a struct `T` also binds `T?`, which is `null` when the option is absent. If the parser implements `IArgumentParser<T?>` too, that one is used.
 
+## Types that implement `IParsable<T>`
+
+They [bind without a parser](index.md#iparsablet-types). Use an `[ArgumentParser]` to accept another format than the type's own.
+
 ## Package reference
 
 `IArgumentParser<T>` is defined in `Nullean.Argh.Interfaces`.

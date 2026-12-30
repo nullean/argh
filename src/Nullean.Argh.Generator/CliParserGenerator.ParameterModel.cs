@@ -971,9 +971,43 @@ public sealed partial class CliParserGenerator
 				}
 			}
 
+			if (TryClassifyParsable(type, out kind, out primitiveName, out customValueFq))
+				return;
+
 			kind = CliScalarKind.Primitive;
 			primitiveName = GetSimpleTypeName(type);
 		}
+
+		/// <summary>
+		/// Whether <paramref name="type"/>, or the <c>T</c> of a <c>T?</c>, has no built-in parsing and implements <c>IParsable&lt;TSelf&gt;</c>
+		/// (which <c>ISpanParsable&lt;TSelf&gt;</c> derives from). Runs last, so <c>[ArgumentParser]</c> and the built-in types keep their own parsing.
+		/// </summary>
+		private static bool TryClassifyParsable(ITypeSymbol type, out CliScalarKind kind, out string displayName, out string? valueTypeFq)
+		{
+			kind = CliScalarKind.Primitive;
+			displayName = "";
+			valueTypeFq = null;
+			var nullable = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
+			var value = nullable ? ((INamedTypeSymbol)type).TypeArguments[0] : type;
+			// GetSimpleTypeName gives "string" for every type without built-in parsing
+			if (value is not INamedTypeSymbol named || named.SpecialType == SpecialType.System_String || GetSimpleTypeName(named) != "string")
+				return false;
+			if (!ImplementsForSelf(named, "global::System.IParsable<TSelf>"))
+				return false;
+
+			kind = ImplementsForSelf(named, "global::System.Numerics.INumberBase<TSelf>") ? CliScalarKind.ParsableNumber : CliScalarKind.Parsable;
+			var name = named.SpecialType == SpecialType.None ? named.Name : named.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+			displayName = nullable ? name + "?" : name;
+			valueTypeFq = named.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+			return true;
+		}
+
+		private static bool ImplementsForSelf(INamedTypeSymbol type, string interfaceFq) =>
+			type.AllInterfaces.Any(
+				i => i.TypeArguments.Length == 1 && SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], type) && i.OriginalDefinition.ToDisplayString(
+					SymbolDisplayFormat.FullyQualifiedFormat
+				) == interfaceFq
+			);
 
 		private static string? TryParserTypeFqFromSymbol(ISymbol symbol)
 		{
@@ -1078,6 +1112,9 @@ public sealed partial class CliParserGenerator
 					return;
 				}
 			}
+
+			if (TryClassifyParsable(p.Type, out kind, out primitiveName, out customValueFq))
+				return;
 
 			kind = CliScalarKind.Primitive;
 			primitiveName = GetSimpleTypeName(p.Type);

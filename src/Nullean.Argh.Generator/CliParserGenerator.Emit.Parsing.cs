@@ -416,14 +416,14 @@ public sealed partial class CliParserGenerator
 		}
 
 		w.Line($"var {tmpName} = {fallback};");
-		if (m.ScalarKind == CliScalarKind.Primitive)
+		if (m.ScalarKind is CliScalarKind.Primitive or CliScalarKind.Parsable or CliScalarKind.ParsableNumber)
 		{
 			// Re-parse from text if present, keeping static value if not.
 			string parseExpr;
-			if (ParsedValueType(m.TypeName) is { } valueType)
+			if (ParsedValueType(m) is { } valueType)
 			{
 				var cast = m.TypeName.EndsWith("?", StringComparison.Ordinal) ? $"({valueType}?)" : "";
-				parseExpr = $"{ValueTryParse(valueType, text, $"{valueType} {parsed}")} ? {cast}{parsed} : {tmpName}";
+				parseExpr = $"{ValueTryParse(m, valueType, text, parsed)} ? {cast}{parsed} : {tmpName}";
 			}
 			else
 				parseExpr = m.TypeName is "string" or "string?" ? $"{text} ?? {tmpName}" : $"{text} != null ? {text} : {tmpName}";
@@ -765,8 +765,10 @@ public sealed partial class CliParserGenerator
 	/// </summary>
 	private static bool IsNullableValueTypeCheck(ParameterModel p) =>
 		!p.IsRequired && p.Special == BoolSpecialKind.None &&
-			(p.ScalarKind == CliScalarKind.Primitive && p.TypeName.EndsWith("?", StringComparison.Ordinal) ||
-				p is { ScalarKind: CliScalarKind.Enum, IsNullableAnnotated: true });
+			(p.ScalarKind is CliScalarKind.Primitive or CliScalarKind.Parsable or CliScalarKind.ParsableNumber && p.TypeName.EndsWith(
+				"?",
+				StringComparison.Ordinal
+			) || p is { ScalarKind: CliScalarKind.Enum, IsNullableAnnotated: true });
 
 	/// <summary>Rejects a value below <paramref name="min"/> or above <paramref name="max"/>; null means no limit on that side, for at most one of them.</summary>
 	private static void EmitOutsideRangeCheck(CodeWriter w, ValidationTarget t, string? min, string? max, string limits)

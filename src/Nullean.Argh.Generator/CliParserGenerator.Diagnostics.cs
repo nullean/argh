@@ -343,7 +343,7 @@ public sealed partial class CliParserGenerator
 	private static readonly DiagnosticDescriptor UnsupportedParameterType = new(
 		"AGH0041",
 		"Parameter type is not supported",
-		"Parameter '{0}' has type '{1}', which cannot be bound from the command line. Use a supported scalar (string, bool, byte, char, int, long, float, double, decimal, Guid, DateTime, DateTimeOffset, TimeSpan, DateOnly, an enum, FileInfo, DirectoryInfo or Uri), a collection of one, or add [ArgumentParser].",
+		"Parameter '{0}' has type '{1}', which cannot be bound from the command line. Use a supported scalar (string, bool, byte, char, int, long, float, double, decimal, Guid, DateTime, DateTimeOffset, TimeSpan, DateOnly, an enum, FileInfo, DirectoryInfo or Uri), a type that implements IParsable<T>, a collection of one, or add [ArgumentParser].",
 		"Argh",
 		DiagnosticSeverity.Error,
 		isEnabledByDefault: true

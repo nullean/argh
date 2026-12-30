@@ -1,5 +1,9 @@
 using System.ComponentModel;
 using System.Globalization;
+#if NET8_0_OR_GREATER
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
+#endif
 
 namespace Nullean.Argh.Runtime;
 
@@ -52,4 +56,14 @@ public static class ArghValueParser
 
 	/// <summary>Parses a <see cref="Guid"/>.</summary>
 	public static bool TryParse(string? text, out Guid value) => Guid.TryParse(text, out value);
+
+#if NET8_0_OR_GREATER
+	/// <summary>Parses a type that implements <see cref="IParsable{TSelf}"/>, explicitly or not.</summary>
+	public static bool TryParseParsable<T>(string? text, [MaybeNullWhen(false)] out T value) where T : IParsable<T> =>
+		T.TryParse(text, ArghRuntime.ParserOptions.Culture, out value);
+
+	/// <summary>Parses a number type that has no overload of its own, such as <see cref="short"/>.</summary>
+	public static bool TryParseNumber<T>(string? text, [MaybeNullWhen(false)] out T value) where T : INumberBase<T> =>
+		T.TryParse(text, ArghRuntime.ParserOptions.NumberStyles, ArghRuntime.ParserOptions.Culture, out value);
+#endif
 }

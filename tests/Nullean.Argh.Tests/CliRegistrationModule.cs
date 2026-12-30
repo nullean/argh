@@ -119,6 +119,17 @@ internal static class CliRegistrationModule
 			g.Map("limits", CultureCliHandlers.Limits);
 			g.Map("points", CultureCliHandlers.Points);
 		});
+		app.MapNamespace("parsable", "Types that bind through IParsable.", g =>
+		{
+			g.UseNamespaceOptions<ParsableNamespaceOptions>();
+			g.Map("values", ParsableCliHandlers.Values);
+			g.Map("dto", ParsableCliHandlers.Dto);
+			g.Map("with-parser", ParsableCliHandlers.WithParser);
+			g.Map("show", ParsableCliHandlers.Show);
+			g.Map("numbers", ParsableCliHandlers.Numbers);
+			g.Map("limits", ParsableCliHandlers.Limits);
+			g.Map("arguments", ParsableCliHandlers.Arguments);
+		});
 		app.Map("schema-default-value", SchemaSpecificHandlers.SchemaDefaultValue);
 		app.Map("schema-separator-list", SchemaSpecificHandlers.SchemaSeparatorList);
 		app.Map("schema-hidden-param", SchemaSpecificHandlers.SchemaHiddenParam);
