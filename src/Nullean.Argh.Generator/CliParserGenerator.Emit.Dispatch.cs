@@ -452,17 +452,14 @@ public sealed partial class CliParserGenerator
 	{
 		// Static fields that hold the parsed global/namespace options instances.
 		// Commands inject these via method or constructor parameters.
-		var optionsTypes = new List<string>();
 		if (app.GlobalOptionsModel is { } globalOptModel)
-			optionsTypes.Add(globalOptModel.TypeFq);
-		foreach ((var nsNode, _) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
+			EmitOptionsStaticField(w, globalOptModel, ImmutableArray<string>.Empty);
+		foreach ((var nsNode, var nsPath) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
 		{
 			if (nsNode.CommandNamespaceOptionsModel is { } nsModel)
-				optionsTypes.Add(nsModel.TypeFq);
+				EmitOptionsStaticField(w, nsModel, nsPath);
 		}
 
-		foreach (var fq in optionsTypes)
-			w.Line($"private static {fq} {OptionsStaticFieldNameFq(fq)} = new {fq}();");
 		w.Line();
 
 		EmitCompletionForApp(w, app);
@@ -510,7 +507,7 @@ public sealed partial class CliParserGenerator
 					"TryParseGlobalOptions",
 					globalPrefetchMembers,
 					storeTypeFq: g.TypeFq,
-					storeFieldName: OptionsStaticFieldNameFq(g.TypeFq),
+					storeFieldName: OptionsStaticFieldNameFq(g.TypeFq, ImmutableArray<string>.Empty),
 					storeBestCtorParamOrder: g.BestCtorParamOrder,
 					entryAssemblyName: entryAssemblyName,
 					deferLeadingRootAliasFlags: deferRootPrefetch
@@ -536,8 +533,9 @@ public sealed partial class CliParserGenerator
 					CommandNamespaceOptionsParseMethodName(path),
 					nsModel.FlattenedMembers,
 					storeTypeFq: nsModel.TypeFq,
-					storeFieldName: OptionsStaticFieldNameFq(nsModel.TypeFq),
+					storeFieldName: OptionsStaticFieldNameFq(nsModel.TypeFq, path),
 					storeBestCtorParamOrder: nsModel.BestCtorParamOrder,
+					outerValues: OptionsValueExpressions(BuildOptionsInjectionChain(app, path.RemoveAt(path.Length - 1))),
 					entryAssemblyName: entryAssemblyName
 				);
 		}
@@ -576,6 +574,13 @@ public sealed partial class CliParserGenerator
 	}
 
 	private static string CommandNamespacePathKey(ImmutableArray<string> path) => path.IsDefaultOrEmpty ? "Root" : "_" + Naming.PathIdentifier(path);
+
+	private static void EmitOptionsStaticField(CodeWriter w, OptionsTypeModel options, ImmutableArray<string> path)
+	{
+		// Without a default instance the field is set when the scope's options are parsed, before any command reads it.
+		var value = options.HasDefaultInstance ? $"new {options.TypeFq}()" : "default!";
+		w.Line($"private static {options.TypeFq} {OptionsStaticFieldNameFq(options.TypeFq, path)} = {value};");
+	}
 
 	private static string CommandNamespaceOptionsParseMethodName(ImmutableArray<string> path) =>
 		"TryParseCommandNamespaceOptions_" + CommandNamespacePathKey(path);

@@ -338,6 +338,8 @@ public sealed partial class CliParserGenerator
 		{
 			if (syntaxRef.GetSyntax() is PropertyDeclarationSyntax { Initializer: { Value: var expr } })
 				return expr;
+			if (syntaxRef.GetSyntax() is ParameterSyntax { Default: { Value: var parameterDefault } })
+				return parameterDefault;
 		}
 
 		return null;
@@ -509,7 +511,8 @@ public sealed partial class CliParserGenerator
 		var typeMetaName = GetMetadataNameStatic(type);
 		var baseNames = CollectBaseTypeMetadataNames(type);
 		var flattenedMembers = BuildFlattenedOptionsMembers(type, compilation);
-		var bestCtorParamOrder = ComputeBestCtorParamOrder(type, members.Count > 0 ? members.ToImmutable() : ImmutableArray<ParameterModel>.Empty);
+		var bestCtorParamOrder = ComputeBestCtorParamOrder(type, flattenedMembers);
+		var hasDefaultInstance = HasDefaultInstance(type);
 		var isPublic = type.DeclaredAccessibility == Accessibility.Public;
 		var isGeneric = type.TypeParameters.Length > 0;
 
@@ -522,10 +525,21 @@ public sealed partial class CliParserGenerator
 				flattenedMembers,
 				bestCtorParamOrder,
 				isPublic,
-				isGeneric
+				isGeneric,
+				hasDefaultInstance
 			);
 
-		return new OptionsTypeModel(typeFq, typeMetaName, baseNames, members.ToImmutable(), flattenedMembers, bestCtorParamOrder, isPublic, isGeneric);
+		return new OptionsTypeModel(
+			typeFq,
+			typeMetaName,
+			baseNames,
+			members.ToImmutable(),
+			flattenedMembers,
+			bestCtorParamOrder,
+			isPublic,
+			isGeneric,
+			hasDefaultInstance
+		);
 	}
 
 	private static ImmutableArray<ParameterModel> BuildFlattenedOptionsMembers(INamedTypeSymbol type, Compilation compilation)
@@ -588,12 +602,34 @@ public sealed partial class CliParserGenerator
 			if (bestCtor is null || ctor.Parameters.Length > bestCtor.Parameters.Length)
 				bestCtor = ctor;
 		}
-		if (bestCtor is null || bestCtor.Parameters.Length != members.Length)
+		if (bestCtor is null)
+			return null;
+		// A constructor that leaves members over is only needed when there is no parameterless one.
+		if (bestCtor.Parameters.Length != members.Length && type.InstanceConstructors.Any(IsPublicParameterless))
 			return null;
 		var b = ImmutableArray.CreateBuilder<string>(bestCtor.Parameters.Length);
 		foreach (var p in bestCtor.Parameters)
 			b.Add(p.Name);
 		return b.MoveToImmutable();
+	}
+
+	private static bool IsPublicParameterless(IMethodSymbol ctor) => ctor.DeclaredAccessibility == Accessibility.Public && ctor.Parameters.IsEmpty;
+
+	private static bool HasDefaultInstance(INamedTypeSymbol type)
+	{
+		if (
+			!type.InstanceConstructors.Any(
+				static c => c.DeclaredAccessibility == Accessibility.Public && c.Parameters.All(static p => p.IsOptional || p.IsParams)
+			)
+		)
+			return false;
+		for (var t = type; t is not null; t = t.BaseType)
+		{
+			if (t.GetMembers().Any(static m => m is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true }))
+				return false;
+		}
+
+		return true;
 	}
 
 	private static string GetMetadataNameStatic(ITypeSymbol t) => t.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);

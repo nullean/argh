@@ -32,6 +32,38 @@ public sealed partial class CliParserGenerator
 		return null;
 	}
 
+	/// <summary>
+	/// The options that an <c>[AsParameters]</c> type inherits from a global or namespace options type default to what was
+	/// given before the command.
+	/// </summary>
+	private static CommandModel WithGivenOptions(
+		CommandModel cmd,
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions
+	)
+	{
+		if (injectedOptions.IsDefaultOrEmpty || cmd.HandlerParamTypes.IsDefaultOrEmpty)
+			return cmd;
+
+		var parameters = cmd.Parameters;
+		foreach (var handlerParam in cmd.HandlerParamTypes)
+		{
+			if (!handlerParam.IsAsParameters)
+				continue;
+			var given = injectedOptions.Where(
+				o => o.TypeMetadataName == handlerParam.TypeMetadataName || handlerParam.TypeAllBaseTypeMetadataNames.Contains(o.TypeMetadataName)
+			).ToImmutableArray();
+			var values = OptionsValueExpressions(given);
+			for (var i = 0; i < parameters.Length; i++)
+			{
+				var p = parameters[i];
+				if (p.AsParametersOwnerParamName == handlerParam.Name && p.Kind == ParameterKind.Flag && !p.IsCollection && p.ScalarKind != CliScalarKind.Union)
+					parameters = parameters.SetItem(i, WithOuterValues(ImmutableArray.Create(p), values)[0]);
+			}
+		}
+
+		return cmd with { Parameters = parameters };
+	}
+
 	private static void EmitCommandRunner(
 		CodeWriter w,
 		CommandModel cmd,
@@ -48,6 +80,7 @@ public sealed partial class CliParserGenerator
 		string? environmentPrefix = null
 	)
 	{
+		cmd = WithGivenOptions(cmd, injectedOptions);
 		var anyRepeatedCollection = cmd.Parameters.Any(static p => p is { IsCollection: true, Kind: ParameterKind.Flag } && p.CollectionSeparator is null);
 
 		var failureExit = emitDtoTryParse ? "return false" : "return 2";

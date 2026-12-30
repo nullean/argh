@@ -70,10 +70,12 @@ public sealed partial class CliParserGenerator
 		ImmutableArray<string> AllBaseTypeMetadataNames,
 		ImmutableArray<ParameterModel> Members,
 		ImmutableArray<ParameterModel> FlattenedMembers,
-		/// <summary>Parameter names of the best public non-empty constructor whose parameters all match member names; null if none or property-init should be used.</summary>
+		/// <summary>Parameter names of the public constructor to call, all matching member names; null for <c>new()</c>. The other members are set in an object initializer.</summary>
 		ImmutableArray<string>? BestCtorParamOrder,
 		bool IsPublic,
-		bool IsGeneric
+		bool IsGeneric,
+		/// <summary>False when <c>new()</c> doesn't compile: a constructor argument or a <c>required</c> member.</summary>
+		bool HasDefaultInstance
 	);
 
 	/// <summary>Per-parameter data extracted at analysis time, stored in <see cref="CommandModel"/>.</summary>
