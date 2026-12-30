@@ -1800,32 +1800,27 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
-	private static List<(string Segment, OptionsTypeModel Model)> GetCommandNamespaceOptionChain(AppEmitModel app, ImmutableArray<string> routePrefix)
+	/// <summary>The options types of the namespaces along a route, outermost first.</summary>
+	private static IEnumerable<NamespaceOptions> GetNamespaceOptions(AppEmitModel app, ImmutableArray<string> routePrefix)
 	{
-		var list = new List<(string, OptionsTypeModel)>();
 		var current = app.Root;
+		var path = ImmutableArray<string>.Empty;
 		foreach (var seg in routePrefix)
 		{
-			RegistryNode.NamedCommandNamespaceChild? found = null;
-			foreach (var c in current.Children)
-			{
-				if (string.Equals(c.Segment, seg, StringComparison.OrdinalIgnoreCase))
-				{
-					found = c;
-					break;
-				}
-			}
-
+			var found = current.Children.FirstOrDefault(c => string.Equals(c.Segment, seg, StringComparison.OrdinalIgnoreCase));
 			if (found is null)
-				break;
+				yield break;
 
 			current = found.Node;
-			if (current.CommandNamespaceOptionsModel is { Members: { Length: > 0 } } gom)
-				list.Add((seg, gom));
+			path = AppendSegment(path, found.Segment);
+			if (current.CommandNamespaceOptionsModel is { } model)
+				yield return new NamespaceOptions(path, model);
 		}
-
-		return list;
 	}
+
+	/// <summary>As <see cref="GetNamespaceOptions"/>, without the types that add no members of their own.</summary>
+	private static IEnumerable<NamespaceOptions> GetCommandNamespaceOptionChain(AppEmitModel app, ImmutableArray<string> routePrefix) =>
+		GetNamespaceOptions(app, routePrefix).Where(static o => o.Model.Members.Length > 0);
 
 	private static bool CommandFlagMatchesScopedKeys(ParameterModel p, HashSet<string> scopedKeys)
 	{

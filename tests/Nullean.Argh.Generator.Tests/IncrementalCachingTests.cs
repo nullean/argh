@@ -40,6 +40,7 @@ public class IncrementalCachingTests
 		public static class Handlers
 		{
 			/// <summary>Says hello.</summary>
+			/// <remarks>Greets someone.</remarks>
 			/// <param name="name">-n,--name, Who to greet.</param>
 			public static int Hello(GlobalOptions g, string name, [AsParameters] Target target, Level level = Level.High)
 			{
@@ -147,6 +148,25 @@ public class IncrementalCachingTests
 		AssertNothingRegenerated(before, after, "a line above the registrations");
 	}
 
+	[Test]
+	[Arguments("string name,", "string name, int count,", "Run_hello")]
+	[Arguments("Greets someone", "Greets everyone", "Run_hello")]
+	[Arguments("Says hello.", "Says goodbye.", "Run_hello Help")]
+	[Arguments("int depth = 1", "int depth = 2", "Run_storage__list")]
+	[Arguments("int[] Ports", "int[] Port", "Run_hello Dto_App_Target")]
+	public void Edit_to_one_command_regenerates_only_the_files_about_it(string oldText, string newText, string files)
+	{
+		var (before, after) = RunTwice(Compile(Edit(Handlers, oldText, newText)));
+
+		var unchanged = before.GeneratedSources.Select(s => s.SourceText).ToHashSet(ReferenceEqualityComparer.Instance);
+		after
+			.GeneratedSources
+			.Where(s => !unchanged.Contains(s.SourceText))
+			.Select(s => s.HintName)
+			.Should()
+			.BeEquivalentTo(files.Split(' ').Select(f => $"ArghGenerated.{f}.g.cs"));
+	}
+
 	private static void AssertNothingRegenerated(GeneratorRunResult before, GeneratorRunResult after, string where)
 	{
 		after
@@ -216,7 +236,7 @@ public class IncrementalCachingTests
 		Source(driver).ToString().Should().Contain("--count");
 
 		static SourceText Source(GeneratorDriver driver) =>
-			driver.GetRunResult().Results.Single().GeneratedSources.Single(s => s.HintName == "ArghGenerated.g.cs").SourceText;
+			driver.GetRunResult().Results.Single().GeneratedSources.Single(s => s.HintName == "ArghGenerated.Run_hello.g.cs").SourceText;
 
 		static GeneratorDriver Run(GeneratorDriver driver, string handlers)
 		{
@@ -234,7 +254,9 @@ public class IncrementalCachingTests
 		{
 			CliParserGenerator.TrackingNames.AssemblyInfo,
 			CliParserGenerator.TrackingNames.AnalyzedInvocations,
-			CliParserGenerator.TrackingNames.PositionFreeInvocations
+			CliParserGenerator.TrackingNames.PositionFreeInvocations,
+			CliParserGenerator.TrackingNames.Commands,
+			CliParserGenerator.TrackingNames.BoundTypes
 		})
 		{
 			foreach (var output in before.TrackedSteps[name].SelectMany(s => s.Outputs))

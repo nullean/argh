@@ -645,23 +645,22 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
-	/// <summary>Flags in each namespace's options on <paramref name="path"/> that neither the globals nor an outer namespace already show.</summary>
+	/// <summary>Flags in each of <paramref name="namespaceOptions"/>, outermost first, that neither the globals nor an outer namespace already show.</summary>
 	private static List<(string Segment, List<ParameterModel> Rows)> BuildNamespaceOptionSections(
-		AppEmitModel app,
-		ImmutableArray<string> path,
+		IEnumerable<NamespaceOptions> namespaceOptions,
 		List<ParameterModel> globalFlagMembers
 	)
 	{
 		var sections = new List<(string Segment, List<ParameterModel> Rows)>();
 		var suppressedForNamespaceDisplay = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		AddCliKeys(globalFlagMembers, suppressedForNamespaceDisplay);
-		foreach ((var seg, var gom) in GetCommandNamespaceOptionChain(app, path))
+		foreach ((var optionsPath, var gom) in namespaceOptions)
 		{
 			var allInNamespace = EnumerateFlagMembers(gom).ToList();
 			var rows = allInNamespace.Where(p => !suppressedForNamespaceDisplay.Contains(p.CliLongName)).ToList();
 			AddCliKeys(allInNamespace, suppressedForNamespaceDisplay);
 			if (rows.Count > 0)
-				sections.Add((seg, rows));
+				sections.Add((optionsPath[optionsPath.Length - 1], rows));
 		}
 
 		return sections;
@@ -676,14 +675,16 @@ public sealed partial class CliParserGenerator
 	);
 
 	/// <param name="countHidden">Whether hidden flags widen the option column: they do in parse errors, which can show them, but not in <c>--help</c>.</param>
-	private static CommandHelpLayout BuildCommandHelpLayout(CommandModel cmd, AppEmitModel app, bool countHidden)
+	private static CommandHelpLayout BuildCommandHelpLayout(CommandInput input, bool countHidden)
 	{
-		var globalFlagMembers = EnumerateFlagMembers(app.GlobalOptionsModel).ToList();
-		var namespaceOptionSections = BuildNamespaceOptionSections(app, cmd.RoutePrefix, globalFlagMembers);
+		var cmd = input.Command;
+		var globalFlagMembers = EnumerateFlagMembers(input.GlobalOptions).ToList();
+		var namespaceOptions = input.NamespaceOptions.Where(static o => o.Model.Members.Length > 0).ToList();
+		var namespaceOptionSections = BuildNamespaceOptionSections(namespaceOptions, globalFlagMembers);
 
 		var scopedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		AddCliKeys(globalFlagMembers, scopedKeys);
-		foreach ((_, var gom) in GetCommandNamespaceOptionChain(app, cmd.RoutePrefix))
+		foreach ((_, var gom) in namespaceOptions)
 			AddCliKeys(EnumerateFlagMembers(gom), scopedKeys);
 
 		var commandOnlyFlags = ExpandUnionHelpRows(
@@ -707,19 +708,20 @@ public sealed partial class CliParserGenerator
 	private static string PositionalNameCell(ParameterModel p) =>
 		p.IsVariadic ? (p.IsRequired ? $"<{p.CliLongName}...>" : $"[<{p.CliLongName}...>]") : (p.IsRequired ? $"<{p.CliLongName}>" : $"[<{p.CliLongName}>]");
 
-	private static void EmitCommandHelpPrinter(CodeWriter w, CommandModel cmd, AppEmitModel app, string entryAssemblyName)
+	private static void EmitCommandHelpPrinter(CodeWriter w, CommandInput input)
 	{
+		var cmd = input.Command;
 		if (cmd.IsRootDefault)
 			return;
 
 		var routeUsage = cmd.RoutePrefix.IsDefaultOrEmpty ? "" : string.Join(" ", cmd.RoutePrefix) + " ";
-		var layout = BuildCommandHelpLayout(cmd, app, countHidden: false);
+		var layout = BuildCommandHelpLayout(input, countHidden: false);
 		var maxOptWidth = layout.MaxOptWidth;
 		var positionals = cmd.Parameters.Where(static p => p.Kind == ParameterKind.Positional).ToList();
 
 		using (w.Block($"private static void PrintHelp_{cmd.RunMethodName}()"))
 		{
-			w.Line(HelpUsageLine(entryAssemblyName, $" {routeUsage}{cmd.CommandName} {cmd.UsageHints}"));
+			w.Line(HelpUsageLine(input.AssemblyName, $" {routeUsage}{cmd.CommandName} {cmd.UsageHints}"));
 			w.Line(HelpBlankLine);
 
 			EmitHelpDocLines(w, cmd.SummaryInnerXml, cmd.SummaryOneLiner, remarks: false);
@@ -742,24 +744,24 @@ public sealed partial class CliParserGenerator
 			w.Line(HelpSection("Global options:"));
 			w.Line(HelpBuiltInRow("-h, --help", maxOptWidth, "Show help."));
 			if (layout.GlobalFlags.Count > 0)
-				EmitHelpOptionRows(w, layout.GlobalFlags, maxOptWidth, app.EnvironmentPrefix);
+				EmitHelpOptionRows(w, layout.GlobalFlags, maxOptWidth, input.EnvironmentPrefix);
 
 			w.Line(HelpBlankLine);
 
 			foreach ((var segment, var gRows) in layout.NamespaceSections)
 			{
 				w.Line(HelpSection($"'{segment}' options:"));
-				EmitHelpOptionRows(w, gRows, maxOptWidth, app.EnvironmentPrefix);
+				EmitHelpOptionRows(w, gRows, maxOptWidth, input.EnvironmentPrefix);
 				w.Line(HelpBlankLine);
 			}
 
 			if (layout.CommandFlags.Any(static p => !p.IsHidden))
 			{
 				w.Line(HelpSection("Options:"));
-				EmitHelpOptionRows(w, layout.CommandFlags, maxOptWidth, app.EnvironmentPrefix);
+				EmitHelpOptionRows(w, layout.CommandFlags, maxOptWidth, input.EnvironmentPrefix);
 			}
 
-			var remarksXml = TransformRemarksInnerXmlForHelp(cmd.RemarksInnerXml, cmd, app.AllCommands, entryAssemblyName);
+			var remarksXml = input.HelpRemarksXml;
 			if (!string.IsNullOrWhiteSpace(cmd.RemarksRendered) || !string.IsNullOrWhiteSpace(remarksXml))
 			{
 				w.Line(HelpBlankLine);
@@ -781,12 +783,13 @@ public sealed partial class CliParserGenerator
 		w.Line();
 	}
 
-	private static void EmitCommandFlagHelpToStdErrMethod(CodeWriter w, CommandModel cmd, AppEmitModel app)
+	private static void EmitCommandFlagHelpToStdErrMethod(CodeWriter w, CommandInput input)
 	{
+		var cmd = input.Command;
 		if (cmd.IsRootDefault)
 			return;
 
-		var layout = BuildCommandHelpLayout(cmd, app, countHidden: true);
+		var layout = BuildCommandHelpLayout(input, countHidden: true);
 		var byCanon = new Dictionary<string, ParameterModel>(StringComparer.OrdinalIgnoreCase);
 		foreach (var p in layout.GlobalFlags)
 			byCanon[p.CliLongName] = p;
@@ -799,7 +802,7 @@ public sealed partial class CliParserGenerator
 		using (w.Block($"private static void PrintHelp_{cmd.RunMethodName}_Flag_ToStdErr(string canonFlagName)"))
 		{
 			if (byCanon.Count > 0)
-				EmitFlagHelpSwitch(w, byCanon.Values, layout.MaxOptWidth, app.EnvironmentPrefix);
+				EmitFlagHelpSwitch(w, byCanon.Values, layout.MaxOptWidth, input.EnvironmentPrefix);
 		}
 
 		w.Line();

@@ -15,7 +15,90 @@ public sealed partial class CliParserGenerator
 		public const string AnalyzedInvocations = "Argh." + nameof(AnalyzedInvocations);
 		public const string Diagnostics = "Argh." + nameof(Diagnostics);
 		public const string PositionFreeInvocations = "Argh." + nameof(PositionFreeInvocations);
+		public const string Cli = "Argh." + nameof(Cli);
+		public const string Commands = "Argh." + nameof(Commands);
+		public const string BoundTypes = "Argh." + nameof(BoundTypes);
+		public const string SharedFile = "Argh." + nameof(SharedFile);
 	}
+
+	/// <summary>
+	/// The CLI that one run generates. It is built again whenever a registration or a handler changes and never equals the
+	/// previous one, so the pipeline goes on with the parts it is split into, which do compare by content.
+	/// </summary>
+	private sealed class Cli
+	{
+		public Cli(AppEmitModel? app, bool isComplete, string assemblyName, string version, string schemaVersion)
+		{
+			(App, IsComplete, AssemblyName, Version, SchemaVersion) = (app, isComplete, assemblyName, version, schemaVersion);
+			RootTypeName = GetArghGeneratedRootTypeName(assemblyName);
+			if (app is null || !isComplete)
+				return;
+
+			var hintNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			DtoTargets = CollectDtoBindingTargets(app);
+			BoundTypes = DtoTargets.Select(t => new BoundTypeInput(HintName("Dto_" + DtoMethodSuffix(t.TypeFq)), RootTypeName, t)).ToImmutableArray();
+			Commands = app
+				.AllCommands
+				.Select(
+					command => new CommandInput(
+						HintName(command.RunMethodName),
+						RootTypeName,
+						AssemblyName,
+						command,
+						app.GlobalOptionsModel,
+						GetNamespaceOptions(app, command.RoutePrefix).ToImmutableArray(),
+						app.GlobalMiddleware,
+						app.EnvironmentPrefix,
+						TransformRemarksInnerXmlForHelp(command.RemarksInnerXml, command, app.AllCommands, AssemblyName)
+					)
+				)
+				.ToImmutableArray();
+
+			// Roslyn rejects hint names that differ only in case, so a clash gets a number.
+			string HintName(string part)
+			{
+				var name = "ArghGenerated." + part;
+				for (var i = 2; !hintNames.Add(name); i++)
+					name = "ArghGenerated." + part + "." + i;
+				return name + ".g.cs";
+			}
+		}
+
+		/// <summary>Null without registrations.</summary>
+		public AppEmitModel? App { get; }
+
+		/// <summary>False when there are no commands or an error prevents generating them. An empty CLI is generated then.</summary>
+		public bool IsComplete { get; }
+
+		public string AssemblyName { get; }
+		public string Version { get; }
+		public string SchemaVersion { get; }
+		public string RootTypeName { get; }
+		public ImmutableArray<DtoBindingTarget> DtoTargets { get; } = ImmutableArray<DtoBindingTarget>.Empty;
+		public ImmutableArray<CommandInput> Commands { get; } = ImmutableArray<CommandInput>.Empty;
+		public ImmutableArray<BoundTypeInput> BoundTypes { get; } = ImmutableArray<BoundTypeInput>.Empty;
+	}
+
+	/// <summary>Everything the code of one command is generated from. Anything added here regenerates the command when it changes.</summary>
+	private sealed record CommandInput(
+		string HintName,
+		string RootTypeName,
+		string AssemblyName,
+		CommandModel Command,
+		OptionsTypeModel? GlobalOptions,
+		/// <summary>The options of the namespaces along the command's route.</summary>
+		EquatableArray<NamespaceOptions> NamespaceOptions,
+		EquatableArray<GlobalMiddlewareRegistration> GlobalMiddleware,
+		string? EnvironmentPrefix,
+		/// <summary>The remarks with references to other commands resolved.</summary>
+		string? HelpRemarksXml
+	);
+
+	/// <summary>The options type of the namespace at <paramref name="Path"/>.</summary>
+	private readonly record struct NamespaceOptions(EquatableArray<string> Path, OptionsTypeModel Model);
+
+	/// <summary>Everything the parser of an options or <c>[AsParameters]</c> type is generated from.</summary>
+	private sealed record BoundTypeInput(string HintName, string RootTypeName, DtoBindingTarget Target);
 
 	/// <summary>
 	/// Rewrites the records so they no longer change when code moves: offsets become ranks within their file, which keeps
