@@ -132,6 +132,14 @@ public class ParsingTests
 	public void Completion_knows_the_options_of_the_enclosing_scope(string args, string expected) => ShouldPrint("", $"__complete bash -- {args}", expected);
 
 	[Test]
+	[Arguments("flags --text a", "--text")]
+	[Arguments("count 1 --name a", "--name")]
+	[Arguments("rest --numbers 1 2", "--numbers")]
+	[Arguments("switch --on", "--on")]
+	[Arguments("switch --no-off", "--no-off")]
+	public void A_positional_is_not_a_flag(string args, string option) => ShouldFail("", args, $"unknown option '{option}'.", args[..args.IndexOf(' ')] + " ");
+
+	[Test]
 	[Arguments("convert --output html --html-indent 6", "--html-indent: value must be between 1 and 5.")]
 	[Arguments("convert --output html --html-title long", "--html-title: value must be at most 3 characters.")]
 	[Arguments("convert --output csv --csv-columns 0", "--csv-columns: value must be between 1 and 9.")]
