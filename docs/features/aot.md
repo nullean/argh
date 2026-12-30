@@ -70,3 +70,17 @@ The project includes an `aot-validate` CI job that publishes with Native AOT on 
 Generated code targets `netstandard2.0` (no `System.Linq`, no pattern features beyond what that TFM allows). The static extension methods in `ArghTypeBindingExtensions.g.cs` require C# 14 (`static extension` members).
 
 The attributes that generated code needs and `netstandard2.0` lacks, `ModuleInitializerAttribute` and `NotNullWhenAttribute`, are written to `ArghPolyfills.g.cs` as internal types, but only when the project can't already use them. A project that defines its own, as PolySharp-style polyfills do, keeps its own. A `netstandard2.0` or .NET Framework project must also set `LangVersion` to 14 or later, because its default is older.
+
+### Tested runtimes
+
+The `frameworks` job in `ci.yml` runs one fixture CLI on each runtime below, on Windows. Every command must behave the same on all of them. Locally, a runtime that isn't installed is skipped.
+
+| Runtime | Argh libraries used | Polyfills written |
+|---|---|---|
+| .NET Framework 4.7.2 | `netstandard2.0` | `ModuleInitializerAttribute`, `NotNullWhenAttribute` |
+| .NET Core 3.1, .NET 5, .NET 6 | `netstandard2.0` | `ModuleInitializerAttribute` |
+| .NET 8 | `net8.0` | none |
+| .NET 10 | `net10.0` | none |
+| .NET 11 | `net11.0` | none |
+
+The job also runs the `netstandard2.0` builds of the fixture and the libraries on .NET 11, and once more with the fixture's nullable reference types disabled. .NET 7 and .NET 9 aren't in the matrix.
