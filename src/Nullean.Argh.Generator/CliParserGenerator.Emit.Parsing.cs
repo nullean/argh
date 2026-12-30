@@ -845,12 +845,22 @@ public sealed partial class CliParserGenerator
 	}
 
 	private static void EmitAllowedValuesConstraintCheck(CodeWriter w, ValidationTarget t, AllowedValuesConstraint av) =>
-		EmitValidationFailure(w, t, MembershipCondition(t, av.Values, negate: true), FlagErrorLine(t, $"value must be one of: {MembershipDisplay(av.Values)}."));
+		EmitValidationFailure(
+			w,
+			t,
+			MembershipCondition(t, av.Values, negate: true),
+			FlagErrorLine(t, $"value must be one of: {MembershipDisplay(t.P, av.Values)}.")
+		);
 
-	private static string MembershipDisplay(IEnumerable<string> values) => Escape(string.Join(", ", values.Select(static v => v.Trim('"'))));
+	private static string MembershipDisplay(ParameterModel p, ImmutableArray<string> values) => Escape(string.Join(", ", ConstantsAsTyped(p, values)));
 
 	private static void EmitDeniedValuesConstraintCheck(CodeWriter w, ValidationTarget t, DeniedValuesConstraint dv) =>
-		EmitValidationFailure(w, t, MembershipCondition(t, dv.Values, negate: false), FlagErrorLine(t, $"value must not be: {MembershipDisplay(dv.Values)}."));
+		EmitValidationFailure(
+			w,
+			t,
+			MembershipCondition(t, dv.Values, negate: false),
+			FlagErrorLine(t, $"value must not be: {MembershipDisplay(t.P, dv.Values)}.")
+		);
 
 	private static void EmitEmailConstraintCheck(CodeWriter w, ValidationTarget t)
 	{
