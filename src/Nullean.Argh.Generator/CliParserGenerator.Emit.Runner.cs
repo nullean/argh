@@ -75,6 +75,9 @@ public sealed partial class CliParserGenerator
 		else
 			header = $"private static async Task<int> {cmd.RunMethodName}(string[] args, CancellationToken ct)";
 
+		if (!emitDtoTryParse && cmd.LambdaDelegateParameters is { } delegateParameters)
+			w.Line($"private delegate {cmd.ReturnTypeFq} {cmd.LambdaDelegateType}({delegateParameters});");
+
 		using (w.Block(header))
 		{
 			if (emitDtoTryParse)
@@ -1674,13 +1677,6 @@ public sealed partial class CliParserGenerator
 			default
 	)
 	{
-		// Lambda commands: invoke through ArghApp.GetRegisteredLambda with a cast
-		if (cmd.IsLambda && !string.IsNullOrEmpty(cmd.LambdaStorageKey))
-		{
-			EmitLambdaInvocation(w, cmd, ctExpr, commandContextVar);
-			return;
-		}
-
 		var args = new List<string>();
 		if (cmd.HandlerParamTypes.IsDefaultOrEmpty)
 		{
@@ -1706,7 +1702,7 @@ public sealed partial class CliParserGenerator
 
 				if (mp.IsAsParameters)
 				{
-					args.Add(AsParametersConstructedVarName(mp.Name));
+					args.Add(mp.RefModifier + AsParametersConstructedVarName(mp.Name));
 					continue;
 				}
 
@@ -1730,7 +1726,7 @@ public sealed partial class CliParserGenerator
 
 					if (localVar is not null)
 					{
-						args.Add(localVar);
+						args.Add(mp.RefModifier + localVar);
 						continue;
 					}
 				}
@@ -1741,14 +1737,18 @@ public sealed partial class CliParserGenerator
 						continue;
 					if (p.SymbolName != mp.Name)
 						continue;
-					args.Add(p.LocalVarName);
+					args.Add(mp.RefModifier + p.LocalVarName);
 					break;
 				}
 			}
 		}
 
 		var argList = string.Join(", ", args);
-		var call = cmd.RequiresInstance ? $"__cmdHandler.{cmd.MethodName}({argList})" : $"{cmd.ContainingTypeFq}.{cmd.MethodName}({argList})";
+		// ArghApp.Map and MapRoot store a lambda under its namespaces and name.
+		var handler = cmd.IsLambda
+			? $"ArghApp.GetRegisteredLambda<{cmd.LambdaDelegateType}>({Quote(string.Join("/", cmd.RoutePrefix.Append(cmd.CommandName)))})"
+			: cmd.RequiresInstance ? $"__cmdHandler.{cmd.MethodName}" : $"{cmd.ContainingTypeFq}.{cmd.MethodName}";
+		var call = $"{handler}({argList})";
 
 		// Note: ReturnTypeFq comes from SymbolDisplayFormat.FullyQualifiedFormat, which renders special
 		// types using their C# keyword ("void", "int") rather than "global::System.Void"/"global::System.Int32" —
@@ -1761,39 +1761,6 @@ public sealed partial class CliParserGenerator
 		) || retFq.StartsWith("global::System.Threading.Tasks.ValueTask<", StringComparison.Ordinal);
 		var returnsExitCode = retFq is "int" or "global::System.Threading.Tasks.Task<int>" or "global::System.Threading.Tasks.ValueTask<int>";
 		EmitHandlerCall(w, call, awaited, returnsExitCode, commandContextVar);
-	}
-
-	private static void EmitLambdaInvocation(CodeWriter w, CommandModel cmd, string ctExpr, string? commandContextVar)
-	{
-		var lambdaArgs = new List<string>();
-		foreach (var p in cmd.Parameters)
-		{
-			if (p.Kind == ParameterKind.Injected)
-				lambdaArgs.Add(ctExpr);
-			else
-				lambdaArgs.Add(p.LocalVarName);
-		}
-		var lambdaArgList = string.Join(", ", lambdaArgs);
-		var castType = string.IsNullOrEmpty(cmd.LambdaDelegateFq) || cmd.LambdaDelegateFq == "global::System.Delegate"
-			? "global::System.Delegate"
-			: cmd.LambdaDelegateFq;
-
-		if (castType == "global::System.Delegate")
-		{
-			// Fallback: use DynamicInvoke
-			w.Line($"var __lambdaDelegate = ArghApp.GetRegisteredLambda({Quote(cmd.LambdaStorageKey)});");
-			EmitHandlerCall(w, $"__lambdaDelegate?.DynamicInvoke({lambdaArgList})", awaited: false, returnsExitCode: false, commandContextVar);
-			return;
-		}
-
-		var lambdaRetFq = cmd.ReturnTypeFq;
-		var lambdaIsTaskOfInt = lambdaRetFq == "global::System.Threading.Tasks.Task<int>" || lambdaRetFq == "global::System.Threading.Tasks.ValueTask<int>";
-		var awaited = lambdaIsTaskOfInt || lambdaRetFq == "global::System.Threading.Tasks.Task" || lambdaRetFq.StartsWith(
-			"global::System.Threading.Tasks.Task<",
-			StringComparison.Ordinal
-		);
-		w.Line($"var __lambdaDelegate = (({castType})ArghApp.GetRegisteredLambda({Quote(cmd.LambdaStorageKey)})!);");
-		EmitHandlerCall(w, $"__lambdaDelegate({lambdaArgList})", awaited, returnsExitCode: lambdaIsTaskOfInt || lambdaRetFq == "int", commandContextVar);
 	}
 
 	private static ImmutableArray<ParameterModel> OptionsMembers(OptionsTypeModel? model) => model?.FlattenedMembers ?? ImmutableArray<ParameterModel>.Empty;

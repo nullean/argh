@@ -253,7 +253,8 @@ public class OptionsScopeTests
 		(await RunAsync(Defaults, "app.UseGlobalOptions<Globals>(); app.MapRoot(Handlers.Convert);", args)).Should().Be(expected);
 
 	/// <summary>The handler's <c>Result</c>, or null when the command line was rejected.</summary>
-	private static async Task<string?> RunAsync(string types, string registration, string args)
+	/// <param name="register">Also calls the registration methods, which lambdas need. They are process-wide, so don't run such tests in parallel.</param>
+	internal static async Task<string?> RunAsync(string types, string registration, string args, bool register = false)
 	{
 		var source =
 			$$"""
@@ -294,6 +295,8 @@ public class OptionsScopeTests
 		using var stream = new MemoryStream();
 		output.Emit(stream).Success.Should().BeTrue();
 		var assembly = System.Reflection.Assembly.Load(stream.ToArray());
+		if (register)
+			assembly.GetType("App.CliRegistration")!.GetMethod("Configure")!.Invoke(null, [new Nullean.Argh.Builder.ArghBuilder()]);
 		var runAsync =
 			assembly
 				.GetTypes()

@@ -93,7 +93,9 @@ public sealed partial class CliParserGenerator
 		bool AsParamIsPublic = true,
 		bool AsParamIsGeneric = false,
 		/// <summary>Pre-computed best ctor param order for [AsParameters] DTO construction (symbol-free).</summary>
-		EquatableArray<string>? AsParamBestCtorParamOrder = null
+		EquatableArray<string>? AsParamBestCtorParamOrder = null,
+		/// <summary><c>ref </c>, <c>out </c> or <c>in </c> for a parameter that takes a reference.</summary>
+		string RefModifier = ""
 	);
 
 	private readonly record struct AsParametersMeta(string OwnerParamName, int MemberOrder, string TypeFq, bool UseInit, string ClrName);

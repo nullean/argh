@@ -166,6 +166,17 @@ public sealed partial class ArghApp : IArghRootBuilder
 	public static Delegate? GetRegisteredLambda(string key) => Lambdas.TryGetValue(key, out var h) ? h : null;
 
 	/// <summary>
+	/// Gets the delegate stored for a lambda-registered command as a <typeparamref name="T"/>. The compiler gives a lambda
+	/// with default values, <c>params</c> or more than 16 parameters a delegate type of its own; it's converted.
+	/// </summary>
+	public static T GetRegisteredLambda<T>(string key) where T : Delegate
+	{
+		var handler = GetRegisteredLambda(key) ??
+			throw new InvalidOperationException($"The handler of '{key}' isn't registered. Register commands before RunAsync.");
+		return handler as T ?? (T)handler.Method.CreateDelegate(typeof(T), handler.Target);
+	}
+
+	/// <summary>
 	/// Returns <see langword="true"/> if <paramref name="args"/> resolve to a built-in intrinsic command
 	/// (<c>--help</c>, <c>-h</c>, <c>--version</c>, <c>__schema</c>, <c>__powershell-module</c>, <c>__completion</c>, <c>__complete</c>)
 	/// or a user-defined command marked <c>[CommandIntrinsic]</c>.

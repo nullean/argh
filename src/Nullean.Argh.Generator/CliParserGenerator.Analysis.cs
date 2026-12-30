@@ -192,14 +192,6 @@ public sealed partial class CliParserGenerator
 						return null;
 					if (GetArgument(invocation, method, "handler") is not { } handlerExpr)
 						return null;
-					if (handlerExpr is LambdaExpressionSyntax)
-					{
-						var node = new RegistryNode();
-						TryExpandLambdaDelegateAcc(semanticModel, invocation, handlerExpr, commandName, ImmutableArray<string>.Empty, node);
-						if (node.Commands.Count == 0)
-							return null;
-						return new AIMapCommand(filePath, spanStart, node.Commands.ToImmutableArray());
-					}
 					if (ReadHandler(semanticModel, handlerExpr, acc) is not { } handler)
 						return null;
 					var cmd = CommandModel.FromMethod(
@@ -266,21 +258,13 @@ public sealed partial class CliParserGenerator
 	{
 		if (GetArgument(invocation, method, "handler") is not { } handlerExpr)
 			return null;
-		CommandModel? command;
-		if (handlerExpr is LambdaExpressionSyntax)
-		{
-			var node = new RegistryNode();
-			TryExpandLambdaRootCommandAcc(semanticModel, invocation, handlerExpr, ImmutableArray<string>.Empty, node);
-			command = node.RootCommand;
-		}
-		else
-			command = ReadHandler(semanticModel, handlerExpr, acc) is { } handler
-				? CommandModel.FromRootMethod(handler, parseOpts, ImmutableArray<string>.Empty, acc, invocation.GetLocation(), semanticModel.Compilation)
-				: null;
-		return command is null ? null : new AIMapRootCommand(invocation.SyntaxTree.FilePath, invocation.SpanStart, command, isNamespaceRoot);
+		if (ReadHandler(semanticModel, handlerExpr, acc) is not { } handler)
+			return null;
+		var command = CommandModel.FromRootMethod(handler, parseOpts, ImmutableArray<string>.Empty, acc, invocation.GetLocation(), semanticModel.Compilation);
+		return new AIMapRootCommand(invocation.SyntaxTree.FilePath, invocation.SpanStart, command, isNamespaceRoot);
 	}
 
-	/// <summary>The method a handler argument names. Null, and reported, when the generated code can't call it.</summary>
+	/// <summary>The method a handler argument names, or its lambda. Null, and reported, when the generated code can't call it.</summary>
 	private static IMethodSymbol? ReadHandler(SemanticModel semanticModel, ExpressionSyntax handlerExpr, DiagnosticAccumulator acc)
 	{
 		if (ResolveHandlerMethodForAnalyze(semanticModel, handlerExpr) is { } handler && IsCallable(semanticModel, handler))
@@ -293,10 +277,10 @@ public sealed partial class CliParserGenerator
 	/// <summary>Whether generated code can call a method: not a local function, and not hidden in a private or file-local type.</summary>
 	private static bool IsCallable(SemanticModel semanticModel, IMethodSymbol method)
 	{
-		if (
-			method.MethodKind is MethodKind.LocalFunction or MethodKind.AnonymousFunction ||
-			!semanticModel.Compilation.IsSymbolAccessibleWithin(method, semanticModel.Compilation.Assembly)
-		)
+		// A lambda is called through the delegate that Map stores.
+		if (method.MethodKind == MethodKind.AnonymousFunction)
+			return true;
+		if (method.MethodKind == MethodKind.LocalFunction || !semanticModel.Compilation.IsSymbolAccessibleWithin(method, semanticModel.Compilation.Assembly))
 			return false;
 		for (var type = method.ContainingType; type is not null; type = type.ContainingType)
 		{
@@ -307,10 +291,10 @@ public sealed partial class CliParserGenerator
 		return true;
 	}
 
-	/// <summary>Resolves the method that a handler expression names. Null for anything else, such as a variable or a call that returns a delegate.</summary>
+	/// <summary>Resolves the method that a handler expression names, or its lambda. Null for anything else, such as a variable or a call that returns a delegate.</summary>
 	private static IMethodSymbol? ResolveHandlerMethodForAnalyze(SemanticModel model, ExpressionSyntax handlerExpr)
 	{
-		if (handlerExpr is NameSyntax or MemberAccessExpressionSyntax && model.GetSymbolInfo(handlerExpr).Symbol is IMethodSymbol m)
+		if (handlerExpr is NameSyntax or MemberAccessExpressionSyntax or LambdaExpressionSyntax && model.GetSymbolInfo(handlerExpr).Symbol is IMethodSymbol m)
 			return m;
 
 		var op = model.GetOperation(handlerExpr);
@@ -1044,13 +1028,6 @@ public sealed partial class CliParserGenerator
 		var updated = ImmutableArray.CreateBuilder<CommandModel>(app.AllCommands.Length);
 		foreach (var cmd in app.AllCommands)
 		{
-			// Lambdas have no reconstructed options-instance surface; globals still participate via leading prefetch only when applicable.
-			if (cmd.IsLambda)
-			{
-				updated.Add(cmd);
-				continue;
-			}
-
 			var injChain = app.InjectionChains.TryGetValue(cmd.RunMethodName, out var precomputed2)
 				? precomputed2
 				: BuildOptionsInjectionChain(app.GlobalOptionsModel, GetNamespaceOptions(app, cmd.RoutePrefix));
@@ -1213,211 +1190,7 @@ public sealed partial class CliParserGenerator
 		return true;
 	}
 
-	/// <summary>
-	/// Synthesizes the fully-qualified BCL delegate type (<c>System.Func&lt;...&gt;</c> / <c>System.Action&lt;...&gt;</c>)
-	/// that the C# compiler infers as the "natural type" for a lambda with this signature. Used instead of reading the
-	/// converted-to type off the enclosing <see cref="IConversionOperation"/>, because when a lambda is passed to a
-	/// <c>Delegate</c>-typed parameter (e.g. <c>Map(string, Delegate)</c>) that conversion's <c>Type</c> is
-	/// <c>System.Delegate</c> itself, not the lambda's actual runtime delegate type.
-	/// </summary>
-	private static string? BuildNaturalDelegateTypeFq(IMethodSymbol invokeMethod)
-	{
-		if (invokeMethod.Parameters.Length > 16)
-			return null; // Func<>/Action<> top out at 16 parameters; fall back to Delegate.
-
-		foreach (var p in invokeMethod.Parameters)
-			if (p.RefKind != RefKind.None)
-				return null; // ref/out/in params have no Func<>/Action<> natural type; fall back to Delegate.
-
-		var paramFqs = new string[invokeMethod.Parameters.Length];
-		for (var i = 0; i < invokeMethod.Parameters.Length; i++)
-			paramFqs[i] = invokeMethod.Parameters[i].Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-
-		if (invokeMethod.ReturnsVoid)
-		{
-			return paramFqs.Length == 0 ? "global::System.Action" : $"global::System.Action<{string.Join(", ", paramFqs)}>";
-		}
-
-		var retFq = invokeMethod.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-		var allArgs = paramFqs.Length == 0 ? retFq : string.Join(", ", paramFqs) + ", " + retFq;
-		return $"global::System.Func<{allArgs}>";
-	}
-
-	/// <summary>Select-step (no SourceProductionContext) variant of <see cref="TryExpandLambdaDelegate"/>.</summary>
-	private static void TryExpandLambdaDelegateAcc(
-		SemanticModel model,
-		InvocationExpressionSyntax invocation,
-		ExpressionSyntax handlerExpr,
-		string commandName,
-		ImmutableArray<string> routePrefix,
-		RegistryNode targetNode
-	) => TryExpandLambdaDelegate(null, model, invocation, handlerExpr, commandName, routePrefix, targetNode);
-
-	private static void TryExpandLambdaDelegate(
-		SourceProductionContext? context,
-		SemanticModel model,
-		InvocationExpressionSyntax invocation,
-		ExpressionSyntax handlerExpr,
-		string commandName,
-		ImmutableArray<string> routePrefix,
-		RegistryNode targetNode
-	)
-	{
-		// Get the converted delegate type via type info (the lambda is implicitly converted to Delegate)
-		var op = model.GetOperation(handlerExpr);
-		// Unwrap conversions
-		while (op is IConversionOperation conv)
-			op = conv.Operand;
-
-		IMethodSymbol? invokeMethod = null;
-
-		if (op is IAnonymousFunctionOperation anonFunc)
-			invokeMethod = anonFunc.Symbol;
-
-		if (invokeMethod is null)
-			return;
-
-		// Build the storage key: "namespace/name" for nested, "name" for root
-		var storageKey = routePrefix.IsDefaultOrEmpty ? commandName : string.Join("/", routePrefix) + "/" + commandName;
-
-		// Get the FQ delegate type string for casting at runtime. Synthesized from the lambda's own signature
-		// rather than the enclosing conversion's Type, which — since the target parameter is `Delegate` — would
-		// otherwise resolve to `System.Delegate` itself and force a reflection-based DynamicInvoke fallback that
-		// silently discards the handler's return value (see BuildNaturalDelegateTypeFq).
-		var delegateFq = BuildNaturalDelegateTypeFq(invokeMethod) ?? "global::System.Delegate";
-
-		var parseOpts = invocation.SyntaxTree.Options as CSharpParseOptions ?? CSharpParseOptions.Default;
-
-		// Build parameter models from the lambda's method symbol
-		var paramBuilder = ImmutableArray.CreateBuilder<ParameterModel>();
-		foreach (var p in invokeMethod.Parameters)
-		{
-			paramBuilder.Add(ParameterModel.From(p, reportFallbackLocation: invocation.GetLocation()));
-		}
-		var parameters = paramBuilder.ToImmutable();
-		var usage = UsageSynopsis.Build(parameters);
-		var runName = CommandModel.BuildRunMethodName(routePrefix, commandName);
-		var retFq = invokeMethod.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-		// FullyQualifiedFormat renders special types via their C# keyword ("void"), not "global::System.Void".
-		var retIsVoid = retFq is "void" or "global::System.Threading.Tasks.Task" or "global::System.Threading.Tasks.ValueTask";
-		var retIsAsync = retFq is "global::System.Threading.Tasks.Task" or "global::System.Threading.Tasks.ValueTask" ||
-			(invokeMethod.ReturnType is INamedTypeSymbol rNamed && rNamed.IsGenericType &&
-				(rNamed.ConstructedFrom.Name is "Task" or "ValueTask") && rNamed.ConstructedFrom.ContainingNamespace?.ToDisplayString() ==
-				"System.Threading.Tasks");
-
-		var cmd = new CommandModel(
-			routePrefix,
-			commandName,
-			runName,
-			"object",
-			"__lambda",
-			false,
-			false,
-			retFq,
-			retIsAsync,
-			retIsVoid,
-			parameters,
-			false,
-			ImmutableArray<HandlerParam>.Empty,
-			SourceSpanInfo.None,
-			ImmutableArray<(string, string)>.Empty,
-			"", // HandlerDocCommentId
-			"",
-			"",
-			"",
-			"",
-			"",
-			usage,
-			ImmutableArray<(string, bool)>.Empty,
-			IsLambda: true,
-			LambdaStorageKey: storageKey,
-			LambdaDelegateFq: delegateFq
-		);
-
-		targetNode.Commands.Add(cmd);
-	}
-
 	private const string RootDefaultInternalCommandName = "__argh_root";
-
-	/// <summary>Select-step (no SourceProductionContext) variant of <see cref="TryExpandLambdaRootCommand"/>.</summary>
-	private static void TryExpandLambdaRootCommandAcc(
-		SemanticModel model,
-		InvocationExpressionSyntax invocation,
-		ExpressionSyntax handlerExpr,
-		ImmutableArray<string> routePrefix,
-		RegistryNode targetNode
-	) => TryExpandLambdaRootCommand(null, model, invocation, handlerExpr, routePrefix, targetNode);
-
-	private static void TryExpandLambdaRootCommand(
-		SourceProductionContext? context,
-		SemanticModel model,
-		InvocationExpressionSyntax invocation,
-		ExpressionSyntax handlerExpr,
-		ImmutableArray<string> routePrefix,
-		RegistryNode targetNode
-	)
-	{
-		var op = model.GetOperation(handlerExpr);
-		while (op is IConversionOperation conv)
-			op = conv.Operand;
-
-		if (op is not IAnonymousFunctionOperation anonFunc)
-			return;
-
-		var invokeMethod = anonFunc.Symbol;
-
-		if (invokeMethod is null)
-			return;
-
-		var storageKey = routePrefix.IsDefaultOrEmpty ? "__argh_root" : string.Join("/", routePrefix) + "/__argh_root";
-		// Synthesized from the lambda's own signature — see BuildNaturalDelegateTypeFq for why the enclosing
-		// conversion's Type (System.Delegate) can't be used here.
-		var delegateFq = BuildNaturalDelegateTypeFq(invokeMethod) ?? "global::System.Delegate";
-		var parseOpts = invocation.SyntaxTree.Options as CSharpParseOptions ?? CSharpParseOptions.Default;
-		var paramBuilder = ImmutableArray.CreateBuilder<ParameterModel>();
-		foreach (var p in invokeMethod.Parameters)
-			paramBuilder.Add(ParameterModel.From(p, reportFallbackLocation: invocation.GetLocation()));
-		var parameters = paramBuilder.ToImmutable();
-		var usage = UsageSynopsis.Build(parameters);
-		var runName = CommandModel.BuildRootDefaultRunMethodName(routePrefix);
-		var lambdaRetFq = invokeMethod.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-		// FullyQualifiedFormat renders special types via their C# keyword ("void"), not "global::System.Void".
-		var lambdaRetIsVoid = lambdaRetFq is "void" or "global::System.Threading.Tasks.Task" or "global::System.Threading.Tasks.ValueTask";
-		var lambdaRetIsAsync = lambdaRetFq is "global::System.Threading.Tasks.Task" or "global::System.Threading.Tasks.ValueTask" ||
-			(invokeMethod.ReturnType is INamedTypeSymbol lrNamed && lrNamed.IsGenericType &&
-				(lrNamed.ConstructedFrom.Name is "Task" or "ValueTask") && lrNamed.ConstructedFrom.ContainingNamespace?.ToDisplayString() ==
-				"System.Threading.Tasks");
-		var cmd = new CommandModel(
-			routePrefix,
-			RootDefaultInternalCommandName,
-			runName,
-			"object",
-			"__lambda",
-			false,
-			false,
-			lambdaRetFq,
-			lambdaRetIsAsync,
-			lambdaRetIsVoid,
-			parameters,
-			false,
-			ImmutableArray<HandlerParam>.Empty,
-			SourceSpanInfo.None,
-			ImmutableArray<(string, string)>.Empty,
-			"", // HandlerDocCommentId
-			"",
-			"",
-			"",
-			"",
-			"",
-			usage,
-			ImmutableArray<(string, bool)>.Empty,
-			IsRootDefault: true,
-			IsLambda: true,
-			LambdaStorageKey: storageKey,
-			LambdaDelegateFq: delegateFq
-		);
-		targetNode.RootCommand = cmd;
-	}
 
 	private static ImmutableArray<string> AppendSegment(ImmutableArray<string> prefix, string segment)
 	{
