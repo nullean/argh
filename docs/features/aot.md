@@ -68,3 +68,5 @@ The project includes an `aot-validate` CI job that publishes with Native AOT on 
 ## Generated code target
 
 Generated code targets `netstandard2.0` (no `System.Linq`, no pattern features beyond what that TFM allows). The static extension methods in `ArghTypeBindingExtensions.g.cs` require C# 14 (`static extension` members).
+
+The attributes that generated code needs and `netstandard2.0` lacks, `ModuleInitializerAttribute` and `NotNullWhenAttribute`, are written to `ArghPolyfills.g.cs` as internal types, but only when the project can't already use them. A project that defines its own, as PolySharp-style polyfills do, keeps its own. A `netstandard2.0` or .NET Framework project must also set `LangVersion` to 14 or later, because its default is older.

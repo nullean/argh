@@ -102,6 +102,8 @@ public sealed partial class CliParserGenerator : IIncrementalGenerator
 
 	public void Initialize(IncrementalGeneratorInitializationContext context)
 	{
+		RegisterPolyfills(context);
+
 		// ── Assembly metadata ── stable, only changes on version bump
 		var assemblyInfo = context.CompilationProvider.Select(
 			static (c, _) => (Name: c.Assembly.Identity.Name ?? "app", Ver: GetEntryAssemblyDisplayVersion(c), SchemaVer: GetEntryAssemblyMajorVersion(c))

@@ -86,8 +86,9 @@ public sealed partial class CliParserGenerator
 				w.Line("return;");
 			}
 
-			w.Line("var committed = words.Length > 1 ? words[..(words.Length - 1)].ToArray() : Array.Empty<string>();");
-			w.Line("var partial = words[^1];");
+			// Not words[..^1] and words[^1]: netstandard2.0 has no System.Index or System.Range.
+			w.Line("var committed = words.Length > 1 ? words.Slice(0, words.Length - 1).ToArray() : Array.Empty<string>();");
+			w.Line("var partial = words[words.Length - 1];");
 			w.Line("var pos = 0;");
 			if (globalMembers.Length > 0)
 				w.Line("pos = ConsumeForComplete_Global(committed, pos, committed.Length);");

@@ -7,6 +7,8 @@
     <LangVersion>latest</LangVersion>
     <MinVerDefaultPreReleaseIdentifiers>canary.0</MinVerDefaultPreReleaseIdentifiers>
     <MinVerMinimumMajorMinor>0.1</MinVerMinimumMajorMinor>
+    <!-- The framework tests target out-of-support runtimes (netcoreapp3.1, net5.0, net6.0) on purpose; don't warn about them (NETSDK1138). -->
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="MinVer" PrivateAssets="all" Condition="'$(ManagePackageVersionsCentrally)' == 'true'" />

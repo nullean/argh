@@ -19,7 +19,33 @@
     <ProjectReference Include="..\Nullean.Argh.Tests.AliasHost\Nullean.Argh.Tests.AliasHost.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Nullean.Argh.Tests.HostedHost\Nullean.Argh.Tests.HostedHost.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Nullean.Argh.Tests.BoolHost\Nullean.Argh.Tests.BoolHost.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Nullean.Argh.Tests.NetstandardHost\Nullean.Argh.Tests.NetstandardHost.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Nullean.Argh.Tests.NetstandardHost.NullableDisabled\Nullean.Argh.Tests.NetstandardHost.NullableDisabled.csproj" ReferenceOutputAssembly="false" />
+    <!-- Builds every target framework of the multi-targeted host (the outer build), not just the nearest one. -->
+    <ProjectReference Include="..\Nullean.Argh.Tests.FrameworkHost\Nullean.Argh.Tests.FrameworkHost.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
   </ItemGroup>
+
+  <!--
+    These hosts load builds of Nullean.Argh.Tests.Netstandard for different frameworks, so each is copied into its own folder
+    instead of next to the tests. The names stay short because the net472 host can't start from a path longer than MAX_PATH (260).
+  -->
+  <Target Name="CopyFrameworkHostsToIntegrationTestOutput" AfterTargets="Build">
+    <PropertyGroup>
+      <_HostCfg>$([System.String]::Copy('$(Configuration)').ToLowerInvariant())</_HostCfg>
+      <_NsHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.NetstandardHost', '$(_HostCfg)'))\</_NsHostDir>
+      <_NsNdHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.NetstandardHost.NullableDisabled', '$(_HostCfg)'))\</_NsNdHostDir>
+      <_FwHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.FrameworkHost'))\</_FwHostDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_NsHostFiles Include="$(_NsHostDir)*.*" Exclude="$(_NsHostDir)*.pdb" />
+      <_NsNdHostFiles Include="$(_NsNdHostDir)*.*" Exclude="$(_NsNdHostDir)*.pdb" />
+      <_FwHostAll Include="$(_FwHostDir)**\*.*" Exclude="$(_FwHostDir)**\*.pdb" />
+      <_FwHostFiles Include="@(_FwHostAll)" Condition="$([System.String]::Copy('%(RecursiveDir)').StartsWith('$(_HostCfg)_'))" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_NsHostFiles)" DestinationFolder="$(OutputPath)netstandard-host" SkipUnchangedFiles="true" Condition="'@(_NsHostFiles)' != ''" />
+    <Copy SourceFiles="@(_NsNdHostFiles)" DestinationFolder="$(OutputPath)netstandard-host-nullable-disabled" SkipUnchangedFiles="true" Condition="'@(_NsNdHostFiles)' != ''" />
+    <Copy SourceFiles="@(_FwHostFiles)" DestinationFolder="$(OutputPath)fw\%(RecursiveDir)" SkipUnchangedFiles="true" Condition="'@(_FwHostFiles)' != ''" />
+  </Target>
 
   <ItemGroup>
     <Compile Include="..\Nullean.Argh.Tests\Fixtures\XmlDocExpectedText.cs" Link="Help\XmlDocExpectedText.cs" />
