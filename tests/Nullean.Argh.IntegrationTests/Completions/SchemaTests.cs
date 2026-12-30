@@ -282,9 +282,9 @@ public class SchemaTests
 	[Arguments("enum-cmd", "colour", "flag", "red blue")]
 	[Arguments("enum-value-cmd", "palette", "flag", "fire-red ocean-blue green")]
 	[Arguments("copy-variadic", "mode", "positional", "red blue")]
-	[Arguments("hello", "severity", "flag", "trace information warning")]
+	[Arguments(null, "severity", "flag", "trace information warning")]
 	[Arguments("as-params-referenced-dto", "source", "flag", "file remote")]
-	public void Schema_enum_parameter_lists_cli_values_in_declaration_order(string command, string parameter, string role, string expected)
+	public void Schema_enum_parameter_lists_cli_values_in_declaration_order(string? command, string parameter, string role, string expected)
 	{
 		var param = SchemaParameter(command, parameter);
 		param.GetProperty("role").GetString().Should().Be(role);
@@ -295,7 +295,7 @@ public class SchemaTests
 	[Test]
 	public void Schema_enum_default_value_uses_cli_name()
 	{
-		var param = SchemaParameter("hello", "severity");
+		var param = SchemaParameter(null, "severity");
 		param.GetProperty("defaultValue").GetString().Should().Be("information");
 		param.GetProperty("required").GetBoolean().Should().BeFalse();
 	}
@@ -308,14 +308,16 @@ public class SchemaTests
 		param.TryGetProperty("defaultValue", out _).Should().BeFalse();
 	}
 
-	// First: a global flag may share a positional's name (copy-variadic has both a positional and a global "mode").
-	private static JsonElement SchemaParameter(string command, string parameter)
+	/// <summary>A parameter of a command, or a global option when <paramref name="command"/> is <see langword="null"/>.</summary>
+	private static JsonElement SchemaParameter(string? command, string parameter)
 	{
 		var result = CliHostRunner.Run("__schema");
 		result.ExitCode.Should().Be(0);
 		using var doc = JsonDocument.Parse(CliHostRunner.StdoutText(result));
-		var cmd = doc.RootElement.GetProperty("commands").EnumerateArray().Single(c => c.GetProperty("name").GetString() == command);
-		return cmd.GetProperty("parameters").EnumerateArray().First(p => p.GetProperty("name").GetString() == parameter).Clone();
+		var parameters = command is null
+			? doc.RootElement.GetProperty("globalOptions")
+			: doc.RootElement.GetProperty("commands").EnumerateArray().Single(c => c.GetProperty("name").GetString() == command).GetProperty("parameters");
+		return parameters.EnumerateArray().Single(p => p.GetProperty("name").GetString() == parameter).Clone();
 	}
 
 	[Test]
