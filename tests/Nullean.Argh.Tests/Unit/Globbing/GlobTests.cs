@@ -142,7 +142,9 @@ public class GlobTests
 	public void IsLiteral_is_true_only_without_wildcards_or_alternatives()
 	{
 		new Glob("src/a.cs").IsLiteral.Should().BeTrue();
-		new Glob("src/a\\*.cs").IsLiteral.Should().BeTrue();
+		// On Windows a backslash is a path separator, so there is nothing to escape with
+		if (!OperatingSystem.IsWindows())
+			new Glob("src/a\\*.cs").IsLiteral.Should().BeTrue();
 		new Glob("src/a{b}.cs").IsLiteral.Should().BeTrue();
 		new Glob("src/*.cs").IsLiteral.Should().BeFalse();
 		new Glob("src/{a,b}.cs").IsLiteral.Should().BeFalse();
