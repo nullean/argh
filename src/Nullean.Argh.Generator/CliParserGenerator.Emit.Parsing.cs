@@ -102,8 +102,16 @@ public sealed partial class CliParserGenerator
 			EmitOptionsTryParseFlagHelpPrinter(w, methodName, flagMembers, maxOptWidth);
 
 		var flagHelpMethodName = methodName + "_FlagHelp_ToStdErr";
-		var explainsUnknownFlag = flagMembers.Count > 0 || members.Any(static p => p.Kind == ParameterKind.EnvironmentOnly);
-		var runHint = ErrorLine($"Run '{Escape(entryAssemblyName)} --help' for usage.");
+		// scope is the path of the namespace the options follow, with a space after it, or empty.
+		var runHint = $"Console.Error.WriteLine(\"Run '{Escape(entryAssemblyName)} \" + scope + \"--help' for usage.\");";
+
+		void Fail(string errorStatement)
+		{
+			w.Line(errorStatement);
+			w.Line("Console.Error.WriteLine();");
+			w.Line(runHint);
+			w.Return("false");
+		}
 
 		// An unknown long flag ends the options when the default handler takes it; otherwise it's an error.
 		void RejectUnknownFlag()
@@ -111,37 +119,28 @@ public sealed partial class CliParserGenerator
 			using (w.If("!IsAllowedFlag(flagName)"))
 			{
 				w.If("IsDefaultHandlerFlag(flagName)", "break;");
-				if (explainsUnknownFlag)
-					w.Return("FailUnknownLongOption(flagName)");
-				else
-				{
-					w.Line(UnknownLongOptionError);
-					w.Return("false");
-				}
+				w.Return("FailUnknownLongOption(flagName)");
 			}
 		}
 
-		using (w.Block($"private static bool {methodName}(string[] args, int[] idx)"))
+		using (w.Block($"private static bool {methodName}(string[] args, int[] idx, string scope)"))
 		{
 			w.Line("var flags = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
 			EmitBoolSwitchNames(w, syn);
 			EmitCanonFlagNameMethod(w, syn);
-			EmitShortFlagMethods(w, syn, multiFlagsAvailable: false);
+			EmitShortFlagMethods(w, syn, multiFlagsAvailable: false, runHint);
 			EmitAllowedFlagPredicate(w, members);
 			EmitDefaultHandlerFlagPredicates(w, defaultHandlerFlags, members);
 
-			if (explainsUnknownFlag)
-			{
-				if (flagMembers.Count > 0)
-					w.Line(FlagFuzzyCandidates(flagMembers));
-				using (w.Block("bool FailUnknownLongOption(string flagName)"))
-					EmitUnknownLongOptionBody(w, members, flagMembers.Count > 0, flagHelpMethodName, runHint, "false");
-				w.Line();
-			}
+			if (flagMembers.Count > 0)
+				w.Line(FlagFuzzyCandidates(flagMembers));
+			using (w.Block("bool FailUnknownLongOption(string flagName)"))
+				EmitUnknownLongOptionBody(w, members, flagMembers.Count > 0, flagHelpMethodName, runHint, "false");
+			w.Line();
 
 			using (w.While("idx[0] < args.Length && args[idx[0]].Length > 0 && args[idx[0]][0] == '-'"))
 			{
-				w.If("args[idx[0]] == \"--help\" || args[idx[0]] == \"-h\" || args[idx[0]] == \"--version\"", "break;");
+				w.If("args[idx[0]] == \"--help\" || args[idx[0]] == \"-h\" || args[idx[0]] == \"--version\" || args[idx[0]] == \"--\"", "break;");
 				w.Line("var a = args[idx[0]];");
 				using (w.If("a.StartsWith(\"--\", StringComparison.Ordinal)"))
 				{
@@ -175,10 +174,10 @@ public sealed partial class CliParserGenerator
 								{
 									w.Line("Console.Error.WriteLine();");
 									w.Line($"{flagHelpMethodName}(flagName);");
-									w.Line("Console.Error.WriteLine();");
-									w.Line(runHint);
 								}
 
+								w.Line("Console.Error.WriteLine();");
+								w.Line(runHint);
 								w.Return("false");
 							}
 
@@ -199,10 +198,7 @@ public sealed partial class CliParserGenerator
 					{
 						w.Line("var shortKey = a.Substring(1, eqs - 1);");
 						using (w.If("shortKey.Length != 1"))
-						{
-							w.Line("Console.Error.WriteLine(\"Error: short options must be a single letter (e.g. -e=value).\");");
-							w.Return("false");
-						}
+							Fail("Console.Error.WriteLine(\"Error: short options must be a single letter (e.g. -e=value).\");");
 
 						w.If("!TryApplyShortFlag(shortKey[0], a.Substring(eqs + 1))", "return false;");
 						w.Line("idx[0]++;");
@@ -219,23 +215,19 @@ public sealed partial class CliParserGenerator
 							w.Line("continue;");
 						}
 
+						EmitUnknownShortFlagCheck(w, syn, "return false;");
 						using (w.If("idx[0] + 1 >= args.Length"))
-						{
-							w.Line("Console.Error.WriteLine($\"Error: missing value for short flag '-{sc}'.\");");
-							w.Return("false");
-						}
+							Fail("Console.Error.WriteLine($\"Error: missing value for short flag '-{sc}'.\");");
 
 						w.If("!TryApplyShortFlag(sc, args[idx[0] + 1])", "return false;");
 						w.Line("idx[0] += 2;");
 						w.Line("continue;");
 					}
 
-					w.Line("Console.Error.WriteLine(\"Error: combined short flags (e.g. -abc) are not supported.\");");
-					w.Return("false");
+					Fail("Console.Error.WriteLine(\"Error: combined short flags (e.g. -abc) are not supported.\");");
 				}
 
-				w.Line("Console.Error.WriteLine($\"Error: unexpected token '{a}'.\");");
-				w.Return("false");
+				Fail("Console.Error.WriteLine($\"Error: unexpected token '{a}'.\");");
 			}
 
 			if (members.Length > 0)
@@ -332,8 +324,13 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
-	private static void EmitBindCollectionParameter(CodeWriter w, ParameterModel p, bool multiFlagsAvailable, ParseFailure failure)
+	/// <summary>The values a collection's environment variable holds: split like the flag's value when it has a separator, else one value.</summary>
+	private static string EnvironmentValues(ParameterModel p, string envVar) =>
+		$"global::Nullean.Argh.Runtime.ArghEnvironment.ReadValues({Quote(envVar)}, {BoolLiteral(p.EnvTreatEmptyAsUnset)}, {(p.CollectionSeparator is { } separator ? Quote(separator) : "null")})";
+
+	private static void EmitBindCollectionParameter(CodeWriter w, ParameterModel p, string? environmentPrefix, bool multiFlagsAvailable, ParseFailure failure)
 	{
+		var variable = ComputeEffectiveEnvVarName(p, environmentPrefix);
 		var flagKey = Escape(p.CliLongName);
 		var acc = ParamTemp(p, "acc");
 		var element = ParamTemp(p, "ce");
@@ -347,7 +344,7 @@ public sealed partial class CliParserGenerator
 			{
 				using (w.If($"!{acc}.Add({element})"))
 				{
-					w.Line($"Console.Error.WriteLine($\"Error: duplicate value '{{{element}}}' for --{flagKey}.\");");
+					w.Line($"Console.Error.WriteLine($\"Error: duplicate value '{{{element}}}' for {Escape(ErrorSubject(p))}.\");");
 					w.Line(failure.Exit + ";");
 				}
 			}
@@ -359,9 +356,15 @@ public sealed partial class CliParserGenerator
 		{
 			var joined = ParamTemp(p, "joined");
 			var missing = $"!flags.TryGetValue(\"{flagKey}\", out var {joined})";
+			if (variable is not null)
+			{
+				w.If(missing, $"{joined} = {ReadEnvironment(p, variable)};");
+				missing = joined + " is null";
+			}
+
 			if (p.IsRequired)
 				EmitParseError(w, missing, missingRequired, p, failure);
-			else
+			else if (variable is null)
 				w.If(missing, $"{joined} = null;");
 
 			using (w.If($"!string.IsNullOrEmpty({joined})"))
@@ -382,7 +385,10 @@ public sealed partial class CliParserGenerator
 				return;
 
 			var rawList = ParamTemp(p, "rawList");
-			w.If($"!multiFlags.TryGetValue(\"{flagKey}\", out var {rawList})", $"{rawList} = new List<string>();");
+			w.If(
+				$"!multiFlags.TryGetValue(\"{flagKey}\", out var {rawList})",
+				$"{rawList} = {(variable is null ? "new List<string>()" : EnvironmentValues(p, variable))};"
+			);
 			using (w.Foreach($"var __raw in {rawList}"))
 				AddElement();
 			if (p.IsRequired)
@@ -594,14 +600,19 @@ public sealed partial class CliParserGenerator
 	}
 
 	/// <summary><c>Console.Error.WriteLine("Error: --name: <paramref name="message"/>");</c>, the message already escaped.</summary>
-	private static string FlagErrorLine(ValidationTarget t, string message) => ErrorLine($"Error: {Escape(ErrorSubject(t))}: {message}");
+	private static string FlagErrorLine(ValidationTarget t, string message) => ErrorLine($"Error: {Escape(ErrorSubject(t.P))}: {message}");
 
 	/// <summary>Like <see cref="FlagErrorLine"/> for a message that isn't escaped and may hold <see cref="CultureText"/>.</summary>
 	private static string FlagErrorTextLine(ValidationTarget t, string message) =>
-		$"Console.Error.WriteLine({HelpTextLiteral($"Error: {ErrorSubject(t)}: {message}")});";
+		$"Console.Error.WriteLine({HelpTextLiteral($"Error: {ErrorSubject(t.P)}: {message}")});";
 
-	/// <summary>What a validation error names: the flag, or the variable of an environment-only option.</summary>
-	private static string ErrorSubject(ValidationTarget t) => t.P.Kind == ParameterKind.EnvironmentOnly ? t.P.EnvVarName! : $"--{t.CliName}";
+	/// <summary>What an error calls a parameter: <c>--flag</c>, <c>&lt;argument&gt;</c>, or the variable of an environment-only option.</summary>
+	private static string ErrorSubject(ParameterModel p) => p.Kind switch
+	{
+		ParameterKind.EnvironmentOnly => p.EnvVarName!,
+		ParameterKind.Positional => $"<{p.CliLongName}>",
+		_ => "--" + p.CliLongName,
+	};
 
 	/// <summary>
 	/// Whether a check reads a value that may be unset: a nullable value type is read through <c>.Value</c> after a
@@ -682,8 +693,7 @@ public sealed partial class CliParserGenerator
 			: p.CollectionTargetIsEnumerable ? $"global::System.Linq.Enumerable.Count({t.VarName})" : $"{t.VarName}.Count";
 		var nullGuard = !p.IsRequired && p.DeclaredNullableAnnotated ? $"{t.VarName} != null && " : "";
 		var (condition, limit) = LengthLimit(lenExpr, cc.Min, cc.Max, nullGuard, " items");
-		var prefix = p.Kind == ParameterKind.Positional ? $"<{Escape(t.CliName)}>" : $"--{Escape(t.CliName)}";
-		EmitValidationFailure(w, t, condition, ErrorLine($"Error: {prefix}: {Escape("must have " + limit)}"));
+		EmitValidationFailure(w, t, condition, FlagErrorLine(t, Escape("must have " + limit)));
 	}
 
 	private static void EmitStringLengthConstraintCheck(CodeWriter w, ValidationTarget t, StringLengthConstraint s)
@@ -861,7 +871,7 @@ public sealed partial class CliParserGenerator
 		var globVar = ParamTemp(p, "gg");
 		var matchesVar = ParamTemp(p, "gm");
 		var itemVar = ParamTemp(p, "gx");
-		var argToken = p.Kind == ParameterKind.Positional ? $"<{Escape(t.CliName)}>" : $"--{Escape(t.CliName)}";
+		var argToken = Escape(ErrorSubject(p));
 		var allowEmpty = p.Validations.Any(static c => c is GlobAllowEmptyConstraint);
 		// [MinLength] and [MaxLength] arrive as separate constraints; fold them into one range.
 		var countConstraints = p.Validations.OfType<GlobMatchCountConstraint>().ToList();
@@ -975,7 +985,7 @@ public sealed partial class CliParserGenerator
 		var failuresVar = ParamTemp(p, "fsFailures");
 		var itemVar = ParamTemp(p, "fsItem");
 		var msgVar = ParamTemp(p, "fsMsg");
-		var argToken = p.Kind == ParameterKind.Positional ? $"<{Escape(t.CliName)}>" : $"--{Escape(t.CliName)}";
+		var argToken = Escape(ErrorSubject(p));
 
 		string AddFailure(string message) => $"{failuresVar}.Add({itemVar}.FullName + \": {message}\");";
 

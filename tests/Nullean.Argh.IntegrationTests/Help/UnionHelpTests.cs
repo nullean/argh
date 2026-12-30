@@ -95,4 +95,23 @@ public class UnionHelpTests
 			)
 		);
 	}
+
+	[Test]
+	public void Required_case_flags_say_so()
+	{
+		Help("union-target")
+			.Should()
+			.Contain("Required when --target is folder.\n")
+			.And
+			.Contain("Applies when --target is folder.\n")
+			.And
+			.Contain("Required when --target is bucket.\n");
+		Help("union-target-arg")
+			.Should()
+			.Contain("Applies when <target> is folder or bucket. Required for folder.")
+			.And
+			.Contain("Applies when <target> is folder or bucket.\n")
+			.And
+			.Contain("Required when <target> is bucket.\n");
+	}
 }

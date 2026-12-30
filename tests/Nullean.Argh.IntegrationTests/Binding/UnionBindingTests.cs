@@ -179,3 +179,33 @@ public class UnionCasePropertyTypeTests
 		CliHostRunner.StderrText(result).Should().Contain("Error: invalid value for --rect-width: 'x'.");
 	}
 }
+
+public class UnionRequiredCasePropertyTests
+{
+	[Test]
+	[Arguments("union-target --target folder --folder-depth 1 --folder-fill solid", "--folder-path")]
+	[Arguments("union-target --target folder --folder-path p --folder-fill solid", "--folder-depth")]
+	[Arguments("union-target --target folder --folder-path p --folder-depth 1", "--folder-fill")]
+	[Arguments("union-target --target bucket", "--bucket-name")]
+	[Arguments("union-target-arg folder --depth 1 --fill solid", "--path")]
+	[Arguments("union-target-arg bucket", "--name")]
+	public void A_missing_property_of_the_selected_case_exits_2(string args, string flag)
+	{
+		var result = CliHostRunner.Run(args.Split(' '));
+		result.ExitCode.Should().Be(2);
+		var error = CliHostRunner.StderrText(result);
+		error.Should().StartWith($"Error: missing required flag {flag}.").And.Contain($"  {flag} <").And.Contain("--help' for usage.");
+	}
+
+	[Test]
+	[Arguments("union-target --target folder --folder-path p --folder-depth 0 --folder-fill solid", "folder:path=p:depth=0:fill=Solid:label=null")]
+	[Arguments("union-target --target bucket --bucket-name n", "bucket:name=n:label=null:path=/")]
+	[Arguments("union-target --target bucket --bucket-name= --bucket-label l", "bucket:name=:label=l:path=/")]
+	[Arguments("union-target-arg bucket --name n", "bucket:name=n:label=null:path=/")]
+	public void Nullable_and_defaulted_properties_and_other_cases_are_optional(string args, string expected)
+	{
+		var result = CliHostRunner.Run(args.Split(' '));
+		result.ExitCode.Should().Be(0, CliHostRunner.StderrText(result));
+		CliHostRunner.StdoutText(result).Trim().Should().Be(expected);
+	}
+}

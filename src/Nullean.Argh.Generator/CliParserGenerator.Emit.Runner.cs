@@ -81,7 +81,7 @@ public sealed partial class CliParserGenerator
 				w.Line("value = null;");
 			else
 			{
-				using (w.For("var i = 0; i < args.Length; i++"))
+				using (w.For("var i = 0; i < args.Length && args[i] != \"--\"; i++"))
 				{
 					using (w.If("args[i] == \"--help\" || args[i] == \"-h\""))
 					{
@@ -117,13 +117,24 @@ public sealed partial class CliParserGenerator
 			w.Line("var positionals = new List<string>();");
 			EmitBoolSwitchNames(w, cmd);
 			EmitCanonFlagNameMethod(w, cmd);
-			EmitShortFlagMethods(w, cmd, multiFlagsAvailable: anyRepeatedCollection, parseFailureRunHint: emitDtoTryParse ? null : parseFailureRunHint);
+			EmitShortFlagMethods(
+				w,
+				cmd,
+				multiFlagsAvailable: anyRepeatedCollection,
+				emitDtoTryParse || parseFailureRunHint is null ? null : ErrorLine(parseFailureRunHint)
+			);
 			EmitKnownNonBoolFlagNames(w, cmd);
 			if (!emitDtoTryParse)
 				EmitCommandRunnerFuzzyFailHelper(w, cmd, injectedOptions, flagHelpStdErrMethodName, parseFailureRunHint);
 			using (w.For("var i = 0; i < args.Length;"))
 			{
 				w.Line("var a = args[i];");
+				using (w.If("a == \"--\""))
+				{
+					w.Line("for (i++; i < args.Length; i++) positionals.Add(args[i]);");
+					w.Line("break;");
+				}
+
 				using (w.If("a.StartsWith(\"--\", StringComparison.Ordinal)"))
 				{
 					w.Line("var eq = a.IndexOf('=');");
@@ -254,6 +265,7 @@ public sealed partial class CliParserGenerator
 						}
 						else
 						{
+							EmitUnknownShortFlagCheck(w, cmd, exit);
 							using (w.If("i + 1 >= args.Length"))
 							{
 								w.Line("Console.Error.WriteLine($\"Error: missing value for short flag '-{sc}'.\");");
@@ -307,7 +319,7 @@ public sealed partial class CliParserGenerator
 
 				if (p.IsCollection && p.Kind == ParameterKind.Flag)
 				{
-					EmitBindCollectionParameter(w, p, anyRepeatedCollection, failure);
+					EmitBindCollectionParameter(w, p, environmentPrefix, anyRepeatedCollection, failure);
 					continue;
 				}
 
@@ -322,7 +334,7 @@ public sealed partial class CliParserGenerator
 
 				if (p.IsVariadic)
 				{
-					EmitVariadicPositionalParse(w, p, posIndex, failure);
+					EmitVariadicPositionalParse(w, p, posIndex, environmentPrefix, failure);
 					posIndex++;
 					continue;
 				}
@@ -335,21 +347,26 @@ public sealed partial class CliParserGenerator
 					continue;
 				}
 
+				var text = $"positionals[{posIndex}]";
+				var missing = $"positionals.Count <= {posIndex}";
+				if (ComputeEffectiveEnvVarName(p, environmentPrefix) is { } variable)
+				{
+					w.Line($"var {ParamTemp(p, "text")} = positionals.Count > {posIndex} ? {text} : {ReadEnvironment(p, variable)};");
+					text = ParamTemp(p, "text");
+					missing = text + " is null";
+				}
+
 				if (p.IsRequired)
 				{
-					using (w.If($"positionals.Count <= {posIndex}"))
-					{
-						w.Line($"Console.Error.WriteLine(\"Error: missing required argument <{Escape(p.CliLongName)}>.\");");
-						if (helpMethodName is not null)
-							w.Line($"{helpMethodName}();");
-						w.Line(exit);
-					}
+					EmitParseError(w, missing, ErrorLine($"Error: missing required argument {Escape(ErrorSubject(p))}."), p, failure);
+					EmitParseFromString(w, p, text, p.LocalVarName, outVarKeyword: false, failure);
 				}
 				else
-					w.If($"positionals.Count <= {posIndex}", $"{p.LocalVarName} = {p.DefaultValueLiteral ?? "default!"};");
-
-				using (w.Else())
-					EmitParseFromString(w, p, $"positionals[{posIndex}]", p.LocalVarName, outVarKeyword: false, failure);
+				{
+					w.If(missing, $"{p.LocalVarName} = {p.DefaultValueLiteral ?? "default!"};");
+					using (w.Else())
+						EmitParseFromString(w, p, text, p.LocalVarName, outVarKeyword: false, failure);
+				}
 
 				posIndex++;
 			}
@@ -399,7 +416,7 @@ public sealed partial class CliParserGenerator
 		using (w.If($"!flags.TryGetValue(\"{flagKey}\", out var {text})"))
 		{
 			if (effectiveEnvVar != null)
-				EmitEnvironmentFallback(w, p, effectiveEnvVar, text, ParamTemp(p, "envVal"));
+				EmitEnvironmentFallback(w, p, effectiveEnvVar, text);
 			if (p.IsRequired)
 			{
 				if (effectiveEnvVar != null)
@@ -419,11 +436,14 @@ public sealed partial class CliParserGenerator
 	}
 
 	/// <summary>Reads the flag's environment variable into <paramref name="text"/> when the command line left it out.</summary>
-	private static void EmitEnvironmentFallback(CodeWriter w, ParameterModel p, string envVar, string text, string envValue)
+	private static void EmitEnvironmentFallback(CodeWriter w, ParameterModel p, string envVar, string text)
 	{
-		w.Line($"var {envValue} = global::System.Environment.GetEnvironmentVariable({Quote(envVar)});");
-		w.Line(p.EnvTreatEmptyAsUnset ? $"{text} = ({envValue} != null && {envValue}.Length > 0) ? {envValue} : null;" : $"{text} = {envValue};");
+		w.Line($"{text} = {ReadEnvironment(p, envVar)};");
 	}
+
+	/// <summary>The value of the parameter's environment variable, null when it's unset.</summary>
+	private static string ReadEnvironment(ParameterModel p, string envVar) =>
+		$"global::Nullean.Argh.Runtime.ArghEnvironment.Read({Quote(envVar)}, {BoolLiteral(p.EnvTreatEmptyAsUnset)})";
 
 	/// <summary>
 	/// After binding: validation, the options locals, the handler instance, then the call, straight or through the
@@ -599,12 +619,13 @@ public sealed partial class CliParserGenerator
 		return sb.Append('}').ToString();
 	}
 
-	/// <summary>The call that runs the registered validator over <paramref name="value"/>; its errors name a member's flag or environment variable.</summary>
+	/// <summary>The call that runs the registered validator over <paramref name="value"/>; its errors name a member's flag, argument or environment variable.</summary>
 	private static string RegisteredValidationCall(string value, List<BoundMember> members, string outFlag)
 	{
-		var environmentOnly = members.Where(static m => m.Option.Kind == ParameterKind.EnvironmentOnly).ToList();
-		var variables = environmentOnly.Count == 0 ? "" : MemberNamesLiteral(environmentOnly.Select(static m => (m.Name, m.Option.EnvVarName!))) + ", ";
-		return $"global::Nullean.Argh.Validation.ArghValidation.Validate({value}, {MemberFlagsLiteral(members)}, {variables}{outFlag})";
+		var flags = members.Where(static m => m.Option.Kind != ParameterKind.Positional).ToList();
+		var others = members.Where(static m => m.Option.Kind is ParameterKind.EnvironmentOnly or ParameterKind.Positional).ToList();
+		var names = others.Count == 0 ? "" : MemberNamesLiteral(others.Select(static m => (m.Name, ErrorSubject(m.Option)))) + ", ";
+		return $"global::Nullean.Argh.Validation.ArghValidation.Validate({value}, {MemberFlagsLiteral(flags)}, {names}{outFlag})";
 	}
 
 	/// <summary>Emits <c>__arguments</c>: the bound objects with their member-to-flag map, for <c>CommandContext.Arguments</c>.</summary>
@@ -787,19 +808,30 @@ public sealed partial class CliParserGenerator
 			IsRequired = true
 		};
 
-	private static void EmitVariadicPositionalParse(CodeWriter w, ParameterModel p, int startIndex, ParseFailure failure)
+	private static void EmitVariadicPositionalParse(CodeWriter w, ParameterModel p, int startIndex, string? environmentPrefix, ParseFailure failure)
 	{
 		var countVar = ParamTemp(p, "varCount");
 		var arrVar = ParamTemp(p, "arr");
 		var vi = ParamTemp(p, "vi");
 		var elemModel = ForElementParsing(p);
 
+		var given = "positionals";
+		var start = startIndex.ToString(CultureInfo.InvariantCulture);
+		if (ComputeEffectiveEnvVarName(p, environmentPrefix) is { } variable)
+		{
+			given = ParamTemp(p, "given");
+			start = "0";
+			w.Line(
+				$"var {given} = positionals.Count > {startIndex} ? positionals.GetRange({startIndex}, positionals.Count - {startIndex}) : {EnvironmentValues(p, variable)};"
+			);
+		}
+
 		// For [Argument] params T[] with no [MinLength], zero items is valid (C# params convention).
 		// If the user added [MinLength(n)], CollectionCountConstraint validation below enforces at-least-n.
 		// However if IsRequired is true (non-nullable, no default), we require at least 1.
 		if (p.IsRequired)
 		{
-			using (w.If($"positionals.Count <= {startIndex}"))
+			using (w.If($"{given}.Count <= {start}"))
 			{
 				w.Line($"Console.Error.WriteLine(\"Error: missing required argument <{Escape(p.CliLongName)}...>.\");");
 				if (failure.HelpMethod is not null)
@@ -808,14 +840,14 @@ public sealed partial class CliParserGenerator
 			}
 		}
 
-		w.Line($"var {countVar} = positionals.Count > {startIndex} ? positionals.Count - {startIndex} : 0;");
+		w.Line($"var {countVar} = {given}.Count > {start} ? {given}.Count - {start} : 0;");
 		w.Line($"var {arrVar} = new {GetCSharpCliType(elemModel)}[{countVar}];");
 		using (w.For($"var {vi} = 0; {vi} < {countVar}; {vi}++"))
 		{
 			if (p.ElementScalarKind == CliScalarKind.Primitive && p.ElementTypeName == "string")
-				w.Line($"{arrVar}[{vi}] = positionals[{startIndex} + {vi}];");
+				w.Line($"{arrVar}[{vi}] = {given}[{start} + {vi}];");
 			else
-				EmitParseFromString(w, elemModel, $"positionals[{startIndex} + {vi}]", $"{arrVar}[{vi}]", outVarKeyword: false, failure);
+				EmitParseFromString(w, elemModel, $"{given}[{start} + {vi}]", $"{arrVar}[{vi}]", outVarKeyword: false, failure);
 		}
 
 		w.Line($"{p.LocalVarName} = {arrVar};");
@@ -1028,7 +1060,7 @@ public sealed partial class CliParserGenerator
 			EmitSwitchExpression(w, signature, "raw", cases.Select(static c => (Quote(c.from), Quote(c.to))), "raw");
 	}
 
-	private static void EmitShortFlagMethods(CodeWriter w, CommandModel cmd, bool multiFlagsAvailable = true, string? parseFailureRunHint = null)
+	private static void EmitShortFlagMethods(CodeWriter w, CommandModel cmd, bool multiFlagsAvailable = true, string? runHintStatement = null)
 	{
 		var shortCases = new List<(char c, string Primary, bool IsBool, bool IsRepeatableCollection)>();
 		foreach (var p in cmd.Parameters)
@@ -1045,10 +1077,10 @@ public sealed partial class CliParserGenerator
 		void UnknownShortOption()
 		{
 			w.Line("Console.Error.WriteLine($\"Error: unknown short option '-{c}'.\");");
-			if (parseFailureRunHint is not null)
+			if (runHintStatement is not null)
 			{
 				w.Line("Console.Error.WriteLine();");
-				w.Line($"Console.Error.WriteLine({Quote(parseFailureRunHint)});");
+				w.Line(runHintStatement);
 			}
 
 			w.Return("false");
@@ -1093,6 +1125,20 @@ public sealed partial class CliParserGenerator
 			w.Line("bool IsShortBoolChar(char c) => false;");
 		else
 			EmitSwitchPredicate(w, "bool IsShortBoolChar(char c)", "c", boolChars);
+	}
+
+	/// <summary>
+	/// Reports a short option <c>sc</c> that doesn't exist, before the parser looks for its value: <c>TryApplyShortFlag</c>
+	/// prints the error.
+	/// </summary>
+	private static void EmitUnknownShortFlagCheck(CodeWriter w, CommandModel cmd, string exit)
+	{
+		var known = cmd
+			.Parameters
+			.Where(static p => IsEmittedFlagLike(p.Kind) && p.ShortOpt is not null)
+			.Select(static p => $"sc != '{p.ShortOpt}'")
+			.Distinct();
+		w.If(string.Join(" && ", known.DefaultIfEmpty("true")) + " && !TryApplyShortFlag(sc, \"\")", exit);
 	}
 
 	private const string ArghBoolBindingFq = "global::Nullean.Argh.Runtime.ArghBoolBinding";
@@ -1150,11 +1196,11 @@ public sealed partial class CliParserGenerator
 		if (p.ScalarKind == CliScalarKind.Enum && p.EnumTypeFq is not null && !p.EnumMemberNames.IsDefaultOrEmpty)
 			EmitEnumParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
 		else if (p.ScalarKind == CliScalarKind.FileInfo)
-			EmitFileSystemInfoParseFromString(w, p, rawExpr, targetVar, outVarKeyword, "FileInfo", "path");
+			EmitFileSystemInfoParseFromString(w, p, rawExpr, targetVar, outVarKeyword, "FileInfo", "path", failure);
 		else if (p.ScalarKind == CliScalarKind.DirectoryInfo)
-			EmitFileSystemInfoParseFromString(w, p, rawExpr, targetVar, outVarKeyword, "DirectoryInfo", "dir");
+			EmitFileSystemInfoParseFromString(w, p, rawExpr, targetVar, outVarKeyword, "DirectoryInfo", "dir", failure);
 		else if (p.ScalarKind == CliScalarKind.FileSystemInfo)
-			EmitAnyPathParseFromString(w, p, rawExpr, targetVar, outVarKeyword);
+			EmitAnyPathParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
 		else if (p.ScalarKind == CliScalarKind.Glob)
 			EmitGlobParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
 		else if (p.ScalarKind == CliScalarKind.Uri)
@@ -1178,7 +1224,7 @@ public sealed partial class CliParserGenerator
 	private static string InvalidValueError(string what, ParameterModel p, string rawExpr) =>
 		p.Kind == ParameterKind.EnvironmentOnly
 			? ErrorLine($"Error: invalid {what} in environment variable {Escape(p.EnvVarName!)}.")
-			: $"Console.Error.WriteLine($\"Error: invalid {what} for --{Escape(p.CliLongName)}: '{{{rawExpr}}}'.\");";
+			: $"Console.Error.WriteLine($\"Error: invalid {what} for {Escape(ErrorSubject(p))}: '{{{rawExpr}}}'.\");";
 
 	private static void EmitEnumParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
@@ -1208,7 +1254,8 @@ public sealed partial class CliParserGenerator
 		string targetVar,
 		bool outVarKeyword,
 		string infoType,
-		string pathTemp
+		string pathTemp,
+		ParseFailure failure
 	)
 	{
 		string PathSource()
@@ -1235,11 +1282,16 @@ public sealed partial class CliParserGenerator
 			return;
 		}
 
+		EmitEmptyPathCheck(w, p, rawExpr, failure);
 		var source = PathSource();
 		EmitAssign(w, outVarKeyword, targetVar, $"new global::System.IO.{infoType}({source})");
 	}
 
-	private static void EmitAnyPathParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword)
+	/// <summary>A required path can't be empty: the <c>FileInfo</c> and <c>DirectoryInfo</c> constructors throw.</summary>
+	private static void EmitEmptyPathCheck(CodeWriter w, ParameterModel p, string rawExpr, ParseFailure failure) =>
+		EmitParseError(w, $"string.IsNullOrWhiteSpace({rawExpr})", InvalidValueError("path", p, rawExpr), p, failure);
+
+	private static void EmitAnyPathParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
 		var value = ToFileSystemInfo(p, rawExpr + "!");
 		if (!p.IsRequired)
@@ -1249,6 +1301,8 @@ public sealed partial class CliParserGenerator
 			w.If($"!string.IsNullOrWhiteSpace({rawExpr})", $"{tmp} = {value};");
 			value = tmp;
 		}
+		else
+			EmitEmptyPathCheck(w, p, rawExpr, failure);
 
 		EmitAssign(w, outVarKeyword, targetVar, value);
 	}
@@ -1288,7 +1342,7 @@ public sealed partial class CliParserGenerator
 		var globVar = ParamTemp(p, "glob");
 		var errVar = ParamTemp(p, "globErr");
 		var tryParseFails = $"!global::Nullean.Argh.Glob.TryParse({rawExpr}, {GlobKindLiteral(p)}, out var {globVar}, out var {errVar})";
-		var error = $"Console.Error.WriteLine($\"Error: invalid value for --{Escape(p.CliLongName)}: '{{{rawExpr}}}': {{{errVar}}}\");";
+		var error = $"Console.Error.WriteLine($\"Error: invalid value for {Escape(ErrorSubject(p))}: '{{{rawExpr}}}': {{{errVar}}}\");";
 		if (!p.IsRequired)
 		{
 			var tmp = ParamTemp(p, "nullableGlob");
@@ -1340,7 +1394,7 @@ public sealed partial class CliParserGenerator
 			$"!{parser}.TryParse({rawExpr}!, {ParserOptionsExpr}, out var {parsed})",
 			p.Kind == ParameterKind.EnvironmentOnly
 				? InvalidValueError("value", p, rawExpr)
-				: $"Console.Error.WriteLine($\"Error: invalid value for --{Escape(p.CliLongName)}.\");",
+				: $"Console.Error.WriteLine($\"Error: invalid value for {Escape(ErrorSubject(p))}.\");",
 			p,
 			failure
 		);
@@ -1369,11 +1423,10 @@ public sealed partial class CliParserGenerator
 		{
 			// A bool argument or collection element: the same spellings as a bool flag's value.
 			var tmp = ParamTemp(p, "bool");
-			var name = p.Kind == ParameterKind.Positional ? $"<{p.CliLongName}>" : $"--{p.CliLongName}";
 			EmitParseError(
 				w,
 				$"!global::Nullean.Argh.ArghBool.TryParseBoolish({rawExpr}, out var {tmp})",
-				$"Console.Error.WriteLine({ArghBoolBindingFq}.InvalidValueError({Quote(name)}, {rawExpr}));",
+				$"Console.Error.WriteLine({ArghBoolBindingFq}.InvalidValueError({Quote(ErrorSubject(p))}, {rawExpr}));",
 				p,
 				failure
 			);
@@ -1481,6 +1534,8 @@ public sealed partial class CliParserGenerator
 					var propArgs = c.Properties.Select(prop => UnionCasePropVar(p, c, prop));
 					using (w.Case(Quote(c.CliName)))
 					{
+						EmitRequiredUnionCaseProps(w, p, c, failure);
+						EmitUnionCasePropValidation(w, p, c, failure);
 						w.Line($"{p.LocalVarName} = new {p.UnionTypeFq}(new {c.TypeFq}({string.Join(", ", propArgs)}));");
 						w.Line("break;");
 					}
@@ -1507,6 +1562,36 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
+	/// <summary>In the selected case's section: an error for a property without a value or default.</summary>
+	private static void EmitRequiredUnionCaseProps(CodeWriter w, ParameterModel p, UnionCaseInfo c, ParseFailure failure)
+	{
+		foreach (var prop in c.Properties.Where(static prop => prop.IsRequired))
+		{
+			// A string is checked where it is used, so the compiler knows that it isn't null there.
+			var value = UnionCasePropVar(p, c, prop, prop.TypeName == "string" ? "unionProp" : "unionPropText");
+			var flagName = UnionCasePropFlagName(p, prop);
+			EmitParseError(
+				w,
+				$"{value} is null",
+				ErrorLine($"Error: missing required flag --{Escape(flagName)}."),
+				UnionCasePropHelpRow(flagName, prop, ""),
+				failure
+			);
+		}
+	}
+
+	/// <summary>In the selected case's section: the validation attributes of its properties.</summary>
+	private static void EmitUnionCasePropValidation(CodeWriter w, ParameterModel p, UnionCaseInfo c, ParseFailure failure)
+	{
+		foreach (var prop in c.Properties.Where(static prop => !prop.Validations.IsDefaultOrEmpty))
+		{
+			// Required or with a default, the value isn't null here; a null check would make the compiler think it can be.
+			var hasValue = prop.IsRequired || prop.DefaultValueLiteral is not (null or "null");
+			var row = UnionCasePropHelpRow(UnionCasePropFlagName(p, prop), prop, "") with { IsRequired = hasValue };
+			EmitParameterValidation(w, new ValidationTarget(row, UnionCasePropVar(p, c, prop), failure.Exit, failure.FlagHelpMethod, failure.RunHint));
+		}
+	}
+
 	/// <summary>A <c>default:</c> section that rejects a value no other case matches.</summary>
 	private static void EmitInvalidDefaultCase(CodeWriter w, string errorStatement, ParameterModel p, ParseFailure failure)
 	{
@@ -1520,7 +1605,8 @@ public sealed partial class CliParserGenerator
 
 	/// <summary>
 	/// Emits parse code for a single union case property from a raw string variable into a parsed variable.
-	/// An absent flag keeps the case property's default; a value that does not parse is a parse error.
+	/// An absent flag keeps the case property's default, or fails in the selected case when there is none
+	/// (<see cref="EmitRequiredUnionCaseProps"/>); a value that does not parse is a parse error.
 	/// </summary>
 	private static void EmitUnionPropParse(CodeWriter w, UnionCasePropInfo prop, string flagName, string rawVar, string parsedVar, ParseFailure failure)
 	{

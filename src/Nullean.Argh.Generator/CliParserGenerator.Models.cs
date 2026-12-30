@@ -403,6 +403,9 @@ public sealed partial class CliParserGenerator
 		string? DefaultValueLiteral,
 		/// <summary>Fully-qualified CLI flag name in flag mode, e.g. <c>"json-pretty"</c>.</summary>
 		string FlagModeName,
+		/// <summary>The flag must be given when its case is selected: the property has no default and isn't nullable.</summary>
+		bool IsRequired,
+		EquatableArray<ValidationConstraint> Validations,
 		/// <summary>Fully-qualified enum type when <see cref="ScalarKind"/> is <c>Enum</c>.</summary>
 		string? EnumTypeFq = null,
 		EquatableArray<string> EnumMemberNames = default,

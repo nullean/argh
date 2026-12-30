@@ -41,7 +41,7 @@ public sealed partial class CliParserGenerator
 		{
 			var key = CommandNamespacePathKey(path);
 			EmitNextSegmentsArray(w, $"__c_next_{key}", node, ShortcutNamesAt(app, path));
-			var mergedNs = MergeCompletionFlags(globalMembers, NamespaceOptionMembers(node));
+			var mergedNs = MergeCompletionFlags(globalMembers, OptionsParserAt(app, path)?.Members ?? ImmutableArray<ParameterModel>.Empty);
 			mergedNs.AddRange(s_helpFlags);
 			mergedNs.Sort(StringComparer.OrdinalIgnoreCase);
 			EmitCompletionStringArray(w, $"__c_flags_ns_{key}", mergedNs);
@@ -77,7 +77,15 @@ public sealed partial class CliParserGenerator
 	private static void EmitTryWriteFlagValues(CodeWriter w, AppEmitModel app, ImmutableArray<ParameterModel> globalMembers)
 	{
 		var scopes = new List<(string Scope, List<string> Tables)>();
-		var outer = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+		var namespaceTables = new Dictionary<string, string>(StringComparer.Ordinal);
+
+		// Innermost scope first, so its flag wins over an outer one spelled the same.
+		IEnumerable<string> TablesAt(ImmutableArray<string> path) =>
+			Enumerable
+				.Range(0, path.Length)
+				.Select(i => CommandNamespacePathKey(path.Take(path.Length - i).ToImmutableArray()))
+				.Where(namespaceTables.ContainsKey)
+				.Select(key => namespaceTables[key]);
 
 		var global = new List<string>();
 		if (HasFlagValues(globalMembers))
@@ -85,19 +93,16 @@ public sealed partial class CliParserGenerator
 		EmitFlagValuesTable(w, "__c_values_global", globalMembers);
 		scopes.Add(("Root", global));
 
-		// Innermost scope first, so its flag wins over an outer one spelled the same.
 		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
 		{
 			var key = CommandNamespacePathKey(path);
-			var tables = new List<string>();
 			if (NamespaceOptionMembers(node) is var members && HasFlagValues(members))
 			{
 				EmitFlagValuesTable(w, $"__c_values_ns_{key}", members);
-				tables.Add($"__c_values_ns_{key}");
+				namespaceTables[key] = $"__c_values_ns_{key}";
 			}
 
-			outer[key] = tables;
-			scopes.Add((key, tables.Concat(global).ToList()));
+			scopes.Add((key, TablesAt(path).Concat(global).ToList()));
 		}
 
 		foreach (var cmd in app.AllCommands.Where(static c => !c.IsRootDefault))
@@ -105,13 +110,7 @@ public sealed partial class CliParserGenerator
 			var tables = new List<string>();
 			if (HasFlagValues(ExpandUnionHelpRows(cmd.Parameters, cmd.Parameters)))
 				tables.Add(CommandFlagValuesName(cmd));
-			for (var i = cmd.RoutePrefix.Length; i > 0; i--)
-			{
-				if (outer.TryGetValue(CommandNamespacePathKey(cmd.RoutePrefix.Take(i).ToImmutableArray()), out var ofNamespace))
-					tables.AddRange(ofNamespace);
-			}
-
-			scopes.Add(("cmd:" + cmd.RunMethodName, tables.Concat(global).ToList()));
+			scopes.Add(("cmd:" + cmd.RunMethodName, tables.Concat(TablesAt(cmd.RoutePrefix)).Concat(global).ToList()));
 		}
 
 		using (w.Block("private static bool TryWriteFlagValues(string scope, string[] committed, string partial)"))
@@ -406,25 +405,33 @@ public sealed partial class CliParserGenerator
 
 	private static void EmitNamespaceConsumeAndDescend(CodeWriter w, AppEmitModel app)
 	{
-		var namespaces = EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty)
-			.Select(static n => (Key: CommandNamespacePathKey(n.path), Members: NamespaceOptionMembers(n.node)))
-			.ToList();
+		var namespaces = new List<(string Key, ImmutableArray<ParameterModel> Members, string Method)>();
+		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
+		{
+			// Without options of its own, a namespace takes those of the enclosing scope: its parent is already in the list.
+			var key = CommandNamespacePathKey(path);
+			var members = NamespaceOptionMembers(node);
+			var parentKey = CommandNamespacePathKey(path.RemoveAt(path.Length - 1));
+			var enclosing = path.Length == 1 ? "ConsumeForComplete_Global" : namespaces.First(n => n.Key == parentKey).Method;
+			namespaces.Add((key, members, members.IsEmpty ? enclosing : $"ConsumeForComplete_Namespace_{key}"));
+		}
+
 		using (w.Block("private static int ConsumeForNamespace(string current, string[] committed, int pos, int end)"))
 		{
 			using (w.Switch("current"))
 			{
 				w.Case("\"Root\"", "return pos;");
-				foreach ((var key, var members) in namespaces)
-					w.Case(Quote(key), members.IsEmpty ? "return pos;" : $"return ConsumeForComplete_Namespace_{key}(committed, pos, end);");
+				foreach (var (key, _, method) in namespaces)
+					w.Case(Quote(key), $"return {method}(committed, pos, end);");
 				w.Case("default", "return pos;");
 			}
 		}
 
 		w.Line();
-		foreach ((var key, var members) in namespaces)
+		foreach (var (_, members, method) in namespaces)
 		{
 			if (!members.IsEmpty)
-				EmitOptionsConsumeForComplete(w, $"ConsumeForComplete_Namespace_{key}", members);
+				EmitOptionsConsumeForComplete(w, method, members);
 		}
 	}
 

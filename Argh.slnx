@@ -45,6 +45,7 @@
     <Project Path="tests/Nullean.Argh.Tests.BoolHost/Nullean.Argh.Tests.BoolHost.csproj" />
     <Project Path="tests/Nullean.Argh.Tests.PowerShellHost/Nullean.Argh.Tests.PowerShellHost.csproj" />
     <Project Path="tests/Nullean.Argh.Tests.EnvironmentHost/Nullean.Argh.Tests.EnvironmentHost.csproj" />
+    <Project Path="tests/Nullean.Argh.Tests.ParsingHost/Nullean.Argh.Tests.ParsingHost.csproj" />
     <Project Path="tests/Nullean.Argh.IntegrationTests/Nullean.Argh.IntegrationTests.csproj" />
     <Project Path="tests/Nullean.Argh.Tests/Nullean.Argh.Tests.csproj" />
     <Project Path="tests/Nullean.Argh.Tests.ReferencedDtos/Nullean.Argh.Tests.ReferencedDtos.csproj" />

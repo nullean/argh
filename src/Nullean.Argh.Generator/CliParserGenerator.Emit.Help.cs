@@ -242,7 +242,7 @@ public sealed partial class CliParserGenerator
 			w.Line("if (CompletionProtocol.IsArghMetaCompletionInvocation(args)) return false;");
 			w.Line("var idx = new int[1];");
 			if (HasLeadingOptions(app))
-				w.Line("if (!TryParseGlobalOptions(args, idx)) return false;");
+				w.Line($"if (!{GlobalOptionsParseMethodName}(args, idx, \"\")) return false;");
 			w.Line("if (args.Length == 0) return false;");
 			w.Line("if (idx[0] < args.Length && (args[idx[0]] == \"--help\" || args[idx[0]] == \"-h\")) return false;");
 			w.Line("if (idx[0] < args.Length && args[idx[0]] == \"--version\") return false;");
@@ -267,8 +267,8 @@ public sealed partial class CliParserGenerator
 		using (w.Block($"private static bool {methodName}(string[] args, int[] idx, out RouteMatch match)"))
 		{
 			w.Line("match = default;");
-			if (!isRoot && node.CommandNamespaceOptionsModel is { FlattenedMembers.Length: > 0 })
-				w.Line($"if (!{CommandNamespaceOptionsParseMethodName(path)}(args, idx)) return false;");
+			if (!isRoot && OptionsParserAt(app, path) is { } optionsParser)
+				w.Line($"if (!{optionsParser.MethodName}(args, idx, {Quote(string.Join(" ", path) + " ")})) return false;");
 			using (w.If("idx[0] >= args.Length"))
 			{
 				if ((node.RootCommand ?? node.RootAlias) is { } routeNsRoot)

@@ -13,7 +13,8 @@ public sealed partial class CliParserGenerator
 	/// <summary>
 	/// Returns the command's option rows for help, with each union parameter's case properties expanded into
 	/// rows of their own: after the selector flag in flag mode (<c>--json-pretty</c>), appended at the end in
-	/// argument mode (<c>--pretty</c>, shared by every case that declares it).
+	/// argument mode (<c>--pretty</c>, shared by every case that declares it). The description says which cases a row applies to or is
+	/// required for.
 	/// </summary>
 	private static List<ParameterModel> ExpandUnionHelpRows(IEnumerable<ParameterModel> commandFlags, ImmutableArray<ParameterModel> allParameters)
 	{
@@ -43,34 +44,52 @@ public sealed partial class CliParserGenerator
 		{
 			foreach (var c in union.UnionCases)
 				foreach (var prop in c.Properties)
-					rows.Add(UnionCasePropHelpRow(prop.FlagModeName, prop, $"Applies when --{union.CliLongName} is {c.CliName}."));
+					rows.Add(
+						UnionCasePropHelpRow(
+							prop.FlagModeName,
+							prop,
+							$"{(prop.IsRequired ? "Required" : "Applies")} when --{union.CliLongName} is {c.CliName}."
+						)
+					);
 			return;
 		}
 
 		// Argument mode: one row per distinct prop name, listing every case that declares it.
 		var order = new List<string>();
-		var byName = new Dictionary<string, (UnionCasePropInfo Prop, List<string> Cases)>(StringComparer.OrdinalIgnoreCase);
+		var byName = new Dictionary<string, (UnionCasePropInfo Prop, List<string> Cases, List<string> RequiredBy)>(StringComparer.OrdinalIgnoreCase);
 		foreach (var c in union.UnionCases)
 		{
 			foreach (var prop in c.Properties)
 			{
 				if (!byName.TryGetValue(prop.CliName, out var entry))
 				{
-					entry = (prop, new List<string>());
+					entry = (prop, new List<string>(), new List<string>());
 					byName[prop.CliName] = entry;
 					order.Add(prop.CliName);
 				}
 				entry.Cases.Add(c.CliName);
+				if (prop.IsRequired)
+					entry.RequiredBy.Add(c.CliName);
 			}
 		}
 
 		foreach (var name in order)
 		{
-			var (prop, cases) = byName[name];
-			var caseList = cases.Count == 1 ? cases[0] : string.Join(", ", cases.Take(cases.Count - 1)) + " or " + cases[cases.Count - 1];
-			rows.Add(UnionCasePropHelpRow(prop.CliName, prop, $"Applies when <{union.CliLongName}> is {caseList}."));
+			var (prop, cases, requiredBy) = byName[name];
+			var allRequire = requiredBy.Count == cases.Count;
+			var onlySomeRequire = requiredBy.Count > 0 && !allRequire ? $" Required for {OrList(requiredBy)}." : "";
+			rows.Add(
+				UnionCasePropHelpRow(
+					prop.CliName,
+					prop,
+					$"{(allRequire ? "Required" : "Applies")} when <{union.CliLongName}> is {OrList(cases)}.{onlySomeRequire}"
+				)
+			);
 		}
 	}
+
+	private static string OrList(List<string> names) =>
+		names.Count == 1 ? names[0] : string.Join(", ", names.Take(names.Count - 1)) + " or " + names[names.Count - 1];
 
 	private static bool UnionBoolDefaultsTrue(UnionCasePropInfo prop) => prop.Special == BoolSpecialKind.Bool && prop.DefaultValueLiteral == "true";
 
@@ -95,6 +114,7 @@ public sealed partial class CliParserGenerator
 			ShortOpt: null,
 			Aliases: ImmutableArray<string>.Empty,
 			EnumMemberCliNames: prop.EnumMemberCliNames,
+			Validations: prop.Validations,
 			IsUnionCaseProp: true
 		);
 

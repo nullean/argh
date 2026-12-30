@@ -68,3 +68,26 @@ internal static class UnionShapeHandlers
 		Console.WriteLine(result);
 	}
 }
+
+public record class Folder(string Path, int Depth, Fill Fill, string? Label);
+
+public record class Bucket(string Name, string? Label, string Path = "/");
+
+public union Target(Folder, Bucket);
+
+internal static class UnionTargetHandlers
+{
+	/// <summary>Publish to a target (union case properties without a default).</summary>
+	internal static void PublishFlag(TestGlobalCliOptions g, Target target) => Print(target);
+
+	/// <summary>Publish to a target (argument mode).</summary>
+	internal static void PublishArg(TestGlobalCliOptions g, [Argument] Target target) => Print(target);
+
+	private static void Print(Target target) =>
+		Console.WriteLine(target.Value switch
+		{
+			Folder f => $"folder:path={f.Path}:depth={f.Depth}:fill={f.Fill}:label={f.Label ?? "null"}",
+			Bucket b => $"bucket:name={b.Name}:label={b.Label ?? "null"}:path={b.Path}",
+			_ => "unknown"
+		});
+}

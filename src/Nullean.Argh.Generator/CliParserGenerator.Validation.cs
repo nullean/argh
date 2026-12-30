@@ -252,7 +252,7 @@ public sealed partial class CliParserGenerator
 	{
 		var fsKind = filesystemScalarKind ?? scalarKind;
 		var builder = ImmutableArray.CreateBuilder<ValidationConstraint>();
-		foreach (var attr in attributeHost.GetAttributes())
+		foreach (var attr in AttributesOf(attributeHost))
 		{
 			var fqn = attr.AttributeClass?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ?? "";
 			switch (fqn)

@@ -290,6 +290,15 @@ public sealed partial class CliParserGenerator
 			w.Line($"var __cands = {InlineStringArray(sorted.Select(e => e.Name))};");
 			w.Line($"var __matches = FuzzyMatch.FindClosest(__tok, __cands, {FuzzyMaxDistance});");
 			const string kind = "command or namespace";
+			using (w.If("__tok.Length > 1 && __tok[0] == '-' && __tok != \"--\""))
+			{
+				w.Line("var __option = __tok.Split('=')[0];");
+				w.Line("Console.Error.WriteLine($\"Error: unknown {(__tok[1] == '-' ? \"option\" : \"short option\")} '{__option}'.\");");
+				w.Line("Console.Error.WriteLine();");
+				w.Line(nsUsage);
+				w.Line("return;");
+			}
+
 			using (w.If("__matches.Count == 0"))
 			{
 				w.Line($"Console.Error.WriteLine($\"Error: unknown {kind} '{{__tok}}'.\");");
@@ -519,21 +528,13 @@ public sealed partial class CliParserGenerator
 		if (HasLeadingOptions(app))
 		{
 			var globals = CollectRootPrefetchGlobalMembers(app);
-			EmitOptionsTryParse(w, "TryParseGlobalOptions", globals, DefaultHandlerFlags(app.Root, globals), entryAssemblyName);
+			EmitOptionsTryParse(w, GlobalOptionsParseMethodName, globals, DefaultHandlerFlags(app.Root, globals), entryAssemblyName);
 		}
 
-		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
+		foreach ((_, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
 		{
-			// Use FLATTENED members (including inherited) so flags from parent options types are
-			// also recognised and consumed between the namespace segment and the sub-command.
-			if (node.CommandNamespaceOptionsModel is { FlattenedMembers.Length: > 0 } nsModel)
-				EmitOptionsTryParse(
-					w,
-					CommandNamespaceOptionsParseMethodName(path),
-					nsModel.FlattenedMembers,
-					DefaultHandlerFlags(node, nsModel.FlattenedMembers),
-					entryAssemblyName
-				);
+			if (OptionsParserAt(app, path) is { } parser && parser.MethodName == CommandNamespaceOptionsParseMethodName(path))
+				EmitOptionsTryParse(w, parser.MethodName, parser.Members, parser.DefaultHandlerFlags, entryAssemblyName);
 		}
 
 		EmitTryParseRouteHierarchical(w, app);
@@ -567,6 +568,8 @@ public sealed partial class CliParserGenerator
 
 	private static string CommandNamespacePathKey(ImmutableArray<string> path) => path.IsDefaultOrEmpty ? "Root" : "_" + Naming.PathIdentifier(path);
 
+	private const string GlobalOptionsParseMethodName = "TryParseGlobalOptions";
+
 	private static bool HasOptions(AppEmitModel app) =>
 		app.GlobalOptionsModel is { FlattenedMembers.IsEmpty: false } || EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty).Any(
 			static n => n.node.CommandNamespaceOptionsModel is { FlattenedMembers.IsEmpty: false }
@@ -574,6 +577,36 @@ public sealed partial class CliParserGenerator
 
 	private static string CommandNamespaceOptionsParseMethodName(ImmutableArray<string> path) =>
 		"TryParseCommandNamespaceOptions_" + CommandNamespacePathKey(path);
+
+	/// <summary>The generated method that reads the options in front of a command, and what it reads.</summary>
+	private sealed record OptionsParser(string MethodName, ImmutableArray<ParameterModel> Members, ImmutableArray<ParameterModel> DefaultHandlerFlags);
+
+	/// <summary>
+	/// What reads the options between a namespace and its command, or null when no options are in scope. A namespace without
+	/// options of its own takes those of the enclosing scope, and shares its parser unless a default handler has flags too.
+	/// </summary>
+	private static OptionsParser? OptionsParserAt(AppEmitModel app, ImmutableArray<string> path)
+	{
+		var globals = CollectRootPrefetchGlobalMembers(app);
+		var parser = globals.IsEmpty ? null : new OptionsParser(GlobalOptionsParseMethodName, globals, DefaultHandlerFlags(app.Root, globals));
+		var node = app.Root;
+		for (var depth = 1; depth <= path.Length; depth++)
+		{
+			node = node.Children.First(c => c.Segment == path[depth - 1]).Node;
+			var own = node.CommandNamespaceOptionsModel is { FlattenedMembers: { IsEmpty: false } flattened }
+				? flattened.AsImmutableArray()
+				: ImmutableArray<ParameterModel>.Empty;
+			if (own.IsEmpty && parser is null)
+				continue;
+
+			var members = own.IsEmpty ? parser!.Members : own;
+			var handlerFlags = DefaultHandlerFlags(node, members);
+			if (!own.IsEmpty || !handlerFlags.IsEmpty || !parser!.DefaultHandlerFlags.IsEmpty)
+				parser = new OptionsParser(CommandNamespaceOptionsParseMethodName(path.Take(depth).ToImmutableArray()), members, handlerFlags);
+		}
+
+		return parser;
+	}
 
 	/// <summary><c>return await Run(TailFrom(args, idx[0]), ct)…;</c>: hands the rest of the arguments to a command runner.</summary>
 	private static string ReturnRunTail(string runMethodName) => $"return await {runMethodName}(TailFrom(args, idx[0]), ct).ConfigureAwait(false);";
@@ -590,7 +623,7 @@ public sealed partial class CliParserGenerator
 			if (HasOptions(app))
 				w.Line("s_givenOptions = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
 			if (HasLeadingOptions(app))
-				w.Line("if (!TryParseGlobalOptions(args, idx)) return 2;");
+				w.Line($"if (!{GlobalOptionsParseMethodName}(args, idx, \"\")) return 2;");
 
 			if (app.Aliases.Count > 0)
 				w.Line("if (idx[0] < args.Length) args = ApplyAliases(args, idx[0], false);");
@@ -814,11 +847,8 @@ public sealed partial class CliParserGenerator
 		var printHelp = isRoot ? "PrintRootHelp();" : $"PrintHelp_CommandNamespace_{CommandNamespacePathKey(path)}();";
 		using (w.Block($"private static async Task<int> {methodName}(string[] args, int[] idx, CancellationToken ct)"))
 		{
-			// Call namespace options parse for any namespace that has a registered options type (even if it only
-			// inherits flags from a parent type) so that flags between the namespace segment and the sub-command
-			// are consumed correctly.
-			if (!isRoot && node.CommandNamespaceOptionsModel is { FlattenedMembers.Length: > 0 })
-				w.Line($"if (!{CommandNamespaceOptionsParseMethodName(path)}(args, idx)) return 2;");
+			if (!isRoot && OptionsParserAt(app, path) is { } optionsParser)
+				w.Line($"if (!{optionsParser.MethodName}(args, idx, {Quote(string.Join(" ", path) + " ")})) return 2;");
 
 			using (w.If("idx[0] >= args.Length"))
 			{

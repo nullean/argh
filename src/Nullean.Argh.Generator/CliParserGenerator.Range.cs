@@ -118,7 +118,7 @@ public sealed partial class CliParserGenerator
 	{
 		if (acc is null)
 			return;
-		foreach (var attr in host.GetAttributes())
+		foreach (var attr in AttributesOf(host))
 		{
 			if (attr.AttributeClass?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) != RangeAttributeFq)
 				continue;

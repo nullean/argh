@@ -173,6 +173,10 @@ public class RootAndNamespaceHelpTests
 			                                                properties of enum, float,
 			                                                decimal and default-true bool
 			                                                types).
+			  union-target                                  Publish to a target (union case
+			                                                properties without a default).
+			  union-target-arg                              Publish to a target (argument
+			                                                mode).
 			  uri-cmd
 			  validate-allowed                              Validate allowed values on
 			                                                --env.

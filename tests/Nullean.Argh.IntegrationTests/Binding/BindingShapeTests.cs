@@ -158,7 +158,7 @@ public class BindingShapeTests
 	public void Guid_positional_binds_and_rejects_garbage()
 	{
 		Stdout("bind", "guid-arg", GuidText).Should().Be($"guid-arg:{GuidText}");
-		Failure("bind", "guid-arg", "nope").Should().Contain("Error: invalid Guid for --id: 'nope'.");
+		Failure("bind", "guid-arg", "nope").Should().Contain("Error: invalid Guid for <id>: 'nope'.");
 	}
 
 	[Test]
@@ -182,7 +182,7 @@ public class BindingShapeTests
 		Stdout("bind", "guid-variadic", GuidText, GuidText).Should().Be("guid-variadic:2");
 		var result = CliHostRunner.Run("bind", "guid-variadic", GuidText, "x");
 		result.ExitCode.Should().Be(2);
-		ConsoleOutput.Normalize(CliHostRunner.StderrText(result)).Should().Contain("Error: invalid Guid for --ids: 'x'.");
+		ConsoleOutput.Normalize(CliHostRunner.StderrText(result)).Should().Contain("Error: invalid Guid for <ids>: 'x'.");
 	}
 
 	// ── char ─────────────────────────────────────────────────────────────

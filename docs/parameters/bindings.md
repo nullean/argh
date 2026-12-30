@@ -66,7 +66,7 @@ The element type can be any scalar in the table, including `FileInfo`, `Director
 A collection flag is repeated by default (`--tag a --tag b`). `[CollectionSyntax(Separator = ",")]` splits one value instead (`--tag a,b`). A variadic `[Argument] T[]` may be empty; bound it with `[MinLength]` and `[MaxLength]`, which count items.
 
 :::{note}
-`[Env]` is read for scalar flags only. On a collection it is ignored.
+`[Env]` on a collection holds one value, or several when `[CollectionSyntax(Separator = …)]` is set. It works on a positional too.
 :::
 
 ## Positionals and surplus arguments
@@ -117,6 +117,5 @@ For a validator that spans several options, register one with `ArghValidation.Re
 ## Not supported
 
 - `IFileInfo`, `IDirectoryInfo` and other `System.IO.Abstractions` types.
-- `--` as an end-of-options marker: every token that starts with `--` is parsed as a flag.
 - Combined short flags such as `-abc`.
 - Shell completion of open-ended values. Enums, `[AllowedValues]` and union cases [do complete](../features/completions.md).

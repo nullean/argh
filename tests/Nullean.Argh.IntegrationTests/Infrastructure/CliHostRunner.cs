@@ -52,6 +52,14 @@ internal static class CliHostRunner
 			cliArgs
 		);
 
+	/// <summary>Runs <see cref="CliHostPaths.ParsingHostDllFileName"/>.</summary>
+	internal static ProcessCaptureResult RunParsingHost(IReadOnlyDictionary<string, string>? environment, params string[] cliArgs) =>
+		RunHost(
+			CliHostPaths.ParsingHostDllFileName,
+			new Dictionary<string, string>(environment ?? new Dictionary<string, string>()) { ["NO_COLOR"] = "1" },
+			cliArgs
+		);
+
 	/// <summary>Runs a host next to the tests, or at a full path. A <c>.exe</c> (a .NET Framework host) runs directly.</summary>
 	internal static ProcessCaptureResult RunHost(string dllFileName, IReadOnlyDictionary<string, string>? environment, string[] cliArgs)
 	{
