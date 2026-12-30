@@ -516,17 +516,10 @@ public sealed partial class CliParserGenerator
 			w.Line($"Console.Out.WriteLine({Quote(entryAssemblyVersion)});");
 		w.Line();
 
-		var globalPrefetchMembers = CollectRootPrefetchGlobalMembers(app);
-		var deferRootPrefetch = CollectDeferredRootAliasPrefetchFlags(app);
-		if (globalPrefetchMembers.Length > 0 || deferRootPrefetch.Length > 0)
+		if (HasLeadingOptions(app))
 		{
-			EmitOptionsTryParse(
-				w,
-				"TryParseGlobalOptions",
-				globalPrefetchMembers,
-				entryAssemblyName: entryAssemblyName,
-				deferLeadingRootAliasFlags: deferRootPrefetch
-			);
+			var globals = CollectRootPrefetchGlobalMembers(app);
+			EmitOptionsTryParse(w, "TryParseGlobalOptions", globals, DefaultHandlerFlags(app.Root, globals), entryAssemblyName);
 		}
 
 		foreach ((var node, var path) in EnumerateCommandNamespaceNodesWithPath(app.Root, ImmutableArray<string>.Empty))
@@ -534,7 +527,13 @@ public sealed partial class CliParserGenerator
 			// Use FLATTENED members (including inherited) so flags from parent options types are
 			// also recognised and consumed between the namespace segment and the sub-command.
 			if (node.CommandNamespaceOptionsModel is { FlattenedMembers.Length: > 0 } nsModel)
-				EmitOptionsTryParse(w, CommandNamespaceOptionsParseMethodName(path), nsModel.FlattenedMembers, entryAssemblyName);
+				EmitOptionsTryParse(
+					w,
+					CommandNamespaceOptionsParseMethodName(path),
+					nsModel.FlattenedMembers,
+					DefaultHandlerFlags(node, nsModel.FlattenedMembers),
+					entryAssemblyName
+				);
 		}
 
 		EmitTryParseRouteHierarchical(w, app);
@@ -581,7 +580,6 @@ public sealed partial class CliParserGenerator
 
 	private static void EmitRunCoreHierarchical(CodeWriter w, AppEmitModel app, string entryAssemblyName)
 	{
-		var hasLeadingOptionPrefetch = CollectRootPrefetchGlobalMembers(app).Length > 0 || CollectDeferredRootAliasPrefetchFlags(app).Length > 0;
 		using (w.Block("private static async Task<int> RunCoreAsync(string[] args, CancellationToken ct)"))
 		{
 			EmitRootCompletionScriptBlock(w, entryAssemblyName);
@@ -591,7 +589,7 @@ public sealed partial class CliParserGenerator
 			w.Line("var idx = new int[1];");
 			if (HasOptions(app))
 				w.Line("s_givenOptions = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
-			if (hasLeadingOptionPrefetch)
+			if (HasLeadingOptions(app))
 				w.Line("if (!TryParseGlobalOptions(args, idx)) return 2;");
 
 			if (app.Aliases.Count > 0)

@@ -88,12 +88,10 @@ public sealed partial class CliParserGenerator
 		CodeWriter w,
 		string methodName,
 		ImmutableArray<ParameterModel> members,
-		string? entryAssemblyName = null,
-		ImmutableArray<ParameterModel>? deferLeadingRootAliasFlags = null
+		ImmutableArray<ParameterModel> defaultHandlerFlags,
+		string entryAssemblyName
 	)
 	{
-		var defer = deferLeadingRootAliasFlags ?? ImmutableArray<ParameterModel>.Empty;
-
 		var syn = SyntheticOptionsCommand(members, methodName);
 		var flagMembers = members.Where(static p => p.Kind == ParameterKind.Flag).ToList();
 		var widthCandidates = new List<int> { "-h, --help".Length };
@@ -105,14 +103,14 @@ public sealed partial class CliParserGenerator
 
 		var flagHelpMethodName = methodName + "_FlagHelp_ToStdErr";
 		var explainsUnknownFlag = flagMembers.Count > 0 || members.Any(static p => p.Kind == ParameterKind.EnvironmentOnly);
-		var runHint = !string.IsNullOrEmpty(entryAssemblyName) ? ErrorLine($"Run '{Escape(entryAssemblyName!)} --help' for usage.") : null;
+		var runHint = ErrorLine($"Run '{Escape(entryAssemblyName)} --help' for usage.");
 
-		// An unknown long flag stops here when the root alias command takes it; otherwise it's an error.
+		// An unknown long flag ends the options when the default handler takes it; otherwise it's an error.
 		void RejectUnknownFlag()
 		{
 			using (w.If("!IsAllowedFlag(flagName)"))
 			{
-				w.If("ShouldDeferLeadingRootAliasCanon(flagName)", "break;");
+				w.If("IsDefaultHandlerFlag(flagName)", "break;");
 				if (explainsUnknownFlag)
 					w.Return("FailUnknownLongOption(flagName)");
 				else
@@ -130,7 +128,7 @@ public sealed partial class CliParserGenerator
 			EmitCanonFlagNameMethod(w, syn);
 			EmitShortFlagMethods(w, syn, multiFlagsAvailable: false);
 			EmitAllowedFlagPredicate(w, members);
-			EmitDeferLeadingRootAliasHelpers(w, defer, members);
+			EmitDefaultHandlerFlagPredicates(w, defaultHandlerFlags, members);
 
 			if (explainsUnknownFlag)
 			{
@@ -177,11 +175,8 @@ public sealed partial class CliParserGenerator
 								{
 									w.Line("Console.Error.WriteLine();");
 									w.Line($"{flagHelpMethodName}(flagName);");
-									if (runHint is not null)
-									{
-										w.Line("Console.Error.WriteLine();");
-										w.Line(runHint);
-									}
+									w.Line("Console.Error.WriteLine();");
+									w.Line(runHint);
 								}
 
 								w.Return("false");
@@ -197,8 +192,8 @@ public sealed partial class CliParserGenerator
 
 				using (w.If("a.Length >= 2 && a[0] == '-' && a[1] != '-'"))
 				{
-					// Decide before TryApplyShortFlag, which reports an unknown short option itself: a root-alias flag is not unknown.
-					w.Line("if (ShouldDeferLeadingShortFlag(a[1])) break;");
+					// Decide before TryApplyShortFlag, which reports an unknown short option itself: a default handler's flag is not unknown.
+					w.Line("if (IsDefaultHandlerShortFlag(a[1])) break;");
 					w.Line("var eqs = a.IndexOf('=');");
 					using (w.If("eqs >= 0"))
 					{

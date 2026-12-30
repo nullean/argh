@@ -170,6 +170,57 @@ public class OptionsScopeTests
 			args
 		)).Should().Be(expected);
 
+	private const string Defaults =
+		"""
+		public class Globals { public bool Verbose { get; set; } }
+		public class Storage : Globals { public string Zone { get; set; } = "none"; }
+		public struct Format { public object? Value { get; } public Format(Json value) => Value = value; public Format(Csv value) => Value = value; }
+		public record Json(int Indent = 2);
+		public record Csv(string Separator = ",");
+
+		public static class Handlers
+		{
+			public static string Result = "";
+			/// <param name="output">-o, --out, Output</param>
+			public static void Root(Globals g, [Argument] string path = ".", string? output = null, bool? dry = null) => Result = $"{path} {output} {dry} {g.Verbose}";
+			/// <param name="output">-o, --out, Output</param>
+			public static void List(Storage s, [Argument] string path = ".", string? output = null) => Result = $"{path} {output} {s.Zone} {s.Verbose}";
+			public static void Convert(Globals g, Format format) => Result = $"{format.Value} {g.Verbose}";
+			public static void Build(Globals g) => Result = "build";
+		}
+		""";
+
+	[Test]
+	[Arguments("--out o src", "src o  False")]
+	[Arguments("--out=o", ". o  False")]
+	[Arguments("-o o src", "src o  False")]
+	[Arguments("--no-dry src", "src  False False")]
+	[Arguments("--verbose --out o src", "src o  True")]
+	[Arguments("--out o --verbose src", "src o  True")]
+	[Arguments("--verbose build", "build")]
+	[Arguments("--bogus src", null)]
+	[Arguments("storage --out o src", "src o none False")]
+	[Arguments("--verbose storage --zone z -o o src", "src o z True")]
+	[Arguments("storage --out o --zone z", ". o z False")]
+	[Arguments("storage --bogus", null)]
+	public async Task A_default_command_takes_its_flags_in_front_of_its_arguments(string args, string? expected) =>
+		(await RunAsync(
+			Defaults,
+			"""
+			app.UseGlobalOptions<Globals>();
+			app.MapRoot(Handlers.Root);
+			app.Map("build", Handlers.Build);
+			app.MapNamespace("storage", "s", g => { g.UseNamespaceOptions<Storage>(); g.MapRoot(Handlers.List); });
+			""",
+			args
+		)).Should().Be(expected);
+
+	[Test]
+	[Arguments("--format json --json-indent 4", "Json { Indent = 4 } False")]
+	[Arguments("--csv-separator ; --format csv --verbose", "Csv { Separator = ; } True")]
+	public async Task A_default_command_takes_the_flags_of_a_union(string args, string expected) =>
+		(await RunAsync(Defaults, "app.UseGlobalOptions<Globals>(); app.MapRoot(Handlers.Convert);", args)).Should().Be(expected);
+
 	/// <summary>The handler's <c>Result</c>, or null when the command line was rejected.</summary>
 	private static async Task<string?> RunAsync(string types, string registration, string args)
 	{

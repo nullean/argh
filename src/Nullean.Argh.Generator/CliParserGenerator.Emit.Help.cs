@@ -236,13 +236,12 @@ public sealed partial class CliParserGenerator
 
 	private static void EmitTryParseRouteHierarchical(CodeWriter w, AppEmitModel app)
 	{
-		var hasLeadingOptionPrefetch = CollectRootPrefetchGlobalMembers(app).Length > 0 || CollectDeferredRootAliasPrefetchFlags(app).Length > 0;
 		using (w.Block("public static bool TryParseRoute(string[] args, out RouteMatch match)"))
 		{
 			w.Line("match = default;");
 			w.Line("if (CompletionProtocol.IsArghMetaCompletionInvocation(args)) return false;");
 			w.Line("var idx = new int[1];");
-			if (hasLeadingOptionPrefetch)
+			if (HasLeadingOptions(app))
 				w.Line("if (!TryParseGlobalOptions(args, idx)) return false;");
 			w.Line("if (args.Length == 0) return false;");
 			w.Line("if (idx[0] < args.Length && (args[idx[0]] == \"--help\" || args[idx[0]] == \"-h\")) return false;");
@@ -317,66 +316,29 @@ public sealed partial class CliParserGenerator
 		app.GlobalOptionsModel?.FlattenedMembers ?? ImmutableArray<ParameterModel>.Empty;
 
 	/// <summary>
-	/// Union of prefetch parse sets (flattened globals + flattened root-alias-command flags).
-	/// Used to decide which leading flags can be peeled in <see cref="TryParseGlobalOptions"/> vs deferred to dispatch.
+	/// The flags of a scope's default handler that aren't options of the scope. The scope's options parser stops at one of
+	/// them, and dispatch then runs the handler, which binds it.
 	/// </summary>
-	private static ImmutableArray<ParameterModel> MergeRootPrefetchPredicateMembers(AppEmitModel app)
+	private static ImmutableArray<ParameterModel> DefaultHandlerFlags(RegistryNode node, ImmutableArray<ParameterModel> options)
 	{
-		var globalFlattened = app.GlobalOptionsModel?.FlattenedMembers ?? ImmutableArray<ParameterModel>.Empty;
-		if (app.Root.RootAlias is not { } aliasCmd || aliasCmd.Parameters.IsDefaultOrEmpty)
-			return globalFlattened;
-
-		var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		foreach (var m in globalFlattened)
-			if (ParticipatesInOptionPrefetch(m.Kind))
-				seen.Add(m.CliLongName);
-
-		var trailing = ImmutableArray.CreateBuilder<ParameterModel>();
-		foreach (var p in aliasCmd.Parameters)
-		{
-			if (!ParticipatesInOptionPrefetch(p.Kind))
-				continue;
-
-			if (!seen.Add(p.CliLongName))
-				continue;
-
-			trailing.Add(p);
-		}
-
-		if (trailing.Count == 0)
-			return globalFlattened;
-
-		var merged = ImmutableArray.CreateBuilder<ParameterModel>(globalFlattened.Length + trailing.Count);
-		merged.AddRange(globalFlattened);
-		merged.AddRange(trailing);
-
-		return merged.ToImmutable();
-	}
-
-	/// <summary>
-	/// Root-alias-command flags minus anything already declared on <see cref="AppEmitModel.GlobalOptionsModel"/>.
-	/// When these appear as leading <c>-</c>-prefixed tokens, <see cref="TryParseGlobalOptions"/> must defer them
-	/// (break without consuming idx) so <c>DispatchRoot</c> can route them to <see cref="RegistryNode.RootAlias"/>.
-	/// </summary>
-	private static ImmutableArray<ParameterModel> CollectDeferredRootAliasPrefetchFlags(AppEmitModel app)
-	{
-		var merged = MergeRootPrefetchPredicateMembers(app);
-		var globals = CollectRootPrefetchGlobalMembers(app);
-		if (app.Root.RootAlias is null || merged.Length <= globals.Length)
+		if ((node.RootCommand ?? node.RootAlias) is not { } handler)
 			return ImmutableArray<ParameterModel>.Empty;
 
-		var defer = ImmutableArray.CreateBuilder<ParameterModel>();
-		for (var i = globals.Length; i < merged.Length; i++)
-		{
-			var p = merged[i];
-			if (ParticipatesInOptionPrefetch(p.Kind))
-				defer.Add(p);
-		}
-
-		return defer.Count == 0 ? ImmutableArray<ParameterModel>.Empty : defer.ToImmutable();
+		var names = new HashSet<string>(
+			options.Where(static p => ParticipatesInOptionPrefetch(p.Kind)).Select(static p => p.CliLongName),
+			StringComparer.OrdinalIgnoreCase
+		);
+		return handler.Parameters.Where(p => ParticipatesInOptionPrefetch(p.Kind) && names.Add(p.CliLongName)).ToImmutableArray();
 	}
 
-	/// <summary>Environment-only options count, so that the root alias command itself reports their flag.</summary>
+	/// <summary>Whether the app reads options before the first command or namespace.</summary>
+	private static bool HasLeadingOptions(AppEmitModel app)
+	{
+		var globals = CollectRootPrefetchGlobalMembers(app);
+		return globals.Length > 0 || (app.Root.RootAlias is not null && DefaultHandlerFlags(app.Root, globals).Length > 0);
+	}
+
+	/// <summary>Environment-only options count, so that the default handler itself reports their flag.</summary>
 	private static bool ParticipatesInOptionPrefetch(ParameterKind kind) => IsEmittedFlagLike(kind) || kind == ParameterKind.EnvironmentOnly;
 
 	private static CommandModel SyntheticOptionsCommand(ImmutableArray<ParameterModel> members, string runMethodName) =>
@@ -462,39 +424,34 @@ public sealed partial class CliParserGenerator
 		EmitSwitchPredicate(w, "bool IsAllowedFlag(string name)", "name", allowed.OrderBy(static x => x, StringComparer.OrdinalIgnoreCase).Select(Quote));
 	}
 
-	/// <param name="parsedHere">The members the prefetch itself parses (the globals): a short letter one of them owns is never
-	/// deferred, so a global keeps the letter when the root alias declares it too.</param>
-	private static void EmitDeferLeadingRootAliasHelpers(CodeWriter w, ImmutableArray<ParameterModel> defer, ImmutableArray<ParameterModel> parsedHere)
+	/// <summary>Local functions that recognise a flag to leave for the default handler. A short letter in <paramref name="options"/> belongs to the scope.</summary>
+	private static void EmitDefaultHandlerFlagPredicates(CodeWriter w, ImmutableArray<ParameterModel> handlerFlags, ImmutableArray<ParameterModel> options)
 	{
-		const string canonSignature = "bool ShouldDeferLeadingRootAliasCanon(string name)";
-		const string shortSignature = "bool ShouldDeferLeadingShortFlag(char c)";
-		if (defer.IsDefaultOrEmpty)
+		var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		var letters = new SortedSet<char>();
+		foreach (var p in handlerFlags)
 		{
-			w.Line(canonSignature + " => false;");
-			w.Line(shortSignature + " => false;");
-			return;
+			AddFlagNames(names, p);
+			if (p.ShortOpt is char letter)
+				letters.Add(letter);
+			if (p.ScalarKind != CliScalarKind.Union || p.UnionCases.IsDefaultOrEmpty)
+				continue;
+			foreach (var property in p.UnionCases.SelectMany(static c => c.Properties))
+			{
+				names.Add(UnionCasePropFlagName(p, property));
+				if (UnionBoolDefaultsTrue(property))
+					names.Add("no-" + UnionCasePropFlagName(p, property));
+			}
 		}
 
-		var canonNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		var shortChars = new HashSet<char>();
-		foreach (var p in defer)
-		{
-			AddFlagNames(canonNames, p);
-			if (p.ShortOpt is char ch)
-				shortChars.Add(ch);
-		}
+		letters.ExceptWith(options.Where(static p => IsEmittedFlagLike(p.Kind) && p.ShortOpt is not null).Select(static p => p.ShortOpt!.Value));
 
-		foreach (var p in parsedHere)
-		{
-			if (IsEmittedFlagLike(p.Kind) && p.ShortOpt is char owned)
-				shortChars.Remove(owned);
-		}
-
-		EmitSwitchPredicate(w, canonSignature, "name", canonNames.OrderBy(static x => x, StringComparer.OrdinalIgnoreCase).Select(Quote));
-		if (shortChars.Count == 0)
+		EmitNamePredicate(w, "bool IsDefaultHandlerFlag(string name)", names);
+		const string shortSignature = "bool IsDefaultHandlerShortFlag(char c)";
+		if (letters.Count == 0)
 			w.Line(shortSignature + " => false;");
 		else
-			EmitSwitchPredicate(w, shortSignature, "c", shortChars.OrderBy(static x => x).Select(static ch => $"'{ch}'"));
+			EmitSwitchPredicate(w, shortSignature, "c", letters.Select(static c => $"'{c}'"));
 	}
 
 	private static bool HelpUsesEnumChoiceContinuationLayout(ParameterModel p) =>

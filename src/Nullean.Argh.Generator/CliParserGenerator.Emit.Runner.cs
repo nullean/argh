@@ -56,8 +56,8 @@ public sealed partial class CliParserGenerator
 		string? parseFailureRunHint = null;
 		if (!emitDtoTryParse && entryAssemblyName is not null && !string.IsNullOrEmpty(cmd.CommandName))
 		{
-			var routeForHint = cmd.RoutePrefix.IsDefaultOrEmpty ? "" : string.Join(" ", cmd.RoutePrefix) + " ";
-			parseFailureRunHint = $"Run '{Escape(entryAssemblyName)} {Escape(routeForHint)}{Escape(cmd.CommandName)} --help' for usage.";
+			var route = cmd.IsRootDefault ? cmd.RoutePrefix.AsEnumerable() : cmd.RoutePrefix.Append(cmd.CommandName);
+			parseFailureRunHint = $"Run '{Escape(string.Join(" ", route.Prepend(entryAssemblyName)))} --help' for usage.";
 		}
 
 		var failure = new ParseFailure(failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
