@@ -72,7 +72,7 @@ public sealed partial class CliParserGenerator
 
 			namespace Nullean.Argh
 			{
-				/// <summary>Source-generated CLI entry point from <c>ArghApp</c> registrations. At the root, <c>__completion bash|zsh|fish</c> prints a shell script from <see cref="global::Nullean.Argh.Help.CompletionScriptTemplates"/>.</summary>
+				/// <summary>Source-generated CLI entry point from <c>ArghApp</c> registrations. At the root, <c>__completion bash|zsh|fish|powershell</c> prints a shell script from <see cref="global::Nullean.Argh.Help.CompletionScriptTemplates"/>.</summary>
 				public static class ArghGenerated
 				{
 					public static Task<int> RunAsync(string[] args) =>
@@ -101,7 +101,7 @@ public sealed partial class CliParserGenerator
 						{
 							if (!CompletionProtocol.TryParseCompletionScriptInvocation(args, out var __scriptShell))
 							{
-								System.Console.Error.WriteLine("Error: expected '__completion bash|zsh|fish'");
+								System.Console.Error.WriteLine("Error: expected '__completion bash|zsh|fish|powershell'");
 								return 2;
 							}
 							var appName = "__ARGH_EMBED_ASM_NAME__";
@@ -116,6 +116,9 @@ public sealed partial class CliParserGenerator
 								case CompletionShell.Fish:
 									System.Console.Out.Write(CompletionScriptTemplates.GetFish().Replace("{0}", appName));
 									return 0;
+								case CompletionShell.PowerShell:
+									System.Console.Out.Write(CompletionScriptTemplates.GetPowerShell().Replace("{0}", appName));
+									return 0;
 								default:
 									return 2;
 							}
@@ -125,7 +128,7 @@ public sealed partial class CliParserGenerator
 						{
 							if (!CompletionProtocol.TryParseCompleteInvocation(args, out _, out var __words))
 							{
-								System.Console.Error.WriteLine("Error: expected '__complete <bash|zsh|fish> -- [words...]'");
+								System.Console.Error.WriteLine("Error: expected '__complete <bash|zsh|fish|powershell> -- [words...]'");
 								return 2;
 							}
 							Complete(default, __words);
@@ -227,14 +230,14 @@ public sealed partial class CliParserGenerator
 		{
 			using (w.If("!CompletionProtocol.TryParseCompletionScriptInvocation(args, out var __scriptShell)"))
 			{
-				w.Line("Console.Error.WriteLine(\"Error: expected '__completion bash|zsh|fish'\");");
+				w.Line("Console.Error.WriteLine(\"Error: expected '__completion bash|zsh|fish|powershell'\");");
 				w.Return("2");
 			}
 
 			w.Line($"var __entry = {Quote(entryAssemblyName)};");
 			using (w.Switch("__scriptShell"))
 			{
-				foreach (var shell in new[] { "Bash", "Zsh", "Fish" })
+				foreach (var shell in new[] { "Bash", "Zsh", "Fish", "PowerShell" })
 				{
 					using (w.Case("CompletionShell." + shell))
 					{
@@ -428,7 +431,7 @@ public sealed partial class CliParserGenerator
 		using (w.Block("namespace Nullean.Argh"))
 		{
 			w.Line(
-				"/// <summary>Source-generated CLI entry point from <c>ArghApp</c> registrations. At the root, <c>__completion bash|zsh|fish</c> prints a shell script from <see cref=\"global::Nullean.Argh.Help.CompletionScriptTemplates\"/>; each <c>{0}</c> in the template is replaced with the entry assembly name (same effect as <c>string.Format</c>, but substitution uses <c>Replace</c> so shell scripts can contain literal braces).</summary>"
+				"/// <summary>Source-generated CLI entry point from <c>ArghApp</c> registrations. At the root, <c>__completion bash|zsh|fish|powershell</c> prints a shell script from <see cref=\"global::Nullean.Argh.Help.CompletionScriptTemplates\"/>; each <c>{0}</c> in the template is replaced with the entry assembly name (same effect as <c>string.Format</c>, but substitution uses <c>Replace</c> so shell scripts can contain literal braces).</summary>"
 			);
 			using (w.Block("public static class " + arghGeneratedRootTypeName))
 				EmitArghGeneratedMembers(w, app, dtoTargets, entryAssemblyName, entryAssemblyVersion, entrySchemaVersion);

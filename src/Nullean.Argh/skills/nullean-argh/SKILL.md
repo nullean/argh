@@ -137,7 +137,7 @@ public static Task Delete([ConfirmationSkip] bool yes = false) { … }
 - `UseMiddleware` takes a type (`UseMiddleware<T>()`); an inline delegate is not emitted (`AGH0006`).
 - Exit code `2` means a parse error (unknown command, missing or invalid value). Argh prints the error, the flag's
   help line and a "did you mean" suggestion itself, so do not catch it.
-- `myapp __schema` prints a JSON description of the whole CLI; `myapp __completion bash|zsh|fish` prints a completion
-  script.
+- `myapp __schema` prints a JSON description of the whole CLI; `myapp __completion bash|zsh|fish|powershell` prints a
+  completion script.
 
 Docs: https://argh.nullean.net

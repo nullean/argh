@@ -15,10 +15,13 @@ public enum CompletionShell
 
 	/// <summary>Friendly interactive shell (<c>fish</c>).</summary>
 	Fish = 2,
+
+	/// <summary>PowerShell (<c>pwsh</c> 7+ or Windows PowerShell 5.1); accepted as <c>powershell</c> or <c>pwsh</c>.</summary>
+	PowerShell = 3,
 }
 
 /// <summary>
-/// Shell completion script templates. Each template is a single string containing <c>{0}</c> placeholders for the application executable name. Prefer <c>template.Replace("{0}", appName)</c> (or escape literal braces as <c>{{</c>/<c>}}</c> if you use <see cref="string.Format(string, object?)"/>), because shell syntax includes braces that would confuse <c>string.Format</c>. The app prints these when invoked as <c>__completion bash|zsh|fish</c>; installed scripts call <c>__complete</c> for tab candidates (see <see cref="CompletionProtocol"/>).
+/// Shell completion script templates. Each template is a single string containing <c>{0}</c> placeholders for the application executable name. Prefer <c>template.Replace("{0}", appName)</c> (or escape literal braces as <c>{{</c>/<c>}}</c> if you use <see cref="string.Format(string, object?)"/>), because shell syntax includes braces that would confuse <c>string.Format</c>. The app prints these when invoked as <c>__completion bash|zsh|fish|powershell</c>; installed scripts call <c>__complete</c> for tab candidates (see <see cref="CompletionProtocol"/>).
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class CompletionScriptTemplates
@@ -79,4 +82,48 @@ public static class CompletionScriptTemplates
 		"# Generated completion — replace {0} with your executable name.\n" +
 			"# Passes the tokens before the cursor, without the program name, then the token being completed, as cobra does.\n" + "# Requires fish 3.4+.\n" +
 			"complete -c {0} -f -a \"({0} __complete fish -- (commandline -opc)[2..-1] (commandline -ct))\"\n";
+
+	/// <summary>
+	/// PowerShell completion script template. Replace <c>{0}</c> with the program name. The template assumes <c>{0} __complete powershell ...</c>.
+	/// </summary>
+	/// <returns>A format string with <c>{0}</c> for the executable name.</returns>
+	public static string GetPowerShell() =>
+		// ASCII only: Windows PowerShell 5.1 writes profiles in the ANSI code page. The replace covers a CRLF checkout.
+		"""
+		# Generated completion - replace {0} with your executable name.
+		# Works in PowerShell 7+ and Windows PowerShell 5.1. Also matches {0}.exe and paths such as .\bin\{0}.exe.
+		Register-ArgumentCompleter -Native -CommandName '{0}' -ScriptBlock {
+		  param($wordToComplete, $commandAst, $cursorPosition)
+		  # As cobra and clap do, evaluate the line up to the cursor as PowerShell, so variables, $(...) and
+		  # quoting reach the app exactly as they would when the command runs. The executable runs as typed.
+		  $line = $commandAst.Extent.Text
+		  $end = $cursorPosition - $commandAst.Extent.StartOffset
+		  if ($line.Length -gt $end) { $line = $line.Substring(0, $end) }
+		  $exe = $commandAst.CommandElements[0].Extent
+		  $request = "& $($exe.Text) __complete powershell '--' " + $line.Substring($exe.EndOffset - $commandAst.Extent.StartOffset)
+		  if ($wordToComplete -eq '') {
+		    # The cursor follows a space, so complete a new, empty word. Legacy native argument passing (5.1,
+		    # 7.2 and earlier) drops '', so pass '""' instead, which arrives as an empty word, as cobra does.
+		    $legacy = -not (Test-Path variable:PSNativeCommandArgumentPassing) -or $PSNativeCommandArgumentPassing -eq 'Legacy'
+		    $request += ' ' + $(if ($legacy) { "'" + '""' + "'" } else { "''" })
+		  }
+		  # MenuComplete and Complete leave the cursor on the completed word, so add the space the user would type next.
+		  $space = ''
+		  if (Get-Module PSReadLine) {
+		    $tab = (Get-PSReadLineKeyHandler -Bound -ErrorAction Ignore | Where-Object { $_.Key -eq 'Tab' } | Select-Object -First 1).Function
+		    if ($tab -eq 'MenuComplete' -or $tab -eq 'Complete') { $space = ' ' }
+		  }
+		  # An unfinished line (an open quote or $( ) doesn't parse yet, so it gets no completions.
+		  try { $out = @(Invoke-Expression ($request + ' 2>$null')) } catch { return }
+		  $out | ForEach-Object {
+		    $text = if ($_ -match '[\s''"`$@#;,(){}|&<>]') { "'" + ($_ -replace "'", "''") + "'" } else { $_ }
+		    $type = if ($_.StartsWith('-')) { 'ParameterName' } else { 'ParameterValue' }
+		    [System.Management.Automation.CompletionResult]::new($text + $space, $_, $type, $_)
+		  }
+		}
+
+		""".Replace(
+			"\r\n",
+			"\n"
+		);
 }

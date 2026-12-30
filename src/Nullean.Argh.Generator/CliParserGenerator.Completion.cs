@@ -11,7 +11,7 @@ public sealed partial class CliParserGenerator
 		{
 			using (w.If("!CompletionProtocol.TryParseCompleteInvocation(args, out var __shell, out var __words)"))
 			{
-				w.Line("Console.Error.WriteLine(\"Error: expected '__complete <bash|zsh|fish> -- [words...]'\");");
+				w.Line("Console.Error.WriteLine(\"Error: expected '__complete <bash|zsh|fish|powershell> -- [words...]'\");");
 				w.Return("2");
 			}
 
