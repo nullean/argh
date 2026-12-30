@@ -29,7 +29,7 @@ public class HelpContentTests
 			Options:
 			  --name <string>      [required] The name to greet.
 
-			Notes:  See DocLambdaEcho; set name.
+			Notes:  See {CliHostPaths.CliHostAssemblyName} doc-lambda --line <string>; set --name.
 
 			Examples:
 			  hello --name world

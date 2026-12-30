@@ -73,9 +73,9 @@ public sealed partial class CliParserGenerator
 		w.Return(result);
 	}
 
-	/// <summary>The fuzzy-match candidates for an unknown long option: each flag's long name once.</summary>
+	/// <summary>The fuzzy-match candidates for an unknown long option: each visible flag's long name once.</summary>
 	private static string FlagFuzzyCandidates(IEnumerable<ParameterModel> flags) =>
-		$"var __flagFuzzyCands = {InlineStringArray(flags.Select(static p => p.CliLongName).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(static x => x, StringComparer.OrdinalIgnoreCase))};";
+		$"var __flagFuzzyCands = {InlineStringArray(flags.Where(static p => !p.IsHidden).Select(static p => p.CliLongName).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(static x => x, StringComparer.OrdinalIgnoreCase))};";
 
 	private const string NewFlags = "new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)";
 	private const string NewMultiFlags = "new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)";
@@ -133,12 +133,8 @@ public sealed partial class CliParserGenerator
 	{
 		var syn = SyntheticOptionsCommand(members, methodName);
 		var flagMembers = members.Where(static p => p.Kind == ParameterKind.Flag).ToList();
-		var widthCandidates = new List<int> { "-h, --help".Length };
-		widthCandidates.AddRange(flagMembers.Select(static p => HelpLayout.FormatOptionLeftCell(p).Length));
-		var maxOptWidth = flagMembers.Count == 0 ? "-h, --help".Length : Math.Max(Math.Min(widthCandidates.Max(), 40), "-h, --help".Length);
-
 		if (flagMembers.Count > 0)
-			EmitOptionsTryParseFlagHelpPrinter(w, methodName, flagMembers, maxOptWidth);
+			EmitOptionsTryParseFlagHelpPrinter(w, methodName, flagMembers, OptionColumnWidth(flagMembers));
 
 		var flagHelpMethodName = methodName + "_FlagHelp_ToStdErr";
 		// scope is the path of the namespace the options follow, with a space after it, or empty.

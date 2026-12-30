@@ -27,7 +27,7 @@ public class EnumHelpTests
 
 			Options:
 			  -c, --colour <enum>  [required] Pick a color.
-			                       One of: <red|blue>
+			                       One of: <red|blue> (red: The color red.; blue: The color blue.)
 			  -n, --name <string>  [required] Display name
 			""").ReplaceLineEndings("\n").TrimEnd('\r', '\n') + "\n";
 		TrimLines(text).Should().Be(TrimLines(expected));

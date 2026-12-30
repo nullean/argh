@@ -16,7 +16,15 @@ namespace Nullean.Argh;
 
 public sealed partial class CliParserGenerator
 {
-	private static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
+	private static string Escape(string s) =>
+		s
+			.Replace("\\", "\\\\")
+			.Replace("\"", "\\\"")
+			.Replace("\r", "\\r")
+			.Replace("\n", "\\n")
+			.Replace("\u0085", "\\u0085")
+			.Replace("\u2028", "\\u2028")
+			.Replace("\u2029", "\\u2029");
 
 	/// <summary><paramref name="s"/> as a C# string literal.</summary>
 	private static string Quote(string s) => "\"" + Escape(s) + "\"";
@@ -186,21 +194,6 @@ public sealed partial class CliParserGenerator
 	{
 		public static string FormatOptionLeftCell(ParameterModel p)
 		{
-			if (p.Special == BoolSpecialKind.Bool)
-			{
-				if (p.ShortOpt is char c)
-					return "-" + c + ", " + "--" + p.CliLongName;
-				return "--" + p.CliLongName;
-			}
-
-			if (p.Special == BoolSpecialKind.NullableBool)
-			{
-				if (p.ShortOpt is char nc)
-					return "-" + nc + ", " + "--[no-]" + p.CliLongName;
-				return "--[no-]" + p.CliLongName;
-			}
-
-			var th = TypeHint(p);
 			var sb = new StringBuilder();
 			if (p.ShortOpt is char ch)
 			{
@@ -214,9 +207,9 @@ public sealed partial class CliParserGenerator
 				sb.Append("--").Append(a).Append(", ");
 			}
 
-			sb.Append("--").Append(p.CliLongName);
+			sb.Append(p.Special == BoolSpecialKind.NullableBool ? "--[no-]" : "--").Append(p.CliLongName);
 			if (p.Special == BoolSpecialKind.None)
-				sb.Append(' ').Append(th);
+				sb.Append(' ').Append(TypeHint(p));
 
 			return sb.ToString();
 		}

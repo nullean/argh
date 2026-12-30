@@ -37,7 +37,6 @@ internal static class XmlDocExpectedText
 		  -l, --level <string>  [required] {LevelLine}
 
 		Notes:
-
 		  Kept line one,
 		  kept line two.
 		  A paragraph.

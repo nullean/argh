@@ -129,6 +129,13 @@ public sealed partial class CliParserGenerator
 							return result;
 						break;
 					}
+				case EnumMemberDeclarationSyntax member:
+					{
+						var result = ExtractDocumentationFromTriviaList(member.GetLeadingTrivia());
+						if (result.Length > 0)
+							return result;
+						break;
+					}
 				case VariableDeclaratorSyntax vd when vd.Parent is VariableDeclarationSyntax { Parent: FieldDeclarationSyntax fd }:
 					{
 						var result = ExtractDocumentationFromTriviaList(fd.GetLeadingTrivia());
@@ -217,24 +224,18 @@ public sealed partial class CliParserGenerator
 		return "";
 	}
 
-	private static MethodDocumentation MergeMethodDocumentationFromTrivia(IMethodSymbol method, MethodDocumentation docs, CSharpParseOptions parseOptions)
+	/// <summary>
+	/// The documentation of a method: its doc comment, which is there without GenerateDocumentationFile too, or else that of
+	/// the documentation file next to its assembly.
+	/// </summary>
+	private static MethodDocumentation GetMethodDocumentation(IMethodSymbol method, Compilation? compilation, CSharpParseOptions parseOptions)
 	{
-		// GetDocumentationCommentXml() is empty when GenerateDocumentationFile is not set.
-		// In that case parse the full doc comment directly from syntax trivia so all fields
-		// (summary, remarks, params, examples) are recovered without requiring that MSBuild property.
-		if (string.IsNullOrWhiteSpace(docs.SummaryOneLiner) && docs.ParamDocsRaw.IsEmpty)
-		{
-			var full = TryExtractFullDocumentationFromTrivia(method);
-			if (full.Length > 0)
-			{
-				var fromTrivia = Documentation.ParseMethod(full, parseOptions);
-				// A doc comment with <param> tags but no <summary> still carries the parameter aliases and descriptions.
-				if (!string.IsNullOrWhiteSpace(fromTrivia.SummaryOneLiner) || !fromTrivia.ParamDocsRaw.IsEmpty)
-					return fromTrivia;
-			}
-		}
-
-		return docs;
+		var xml = TryExtractFullDocumentationFromTrivia(method);
+		if (xml.Length == 0)
+			xml = method.GetDocumentationCommentXml();
+		if (string.IsNullOrWhiteSpace(xml))
+			xml = Documentation.GetDocumentationXmlFromMetadataReference(method, compilation);
+		return Documentation.ParseMethod(xml, parseOptions);
 	}
 
 	private static string? TransformRemarksInnerXmlForHelp(
@@ -314,8 +315,15 @@ public sealed partial class CliParserGenerator
 				e.ReplaceWith(new XElement("c", BuildCommandUsageSynopsisTail(cmd, entryAssemblyName)));
 		}
 
-		return string.Concat(root.Nodes().Select(n => n.ToString()));
+		return InnerXml(root);
 	}
+
+	/// <summary>
+	/// The content of <paramref name="element"/> as written: by default, <c>ToString</c> indents an element without text. It also
+	/// writes the line endings of the platform.
+	/// </summary>
+	private static string InnerXml(XElement element) =>
+		string.Concat(element.Nodes().Select(static n => n.ToString(SaveOptions.DisableFormatting))).Replace("\r\n", "\n");
 
 	private static string BuildCommandUsageSynopsisTail(CommandModel cmd, string entryAssemblyName)
 	{
@@ -369,6 +377,26 @@ public sealed partial class CliParserGenerator
 
 	private static class Documentation
 	{
+		/// <summary>
+		/// The element with the tags of a doc comment. The compiler wraps them in a <c>member</c> element and indents them, which
+		/// this undoes, so they give the same text as the comment itself.
+		/// </summary>
+		private static XElement Parse(string xml)
+		{
+			xml = xml.Trim().Replace("\r\n", "\n");
+			if (xml.StartsWith("<member", StringComparison.Ordinal) && xml.EndsWith("</member>", StringComparison.Ordinal))
+			{
+				var start = xml.IndexOf('>') + 1;
+				xml = xml.Substring(start, xml.Length - "</member>".Length - start);
+			}
+
+			var lines = xml.Split('\n');
+			var indent = lines.Skip(1).Where(static l => l.Trim().Length > 0).Select(static l => l.Length - l.TrimStart(' ').Length).DefaultIfEmpty().Min();
+			if (indent > 0)
+				xml = string.Join("\n", lines.Select((l, i) => i == 0 || l.Length < indent ? l : l.Substring(indent)));
+			return XElement.Parse("<root>" + xml + "</root>", LoadOptions.PreserveWhitespace);
+		}
+
 		public static MethodDocumentation ParseMethod(string? xml, CSharpParseOptions parseOptions)
 		{
 			if (string.IsNullOrWhiteSpace(xml))
@@ -376,11 +404,7 @@ public sealed partial class CliParserGenerator
 
 			try
 			{
-				var doc = XDocument.Parse("<root>" + xml + "</root>", LoadOptions.PreserveWhitespace);
-				var root = doc.Root;
-				if (root is null)
-					return new MethodDocumentation("", "", "", "", "", ImmutableDictionary<string, string>.Empty, ImmutableDictionary<string, string>.Empty);
-
+				var root = Parse(xml!);
 				var summary = CollapseToLine(FlattenBlock(root.Element("summary")));
 				var remarks = FlattenBlock(root.Element("remarks")).Replace("\r\n", "\n").Trim();
 				var summaryInner = GetElementInnerXml(root.Element("summary"));
@@ -416,7 +440,7 @@ public sealed partial class CliParserGenerator
 		{
 			if (el is null)
 				return "";
-			return string.Concat(el.Nodes().Select(n => n.ToString()));
+			return InnerXml(el);
 		}
 
 		public static string GetParamDocFromType(INamedTypeSymbol type, string parameterName, Compilation? compilation = null, string? fallbackXml = null)
@@ -490,20 +514,12 @@ public sealed partial class CliParserGenerator
 				return "";
 
 #pragma warning disable RS1035 // Required to load companion XML docs for metadata references.
-			foreach (var reference in compilation.References)
+			if (compilation.GetMetadataReference(containingAssembly) is not { Display: { Length: > 0 } referencePath } reference)
+				return "";
+			foreach (var xmlPath in GetXmlDocumentationCandidates(referencePath, containingAssembly.Name, artifactsPath))
 			{
-				if (compilation.GetAssemblyOrModuleSymbol(reference) is not IAssemblySymbol referenceAssembly)
-					continue;
-				if (!SymbolEqualityComparer.Default.Equals(referenceAssembly, containingAssembly))
-					continue;
-				var referenceDisplay = reference.Display;
-				if (string.IsNullOrWhiteSpace(referenceDisplay))
-					continue;
-				foreach (var xmlPath in GetXmlDocumentationCandidates(referenceDisplay!, containingAssembly.Name, artifactsPath))
-				{
-					if (LoadXmlDocumentationMembers(reference, xmlPath).TryGetValue(docId!, out var xml))
-						return xml;
-				}
+				if (LoadXmlDocumentationMembers(reference, xmlPath).TryGetValue(docId!, out var xml))
+					return xml;
 			}
 #pragma warning restore RS1035
 
@@ -531,7 +547,7 @@ public sealed partial class CliParserGenerator
 					foreach (var member in doc.Root?.Element("members")?.Elements("member") ?? [])
 					{
 						if (member.Attribute("name")?.Value is { } name && !members.ContainsKey(name))
-							members.Add(name, string.Concat(member.Nodes().Select(n => n.ToString())));
+							members.Add(name, InnerXml(member));
 					}
 				}
 				catch
@@ -656,13 +672,8 @@ public sealed partial class CliParserGenerator
 				return ("", "");
 			try
 			{
-				var doc = XDocument.Parse("<root>" + xml + "</root>", LoadOptions.PreserveWhitespace);
-				var root = doc.Root;
-				if (root is null)
-					return ("", "");
-				// Roslyn wraps type XML in a <member> element
-				var search = root.Element("member") ?? root;
-				return (GetElementInnerXml(search.Element("summary")), GetElementInnerXml(search.Element("remarks")));
+				var root = Parse(xml!);
+				return (GetElementInnerXml(root.Element("summary")), GetElementInnerXml(root.Element("remarks")));
 			}
 			catch
 			{

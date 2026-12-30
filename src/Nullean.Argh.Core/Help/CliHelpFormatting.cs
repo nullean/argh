@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Nullean.Argh.Help;
 
@@ -10,7 +11,12 @@ namespace Nullean.Argh.Help;
 public static class CliHelpFormatting
 {
 	/// <summary>Returns true when ANSI escape sequences may be written.</summary>
-	public static bool UseAnsiColors => string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR")) && !Console.IsOutputRedirected;
+	public static bool UseAnsiColors =>
+		UseAnsiColorsOverride ?? (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR")) && !Console.IsOutputRedirected);
+
+	/// <summary>For tests, whose output is redirected: what <see cref="UseAnsiColors"/> returns on this thread.</summary>
+	[ThreadStatic]
+	internal static bool? UseAnsiColorsOverride;
 
 	/// <summary>Bold section titles (e.g. Usage, Arguments).</summary>
 	public static string Section(string text) => Wrap(text, "\x1b[1m");
@@ -55,20 +61,14 @@ public static class CliHelpFormatting
 	public static string Langword(string keyword) => InlineCode(keyword);
 
 	/// <summary>Plain text run in XML &lt;remarks&gt; (dim gray).</summary>
-	public static string DocRemarksPlainText(string text)
-	{
-		if (string.IsNullOrEmpty(text) || !UseAnsiColors)
-			return text;
-		return "\x1b[90m" + text + "\x1b[0m";
-	}
+	public static string DocRemarksPlainText(string text) => WrapLines(text, "\x1b[90m");
 
 	/// <summary>Plain text run in XML &lt;summary&gt; (white).</summary>
-	public static string DocSummaryPlainText(string text)
-	{
-		if (string.IsNullOrEmpty(text) || !UseAnsiColors)
-			return text;
-		return "\x1b[37m" + text + "\x1b[0m";
-	}
+	public static string DocSummaryPlainText(string text) => WrapLines(text, "\x1b[37m");
+
+	/// <summary>Styles the text of each line but not the whitespace around it, so blank lines and spaces at line ends can still be found.</summary>
+	private static string WrapLines(string text, string open) =>
+		string.IsNullOrEmpty(text) || !UseAnsiColors ? text : Regex.Replace(text, @"\S(?:[^\n]*\S)?", m => open + m.Value + "\x1b[0m");
 
 	/// <summary>Section title for &lt;example&gt; blocks in rendered XML remarks (same style as <see cref="Section"/>).</summary>
 	public static string ExampleSectionTitle() => Section("Example:");
@@ -105,7 +105,7 @@ public static class CliHelpFormatting
 		if (string.IsNullOrEmpty(text) || !UseAnsiColors)
 			return text;
 		var cont = forRemarks ? "\x1b[90m" : "\x1b[37m";
-		return open + text + cont;
+		return open + text + "\x1b[0m" + cont;
 	}
 
 	/// <summary>OSC 8 hyperlink; plain text with URL when colors disabled. After the link, resumes remark/summary base color when ANSI is on.</summary>
@@ -124,31 +124,27 @@ public static class CliHelpFormatting
 	public static int HelpTerminalWidth => Console.IsOutputRedirected ? 80 : System.Math.Max(40, Console.WindowWidth);
 
 	/// <summary>
-	/// Root / namespace overview: one row per name with optional summary. Namespace names use <see cref="Accent"/>; command names use <see cref="Placeholder"/> (yellow) to match the default-handler label. Summary uses <see cref="DocSummaryLine"/>; long text wraps with the same indent as the first summary column.
+	/// Root / namespace overview: one row per name with optional summary. Namespace names use <see cref="Accent"/>; command names use <see cref="Placeholder"/> (yellow) to match the default-handler label. Summary uses <see cref="DocSummaryLine"/>; long text wraps with the same indent as the first summary column. A name wider than <paramref name="nameColumnWidth"/> has a line of its own.
 	/// </summary>
 	public static void WriteHelpListNameAndDescription(bool nameIsNamespace, string name, string? summary, int nameColumnWidth)
 	{
 		if (string.IsNullOrEmpty(name))
 			return;
 
-		if (nameColumnWidth < name.Length)
-			nameColumnWidth = name.Length;
-
-		var styledName = nameIsNamespace ? Accent(name) : Placeholder(name);
-		var pad = System.Math.Max(0, nameColumnWidth - name.Length);
+		var start = "  " + (nameIsNamespace ? Accent(name) : Placeholder(name));
 		var continuationIndent = new string(' ', 2 + nameColumnWidth + 2);
+		var pad = nameColumnWidth - TextWidth.Of(name);
 
+		if (pad < 0 || string.IsNullOrWhiteSpace(summary))
+			Console.Out.WriteLine(start);
 		if (string.IsNullOrWhiteSpace(summary))
-		{
-			Console.Out.WriteLine("  " + styledName + new string(' ', pad));
 			return;
-		}
+		start = pad < 0 ? continuationIndent : start + new string(' ', pad + 2);
 
 		var s = summary!.Trim();
 		var descStartChars = 2 + nameColumnWidth + 2;
 		var maxDescWidth = System.Math.Max(12, HelpTerminalWidth - descStartChars);
 
-		var firstContent = true;
 		foreach (var line in WrapSummaryForHelpList(s, maxDescWidth))
 		{
 			if (line.Length == 0)
@@ -157,13 +153,8 @@ public static class CliHelpFormatting
 				continue;
 			}
 
-			if (firstContent)
-			{
-				Console.Out.WriteLine("  " + styledName + new string(' ', pad) + "  " + DocSummaryLine(line));
-				firstContent = false;
-			}
-			else
-				Console.Out.WriteLine(continuationIndent + DocSummaryLine(line));
+			Console.Out.WriteLine(start + DocSummaryLine(line));
+			start = continuationIndent;
 		}
 	}
 
@@ -189,7 +180,7 @@ public static class CliHelpFormatting
 		if (maxWidth < 1)
 			maxWidth = 1;
 
-		if (text.Length <= maxWidth)
+		if (TextWidth.Of(text) <= maxWidth)
 		{
 			yield return text;
 			yield break;
@@ -199,7 +190,7 @@ public static class CliHelpFormatting
 		var line = new StringBuilder();
 		foreach (var word in words)
 		{
-			if (word.Length > maxWidth)
+			if (TextWidth.Of(word) > maxWidth)
 			{
 				if (line.Length > 0)
 				{
@@ -217,7 +208,7 @@ public static class CliHelpFormatting
 				continue;
 			}
 
-			if (line.Length + 1 + word.Length <= maxWidth)
+			if (TextWidth.Of(line.ToString()) + 1 + TextWidth.Of(word) <= maxWidth)
 				line.Append(' ').Append(word);
 			else
 			{

@@ -26,9 +26,7 @@ public static class XmlDocumentationRenderer
 			if (!isRemarks)
 				wrapper = XmlDocText.CollapseWhitespace(wrapper);
 			// Avoid stacked blank lines from para/list (para behaves like <br/>, not blank paragraphs).
-			var rendered = CollapseBlankRuns(RenderNodes(wrapper.Nodes(), isRemarks).Replace("\r\n", "\n")).TrimEnd();
-			if (!isRemarks)
-				rendered = rendered.TrimStart('\n');
+			var rendered = CollapseBlankRuns(RenderNodes(wrapper.Nodes(), isRemarks).Replace("\r\n", "\n")).TrimEnd().TrimStart('\n');
 
 			WriteRenderedLines(writer, lineIndent, rendered, isRemarks);
 		}
@@ -65,12 +63,12 @@ public static class XmlDocumentationRenderer
 		}
 	}
 
-	/// <summary>Merge runs of 2+ newlines into a single newline so remarks are not padded with empty rows.</summary>
+	/// <summary>Drops blank lines, so remarks are not padded with empty rows, and spaces at line ends.</summary>
 	private static string CollapseBlankRuns(string rendered)
 	{
 		if (string.IsNullOrEmpty(rendered))
 			return rendered;
-		return Regex.Replace(rendered, @"\n{2,}", "\n");
+		return Regex.Replace(rendered, @"[ \t]*\n(?:[ \t]*\n)*", "\n");
 	}
 
 	private static string RenderNodes(IEnumerable<XNode> nodes, bool inRemarks)

@@ -25,6 +25,7 @@
     <Compile Include="..\Nullean.Argh.Tests\Fixtures\CliTestHandlers.cs" Link="Fixtures\CliTestHandlers.cs" />
     <Compile Include="..\Nullean.Argh.Tests\Fixtures\CultureCliHandlers.cs" Link="Fixtures\CultureCliHandlers.cs" />
     <Compile Include="..\Nullean.Argh.Tests\Fixtures\GroupedCliCommands.cs" Link="Fixtures\GroupedCliCommands.cs" />
+    <Compile Include="..\Nullean.Argh.Tests\Fixtures\HelpTextFixtures.cs" Link="Fixtures\HelpTextFixtures.cs" />
     <Compile Include="..\Nullean.Argh.Tests\Fixtures\ParsableCliHandlers.cs" Link="Fixtures\ParsableCliHandlers.cs" />
     <Compile Include="..\Nullean.Argh.Tests\Fixtures\TestsCliMiddleware.cs" Link="Fixtures\TestsCliMiddleware.cs" />
     <Compile Include="..\Nullean.Argh.Tests\Fixtures\ValidationCliHandlers.cs" Link="Fixtures\ValidationCliHandlers.cs" />

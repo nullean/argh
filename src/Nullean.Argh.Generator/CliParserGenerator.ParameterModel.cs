@@ -113,12 +113,12 @@ public sealed partial class CliParserGenerator
 	{
 		// ── shared helpers ──────────────────────────────────────────────────────
 
-		private static ImmutableArray<EnumMemberDoc> TryGetEnumDocs(ITypeSymbol type)
+		private static ImmutableArray<EnumMemberDoc> TryGetEnumDocs(ITypeSymbol type, Compilation? compilation)
 		{
 			var t = type;
 			if (t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nul)
 				t = nul.TypeArguments[0];
-			return t is INamedTypeSymbol en ? GetEnumMemberDocs(en) : default;
+			return t is INamedTypeSymbol en ? GetEnumMemberDocs(en, compilation) : default;
 		}
 
 		private static void ClassifyScalarUnified(
@@ -156,7 +156,8 @@ public sealed partial class CliParserGenerator
 			ImmutableArray<string> synopsisAliasesFromSummary = default,
 			bool isVariadic = false,
 			DiagnosticAccumulator? reportAcc = null,
-			Location? reportFallbackLocation = null
+			Location? reportFallbackLocation = null,
+			Compilation? compilation = null
 		)
 		{
 			ClassifyScalarForType(
@@ -171,7 +172,7 @@ public sealed partial class CliParserGenerator
 				out var cFq
 			);
 			var eCliMem = elemSk == CliScalarKind.Enum ? TryGetEnumCliNames(elementType) : default;
-			var elemEnumDocs = elemSk == CliScalarKind.Enum ? TryGetEnumDocs(elementType) : default;
+			var elemEnumDocs = elemSk == CliScalarKind.Enum ? TryGetEnumDocs(elementType, compilation) : default;
 			if (reportAcc is not null)
 				ReportFilesystemPathAttributeIssues(
 					attributeHost,
@@ -266,7 +267,12 @@ public sealed partial class CliParserGenerator
 
 		// ── five factory methods ─────────────────────────────────────────────
 
-		public static ParameterModel From(IParameterSymbol p, DiagnosticAccumulator? reportAcc = null, Location? reportFallbackLocation = null)
+		public static ParameterModel From(
+			IParameterSymbol p,
+			DiagnosticAccumulator? reportAcc = null,
+			Location? reportFallbackLocation = null,
+			Compilation? compilation = null
+		)
 		{
 			var isArg = HasArgumentAttribute(p);
 
@@ -312,7 +318,8 @@ public sealed partial class CliParserGenerator
 					asParams: null,
 					isVariadic: isVariadic,
 					reportAcc: reportAcc,
-					reportFallbackLocation: reportFallbackLocation
+					reportFallbackLocation: reportFallbackLocation,
+					compilation: compilation
 				);
 			}
 
@@ -333,7 +340,7 @@ public sealed partial class CliParserGenerator
 
 			var required = ComputeRequired(p, bs);
 			var defLit = TryGetDefaultLiteral(p, bs);
-			var enumDocs = sk == CliScalarKind.Enum ? TryGetEnumDocs(p.Type) : default;
+			var enumDocs = sk == CliScalarKind.Enum ? TryGetEnumDocs(p.Type, compilation) : default;
 			var enumCliNames = sk == CliScalarKind.Enum ? TryGetEnumCliNames(p.Type) : default;
 			var validations = ReadValidationConstraints(p, sk, typeName);
 			var expandProf = TryReadExpandUserProfileBeforeBind(p, sk);
@@ -414,7 +421,8 @@ public sealed partial class CliParserGenerator
 					doc.Description,
 					asParams: null,
 					flagShortOpt: doc.ShortOpt,
-					synopsisAliasesFromSummary: doc.Aliases
+					synopsisAliasesFromSummary: doc.Aliases,
+					compilation: compilation
 				);
 			}
 
@@ -431,7 +439,7 @@ public sealed partial class CliParserGenerator
 				out var customValFq
 			);
 			var (required, usesRuntimeDefault, defaultLiteral) = ReadDefault(prop, prop.Type, bs, defaultValueLiteral);
-			var enumDocs = sk == CliScalarKind.Enum ? TryGetEnumDocs(prop.Type) : default;
+			var enumDocs = sk == CliScalarKind.Enum ? TryGetEnumDocs(prop.Type, compilation) : default;
 			var enumCliNames = sk == CliScalarKind.Enum ? TryGetEnumCliNames(prop.Type) : default;
 			var validations = ReadValidationConstraints(prop, sk, typeName);
 			var defLit = QualifyOptionsEnumDefaultLiteral(defaultLiteral, sk, enumFq, enumMembers);
@@ -505,7 +513,8 @@ public sealed partial class CliParserGenerator
 					doc.Description,
 					asParams: null,
 					flagShortOpt: doc.ShortOpt,
-					synopsisAliasesFromSummary: doc.Aliases
+					synopsisAliasesFromSummary: doc.Aliases,
+					compilation: compilation
 				);
 			}
 
@@ -545,6 +554,7 @@ public sealed partial class CliParserGenerator
 				doc.Description,
 				doc.ShortOpt,
 				doc.Aliases,
+				EnumMemberDocs: sk == CliScalarKind.Enum ? TryGetEnumDocs(field.Type, compilation) : default,
 				EnumMemberCliNames: enumCliNames,
 				ExpandUserProfileBeforeBind: expandProf,
 				Validations: validations,
@@ -643,7 +653,8 @@ public sealed partial class CliParserGenerator
 					meta,
 					isVariadic: isVariadicCp,
 					reportAcc: reportAcc,
-					reportFallbackLocation: cp.Locations.FirstOrDefault() ?? reportFallbackLocation
+					reportFallbackLocation: cp.Locations.FirstOrDefault() ?? reportFallbackLocation,
+					compilation: compilation
 				);
 			}
 
@@ -687,6 +698,7 @@ public sealed partial class CliParserGenerator
 				desc,
 				null,
 				ImmutableArray<string>.Empty,
+				EnumMemberDocs: sk == CliScalarKind.Enum ? TryGetEnumDocs(cp.Type, compilation) : default,
 				EnumMemberCliNames: enumCliNames,
 				AsParametersOwnerParamName: methodParamName,
 				AsParametersMemberOrder: memberOrder,
@@ -781,7 +793,8 @@ public sealed partial class CliParserGenerator
 					synopsisAliasesFromSummary: doc.Aliases,
 					isVariadic: isVariadicProp,
 					reportAcc: reportAcc,
-					reportFallbackLocation: prop.Locations.FirstOrDefault() ?? reportFallbackLocation
+					reportFallbackLocation: prop.Locations.FirstOrDefault() ?? reportFallbackLocation,
+					compilation: compilation
 				);
 			}
 
@@ -826,6 +839,7 @@ public sealed partial class CliParserGenerator
 				doc.Description,
 				doc.ShortOpt,
 				doc.Aliases,
+				EnumMemberDocs: sk == CliScalarKind.Enum ? TryGetEnumDocs(prop.Type, compilation) : default,
 				EnumMemberCliNames: enumCliNames,
 				AsParametersOwnerParamName: methodParamName,
 				AsParametersMemberOrder: memberOrder,
@@ -1316,24 +1330,20 @@ public sealed partial class CliParserGenerator
 			return b.ToImmutable();
 		}
 
-		private static ImmutableArray<EnumMemberDoc> GetEnumMemberDocs(INamedTypeSymbol enumType)
+		/// <summary>The summaries of the documented members. The members of a <c>System</c> enum, like <c>DayOfWeek</c>, go without: their names are clear.</summary>
+		private static ImmutableArray<EnumMemberDoc> GetEnumMemberDocs(INamedTypeSymbol enumType, Compilation? compilation)
 		{
 			var b = ImmutableArray.CreateBuilder<EnumMemberDoc>();
+			var ns = enumType.ContainingNamespace?.ToDisplayString() ?? "";
+			if (ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal))
+				return b.ToImmutable();
 			foreach (var m in enumType.GetMembers())
 			{
 				if (m is not IFieldSymbol { HasConstantValue: true, IsImplicitlyDeclared: false } field)
 					continue;
-				var xml = field.GetDocumentationCommentXml();
-				if (string.IsNullOrWhiteSpace(xml))
-					continue;
-				try
-				{
-					var doc = System.Xml.Linq.XDocument.Parse("<root>" + xml + "</root>", System.Xml.Linq.LoadOptions.PreserveWhitespace);
-					var summary = Documentation.FlattenBlockPublic(doc.Root?.Element("summary")).Replace("\r\n", "\n").Trim();
-					if (!string.IsNullOrWhiteSpace(summary))
-						b.Add(new EnumMemberDoc(field.Name, summary));
-				}
-				catch { }
+				var summary = Documentation.GetFieldSummaryLine(field, compilation, TryExtractFullDocumentationFromFieldTrivia(field));
+				if (summary.Length > 0)
+					b.Add(new EnumMemberDoc(field.Name, summary));
 			}
 			return b.ToImmutable();
 		}

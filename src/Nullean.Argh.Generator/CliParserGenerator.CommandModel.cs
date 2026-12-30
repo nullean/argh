@@ -87,7 +87,7 @@ public sealed partial class CliParserGenerator
 				if (p.CollectionTargetIsSet && !p.ElementIsValueType)
 					acc.Add(ReadOnlySetInvalidElementType, diagnosticLocation, p.ElementTypeName);
 			}
-			var docs = MergeMethodDocumentationFromTrivia(method, Documentation.ParseMethod(method.GetDocumentationCommentXml(), parseOptions), parseOptions);
+			var docs = GetMethodDocumentation(method, compilation, parseOptions);
 			var withDocs = ApplyParamDocumentation(parameters, method, docs.ParamDocsRaw);
 			withDocs = ApplyCollectionSeparatorsFromDocumentation(withDocs, method, docs.ParamSeparators);
 			ReportFlagNames(acc, diagnosticLocation, withDocs, method);
@@ -151,7 +151,7 @@ public sealed partial class CliParserGenerator
 				if (p.CollectionTargetIsSet && !p.ElementIsValueType)
 					acc.Add(ReadOnlySetInvalidElementType, diagnosticLocation, p.ElementTypeName);
 			}
-			var docs = MergeMethodDocumentationFromTrivia(method, Documentation.ParseMethod(method.GetDocumentationCommentXml(), parseOptions), parseOptions);
+			var docs = GetMethodDocumentation(method, compilation, parseOptions);
 			var withDocs = ApplyParamDocumentation(parameters, method, docs.ParamDocsRaw);
 			withDocs = ApplyCollectionSeparatorsFromDocumentation(withDocs, method, docs.ParamSeparators);
 			ReportFlagNames(acc, diagnosticLocation, withDocs, method);
@@ -261,7 +261,7 @@ public sealed partial class CliParserGenerator
 						builder.Add(pm);
 					continue;
 				}
-				builder.Add(ParameterModel.From(p, acc, diagnosticLocation));
+				builder.Add(ParameterModel.From(p, acc, diagnosticLocation, compilation));
 			}
 			return builder.ToImmutable();
 		}

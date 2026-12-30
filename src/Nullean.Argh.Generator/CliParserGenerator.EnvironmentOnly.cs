@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Nullean.Argh.Help;
 
 namespace Nullean.Argh;
 
@@ -104,11 +105,11 @@ public sealed partial class CliParserGenerator
 
 	private static void EmitEnvironmentVariablesSection(CodeWriter w, List<ParameterModel> rows)
 	{
-		var width = Math.Min(rows.Max(static p => p.EnvVarName!.Length), 40);
+		var width = Math.Min(rows.Max(static p => TextWidth.Of(p.EnvVarName!)), MaxHelpColumnWidth);
 		w.Line(HelpSection("Environment variables:"));
 		foreach (var p in rows)
 		{
-			var nameCell = HelpNameCell("Accent", p.EnvVarName!.PadRight(width));
+			var nameCell = new HelpNameCell("Accent", p.EnvVarName!, width);
 			w.Lines(HelpRowStatements("Out", nameCell, BuildDescriptionSuffix(p, forPositional: false), BuildValidationLine(p), null));
 		}
 	}
