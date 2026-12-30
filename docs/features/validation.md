@@ -68,14 +68,14 @@ Enum parameters automatically show `[allowed: Member1|Member2]` in help. The enu
 
 ## Filesystem path validation
 
-These attributes apply to `FileInfo` / `DirectoryInfo` parameters (including on `[AsParameters]` members and `[Argument]` positionals). Incompatible combinations (such as `[Existing]` with `[NonExisting]`) are diagnosed at compile time, as is applying `[FileExtensions]` to a `DirectoryInfo`.
+These attributes apply to `FileInfo` / `DirectoryInfo` / `FileSystemInfo` parameters (including on `[AsParameters]` members and `[Argument]` positionals). Incompatible combinations (such as `[Existing]` with `[NonExisting]`) are diagnosed at compile time, as is applying `[FileExtensions]` to a `DirectoryInfo`.
 
 | Attribute | Applies to | Help token |
 |-----------|------------|------------|
-| `[Existing]` | `FileInfo` or `DirectoryInfo` | `[existing]` |
-| `[NonExisting]` | `FileInfo` or `DirectoryInfo` | `[unused path]` |
-| `[RejectSymbolicLinks]` | `FileInfo` or `DirectoryInfo` | `[no symlinks]` |
-| `[ExpandUserProfile]` | `FileInfo` or `DirectoryInfo` | `[expand ~ profile]` |
+| `[Existing]` | `FileInfo`, `DirectoryInfo` or `FileSystemInfo` | `[existing]` |
+| `[NonExisting]` | `FileInfo`, `DirectoryInfo` or `FileSystemInfo` | `[unused path]` |
+| `[RejectSymbolicLinks]` | `FileInfo`, `DirectoryInfo` or `FileSystemInfo` | `[no symlinks]` |
+| `[ExpandUserProfile]` | `FileInfo`, `DirectoryInfo` or `FileSystemInfo` | `[expand ~ profile]` |
 | `[FileExtensions(Extensions="…")]` | `FileInfo` only | `[extensions: …]` |
 
 :::{important}

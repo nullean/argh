@@ -54,6 +54,24 @@ internal static class ValidationCliHandlers
 	/// <summary>Require path to reference an existing file.</summary>
 	public static void ValidateExistingFile(TestGlobalCliOptions g, [Existing] FileInfo file) => Console.Out.WriteLine($"file:{file.FullName}");
 
+	private static string Describe(FileSystemInfo i) => (i is DirectoryInfo ? "dir:" : "file:") + i.FullName;
+
+	/// <summary>Any path, bound to a FileInfo or DirectoryInfo.</summary>
+	public static void FsiAny(TestGlobalCliOptions g, FileSystemInfo path) => Console.Out.WriteLine(Describe(path));
+
+	/// <summary>An existing file or directory.</summary>
+	public static void FsiExisting(TestGlobalCliOptions g, [Existing] FileSystemInfo path) => Console.Out.WriteLine(Describe(path));
+
+	/// <summary>A path that does not exist yet.</summary>
+	public static void FsiNonExisting(TestGlobalCliOptions g, [NonExisting] FileSystemInfo path) => Console.Out.WriteLine(Describe(path));
+
+	/// <summary>Optional path.</summary>
+	public static void FsiOptional(TestGlobalCliOptions g, FileSystemInfo? path = null) => Console.Out.WriteLine(path is null ? "none" : Describe(path));
+
+	/// <summary>Variadic mixed files and directories.</summary>
+	public static void FsiVariadic(TestGlobalCliOptions g, [Argument][Existing] FileSystemInfo[] paths) =>
+		Console.Out.WriteLine(string.Join("|", paths.Select(Describe)));
+
 	/// <summary>Require path to reference a non-existing file path.</summary>
 	public static void ValidateNonExistingFile(TestGlobalCliOptions g, [NonExisting] FileInfo path) => Console.Out.WriteLine($"path:{path.FullName}");
 

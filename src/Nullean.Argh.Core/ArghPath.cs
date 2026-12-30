@@ -7,6 +7,19 @@ namespace Nullean.Argh;
 public static class ArghPath
 {
 	/// <summary>
+	/// Binds a path to <see cref="DirectoryInfo"/> when it is an existing directory or ends in a directory separator,
+	/// and to <see cref="FileInfo"/> otherwise (including a path that does not exist).
+	/// </summary>
+	public static FileSystemInfo ToFileSystemInfo(string path, bool expandUserProfile = false)
+	{
+		var endsWithSeparator = path.Length > 0 &&
+			(path[path.Length - 1] == Path.DirectorySeparatorChar || path[path.Length - 1] == Path.AltDirectorySeparatorChar);
+		if (expandUserProfile)
+			path = ExpandUserProfilePath(path);
+		return endsWithSeparator || Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+	}
+
+	/// <summary>
 	/// Expands a leading <c>~/</c> or <c>~\</c> prefix to the current user's profile directory,
 	/// treats bare <c>~</c> as the profile directory, then applies <see cref="Path.GetFullPath(string)"/>
 	/// so relative segments are resolved against the current working directory.

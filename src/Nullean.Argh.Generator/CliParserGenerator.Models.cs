@@ -290,6 +290,7 @@ public sealed partial class CliParserGenerator
 		Enum,
 		FileInfo,
 		DirectoryInfo,
+		FileSystemInfo,
 		Uri,
 		CustomParser,
 		Collection,

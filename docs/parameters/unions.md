@@ -84,3 +84,5 @@ Any other type, such as `DateTime`, `int?` or an array, is a build error (`AGH00
 - in argument mode, one bare flag that two cases declare with different types
 
 `AGH0037` (error) reports a case property whose type case flags cannot bind.
+
+`AGH0042` (error) reports a case that is a framework type, such as `FileInfo` or `DirectoryInfo`. A case is a record or class whose constructor parameters become flags. To accept a path that is either a file or a directory, bind `System.IO.FileSystemInfo` instead.

@@ -88,6 +88,13 @@ public class RootHelpFullTextTests
 			                                                [AsParameters] DTO in an
 			                                                unrelated external namespace.
 			  file-cmd
+			  fsi-any                                       Any path, bound to a FileInfo or
+			                                                DirectoryInfo.
+			  fsi-existing                                  An existing file or directory.
+			  fsi-non-existing                              A path that does not exist yet.
+			  fsi-optional                                  Optional path.
+			  fsi-variadic                                  Variadic mixed files and
+			                                                directories.
 			  hello                                         Greet someone by name.
 			  lambda-cmd
 			  long-name-override                            Long name override: param is

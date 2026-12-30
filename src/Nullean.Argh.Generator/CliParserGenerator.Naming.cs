@@ -200,6 +200,8 @@ public sealed partial class CliParserGenerator
 					return "<file>";
 				case CliScalarKind.DirectoryInfo:
 					return "<dir>";
+				case CliScalarKind.FileSystemInfo:
+					return "<path>";
 				case CliScalarKind.Uri:
 					return "<uri>";
 				case CliScalarKind.CustomParser:

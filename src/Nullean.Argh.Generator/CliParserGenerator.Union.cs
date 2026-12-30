@@ -150,7 +150,7 @@ public sealed partial class CliParserGenerator
 		};
 	}
 
-	/// <summary>Reports AGH0037 for each union case property whose type union case flags cannot bind.</summary>
+	/// <summary>Reports AGH0042 for a union case that is a framework type, and AGH0037 for each union case property whose type union case flags cannot bind.</summary>
 	private static void ReportUnsupportedUnionCasePropsAcc(DiagnosticAccumulator acc, Location location, ImmutableArray<ParameterModel> parameters)
 	{
 		foreach (var p in parameters)
@@ -158,9 +158,17 @@ public sealed partial class CliParserGenerator
 			if (p.ScalarKind != CliScalarKind.Union || p.UnionCases.IsDefaultOrEmpty)
 				continue;
 			foreach (var c in p.UnionCases)
+			{
+				if (c.TypeFq.StartsWith("global::System.", StringComparison.Ordinal))
+				{
+					acc.Add(UnionCaseTypeNotSupported, location, p.SymbolName, c.TypeFq.Substring("global::".Length));
+					continue;
+				}
+
 				foreach (var prop in c.Properties)
 					if (prop.UnsupportedTypeDisplay is { } t)
 						acc.Add(UnionCasePropTypeNotSupported, location, p.SymbolName, $"'{c.Name}.{prop.Name}' ({t})");
+			}
 		}
 	}
 
