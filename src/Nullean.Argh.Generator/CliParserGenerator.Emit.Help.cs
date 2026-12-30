@@ -811,8 +811,12 @@ public sealed partial class CliParserGenerator
 		return string.Join(" ", parts.Where(s => !string.IsNullOrWhiteSpace(s)));
 	}
 
-	/// <summary>A <c>null</c> or <c>default</c> default, as in <c>int? n = null</c>, means "not given": help and <c>__schema</c> leave it out.</summary>
-	private static bool HasShownDefault(ParameterModel p) => p.DefaultValueLiteral is not (null or "null" or "default");
+	/// <summary>
+	/// Whether help and <c>__schema</c> show the default. Not a <c>null</c> or <c>default</c> one, as in <c>int? n = null</c>, which
+	/// means "not given", nor that of an environment-only option, which may be a secret like its value.
+	/// </summary>
+	private static bool HasShownDefault(ParameterModel p) =>
+		p.Kind != ParameterKind.EnvironmentOnly && p.DefaultValueLiteral is not (null or "null" or "default");
 
 	/// <summary>The default as help shows it: a number in the parsing culture (see <see cref="CultureText"/>). <c>__schema</c> stays invariant.</summary>
 	private static string FormatDefaultForHelpText(ParameterModel p) =>
