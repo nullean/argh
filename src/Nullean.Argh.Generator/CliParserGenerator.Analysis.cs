@@ -365,15 +365,14 @@ public sealed partial class CliParserGenerator
 			}
 		}
 
-		var nsSummary = entryType is null ? ReadText(invocation, method, "description", semanticModel, acc) ?? "" : GetTypeListingSummaryOneLiner(entryType);
+		var nsSummary = entryType is null
+			? ReadText(invocation, method, "description", semanticModel, acc) ?? ""
+			: GetTypeListingSummaryOneLiner(entryType, semanticModel.Compilation);
 		var (summaryXml, remarksXml) = ("", "");
 		RegistryNodeSnapshot? entryTypeSnapshot = null;
 		if (segmentName is not null && entryType is not null)
 		{
-			var typeXml = entryType.GetDocumentationCommentXml();
-			if (string.IsNullOrWhiteSpace(typeXml))
-				typeXml = TryExtractFullDocumentationFromTypeTrivia(entryType);
-			(summaryXml, remarksXml) = Documentation.GetTypeDocumentation(typeXml);
+			(summaryXml, remarksXml) = Documentation.GetTypeDocumentation(Documentation.GetXml(entryType, semanticModel.Compilation));
 
 			// The type's own methods and nested classes.
 			var entryNode = new RegistryNode();
@@ -436,7 +435,7 @@ public sealed partial class CliParserGenerator
 			{
 				Segment = seg,
 				Node = wrapper,
-				SummaryOneLiner = GetTypeListingSummaryOneLiner(type),
+				SummaryOneLiner = GetTypeListingSummaryOneLiner(type, compilation),
 				Location = location,
 				IsHidden = _typeHideHelp,
 				IsHiddenInSchema = _typeHideSchema

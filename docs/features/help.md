@@ -74,6 +74,8 @@ The root `myapp --help` shows a description in two ways:
 | `<code>` | Indented lines, kept as written |
 | `<see cref="Type.Member(string)"/>` | `Member` |
 
+`<inheritdoc/>` gives a method, option or class the docs of the member it overrides or implements, short options and aliases included. `<inheritdoc cref="…"/>` names another member. Tags of its own come first; the `path` attribute isn't supported.
+
 Line breaks inside the text of a `<summary>` or `<param>` don't count, but `<remarks>` keeps them. The command listing and option descriptions show everything on one line.
 
 In **remarks**, two tags follow your CLI, and `<example>` gets a section:

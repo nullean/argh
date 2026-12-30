@@ -87,7 +87,7 @@ public sealed partial class CliParserGenerator
 				if (p.CollectionTargetIsSet && !p.ElementIsValueType)
 					acc.Add(ReadOnlySetInvalidElementType, diagnosticLocation, p.ElementTypeName);
 			}
-			var docs = GetMethodDocumentation(method, compilation, parseOptions);
+			var docs = Documentation.ParseMethod(Documentation.GetXml(method, compilation), parseOptions);
 			var withDocs = ApplyParamDocumentation(parameters, method, docs.ParamDocsRaw);
 			withDocs = ApplyCollectionSeparatorsFromDocumentation(withDocs, method, docs.ParamSeparators);
 			ReportFlagNames(acc, diagnosticLocation, withDocs, method);
@@ -151,7 +151,7 @@ public sealed partial class CliParserGenerator
 				if (p.CollectionTargetIsSet && !p.ElementIsValueType)
 					acc.Add(ReadOnlySetInvalidElementType, diagnosticLocation, p.ElementTypeName);
 			}
-			var docs = GetMethodDocumentation(method, compilation, parseOptions);
+			var docs = Documentation.ParseMethod(Documentation.GetXml(method, compilation), parseOptions);
 			var withDocs = ApplyParamDocumentation(parameters, method, docs.ParamDocsRaw);
 			withDocs = ApplyCollectionSeparatorsFromDocumentation(withDocs, method, docs.ParamSeparators);
 			ReportFlagNames(acc, diagnosticLocation, withDocs, method);
