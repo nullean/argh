@@ -301,6 +301,30 @@ public sealed partial class CliParserGenerator
 		return null;
 	}
 
+	/// <summary>
+	/// Whether a member of this compilation has an initializer that is a default. The <c>null!</c> or <c>default!</c> that only
+	/// silences the compiler on a non-nullable reference isn't.
+	/// </summary>
+	private static bool HasInitializer(ISymbol member, ITypeSymbol type)
+	{
+		var value = member switch
+		{
+			IPropertySymbol property => TryGetPropertyInitializerValueSyntax(property),
+			IFieldSymbol field => TryGetFieldInitializerValueSyntax(field),
+			_ => null
+		};
+		while (value is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } or ParenthesizedExpressionSyntax)
+			value = value is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)value).Expression;
+		return value is not null &&
+			!(type.IsReferenceType &&
+				(value.IsKind(SyntaxKind.NullLiteralExpression) || value.IsKind(SyntaxKind.DefaultLiteralExpression) || value.IsKind(
+					SyntaxKind.DefaultExpression
+				)));
+	}
+
+	/// <summary>The name of a member in generated code, with an <c>@</c> when it's a C# keyword.</summary>
+	private static string Identifier(string name) => SyntaxFacts.GetKeywordKind(name) == SyntaxKind.None ? name : "@" + name;
+
 	private static ExpressionSyntax? TryGetFieldInitializerValueSyntax(IFieldSymbol field)
 	{
 		foreach (var syntaxRef in field.DeclaringSyntaxReferences)
@@ -327,7 +351,7 @@ public sealed partial class CliParserGenerator
 		{
 			if (!string.Equals(m, literal, StringComparison.Ordinal))
 				continue;
-			return enumFq + "." + literal;
+			return enumFq + "." + Identifier(literal);
 		}
 
 		return literal;

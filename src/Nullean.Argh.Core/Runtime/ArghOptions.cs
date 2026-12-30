@@ -25,6 +25,13 @@ public static class ArghOptions
 			flags[option.Key] = option.Value;
 	}
 
+	/// <summary>Puts the values of the repeated options given earlier in front of those in <paramref name="flags"/>.</summary>
+	public static void AddGiven(Dictionary<string, List<string>> flags, IReadOnlyDictionary<string, List<string>> given)
+	{
+		foreach (var option in given)
+			flags[option.Key] = flags.TryGetValue(option.Key, out var values) ? [.. option.Value, .. values] : option.Value;
+	}
+
 	private static bool IsSet(Dictionary<string, string?> flags, string name, string? value) =>
 		flags.ContainsKey(name) ||
 			// A negation is a bare switch: --no-proxy <hosts> is an option of its own.

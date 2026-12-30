@@ -435,8 +435,9 @@ public sealed partial class CliParserGenerator
 			if (paramDocsRaw.IsEmpty)
 				return parameters;
 
+			// The members of an [AsParameters] type have docs of their own, and may share a name.
 			var map = new Dictionary<string, ParameterModel>();
-			foreach (var p in parameters)
+			foreach (var p in parameters.Where(static p => p.AsParametersOwnerParamName is null))
 				map[p.SymbolName] = p;
 
 			foreach (var ps in method.Parameters)
@@ -468,7 +469,7 @@ public sealed partial class CliParserGenerator
 
 			var rebuilt = ImmutableArray.CreateBuilder<ParameterModel>(parameters.Length);
 			foreach (var p in parameters)
-				rebuilt.Add(map[p.SymbolName]);
+				rebuilt.Add(p.AsParametersOwnerParamName is null ? map[p.SymbolName] : p);
 
 			return rebuilt.ToImmutable();
 		}

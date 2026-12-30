@@ -135,18 +135,22 @@ public sealed partial class CliParserGenerator
 		}
 	}
 
-	/// <summary>The <c>[Range]</c> and <c>[Env]</c> diagnostics of an options type's own and inherited members.</summary>
+	/// <summary>The type, <c>[Range]</c> and <c>[Env]</c> diagnostics of an options type's own and inherited members.</summary>
 	private static void ReportOptionsMemberIssues(INamedTypeSymbol type, DiagnosticAccumulator acc, Location location)
 	{
 		for (var t = type; t is not null && t.SpecialType != SpecialType.System_Object; t = t.BaseType)
 		{
 			foreach (var member in t.GetMembers())
 			{
-				if (member is not (IPropertySymbol or IFieldSymbol) || member.DeclaredAccessibility != Accessibility.Public || member.IsStatic)
+				if (member.DeclaredAccessibility != Accessibility.Public || member.IsStatic)
 					continue;
-				ReportRangeAttributeIssues(member, acc, location);
-				if (member is IPropertySymbol property)
+				if (member is IFieldSymbol field)
+					ParameterModel.ReportTypeIssues(field, field.Type, acc, location, out _);
+				else if (member is IPropertySymbol { GetMethod: not null, SetMethod: not null } property)
+				{
+					ParameterModel.ReportTypeIssues(property, property.Type, acc, location, out _);
 					ReportEnvironmentOnlyIssues(property, property.Type, acc, location);
+				}
 			}
 		}
 	}

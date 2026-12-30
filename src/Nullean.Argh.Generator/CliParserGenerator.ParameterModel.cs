@@ -43,6 +43,8 @@ public sealed partial class CliParserGenerator
 		EquatableArray<string> ElementEnumMemberCliNames = default,
 		string? ElementParserTypeFq = null,
 		string? ElementCustomValueTypeFq = null,
+		/// <summary>The declared element type of a collection, such as <c>int?</c>.</summary>
+		string? ElementTypeFq = null,
 		/// <summary>The <c>T</c> of the <c>IArgumentParser&lt;T&gt;</c> the custom parser is called through (see <see cref="ParserValueType"/>).</summary>
 		string? ParserValueTypeFq = null,
 		string? FullDeclaredTypeFq = null,
@@ -72,6 +74,8 @@ public sealed partial class CliParserGenerator
 		/// detectable static default. The emit uses <c>new T().PropName</c> at runtime for the initial value.
 		/// </summary>
 		bool UsesRuntimeDefault = false,
+		/// <summary>The member has the C# <c>required</c> modifier, so a <c>new T()</c> that leaves it out doesn't compile.</summary>
+		bool HasRequiredModifier = false,
 		/// <summary>
 		/// True when the source property/parameter is a nullable reference type (NRT, e.g. <c>string?</c>,
 		/// <c>FileInfo?</c>) as opposed to a value-type <c>Nullable&lt;T&gt;</c> (e.g. <c>int?</c>).
@@ -99,6 +103,8 @@ public sealed partial class CliParserGenerator
 		/// order validator skip it so it does not trigger AGH0003.
 		/// </summary>
 		bool IsOptionsInjectionCandidate = false,
+		/// <summary>The type, when the parameter can only bind if it turns out to be an options type.</summary>
+		string? UnsupportedType = null,
 		/// <summary>True for a help-only row describing one union case property (e.g. <c>--json-pretty</c>).</summary>
 		bool IsUnionCaseProp = false,
 		string? EnvVarName = null,
@@ -164,16 +170,6 @@ public sealed partial class CliParserGenerator
 				out var pFq,
 				out var cFq
 			);
-			if (
-				reportAcc is not null && reportFallbackLocation is not null && elemSk == CliScalarKind.Primitive && elemTn ==
-					"string" && IsUnsupportedScalarType(elementType, isCollectionElement: true)
-			)
-				reportAcc.Add(
-					UnsupportedParameterType,
-					reportFallbackLocation,
-					symbolName,
-					collectionType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
-				);
 			var eCliMem = elemSk == CliScalarKind.Enum ? TryGetEnumCliNames(elementType) : default;
 			var elemEnumDocs = elemSk == CliScalarKind.Enum ? TryGetEnumDocs(elementType) : default;
 			if (reportAcc is not null)
@@ -186,9 +182,10 @@ public sealed partial class CliParserGenerator
 					filesystemScalarKind: elemSk
 				);
 			var sep = TryGetCollectionSeparatorFromAttribute(attributeHost);
-			var required = isSeparateType
-				? ComputeRequiredForOptionsType(collectionType, BoolSpecialKind.None)
-				: ComputeRequired((IParameterSymbol)attributeHost, BoolSpecialKind.None);
+			// A constructor parameter's only default is null, which its declared type shows already.
+			var (required, usesRuntimeDefault, _) = isSeparateType
+				? ReadDefault(attributeHost, collectionType, BoolSpecialKind.None, null)
+				: (ComputeRequired((IParameterSymbol)attributeHost, BoolSpecialKind.None), false, null);
 			var defFq = (collectionType as INamedTypeSymbol)?.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ?? "";
 			var synopsisAliasesResolved = synopsisAliasesFromSummary.IsDefault ? ImmutableArray<string>.Empty : synopsisAliasesFromSummary;
 			var fq = collectionType.ToDisplayString(FullyQualifiedFormatWithNullableRefAnnotations);
@@ -199,13 +196,7 @@ public sealed partial class CliParserGenerator
 			if (obliviousNullDefault)
 				fq += "?";
 			var declaredNullableAnnotated = collectionType.NullableAnnotation == NullableAnnotation.Annotated || obliviousNullDefault;
-			var collValidations = ReadValidationConstraints(
-				attributeHost,
-				CliScalarKind.Collection,
-				"values",
-				isCollection: true,
-				filesystemScalarKind: elemSk
-			);
+			var collValidations = ReadValidationConstraints(attributeHost, CliScalarKind.Collection, elemTn, isCollection: true, elementScalarKind: elemSk);
 			var expandProfileElem = TryReadExpandUserProfileBeforeBind(attributeHost, elemSk);
 			// Variadic positionals and params arrays always allow zero items by C# params convention.
 			// Minimum count enforcement is handled via CollectionCountConstraint ([MinLength]).
@@ -241,6 +232,9 @@ public sealed partial class CliParserGenerator
 				ElementEnumMemberCliNames: eCliMem,
 				ElementParserTypeFq: pFq,
 				ElementCustomValueTypeFq: cFq,
+				ElementTypeFq: elementType.ToDisplayString(FullyQualifiedFormatWithNullableRefAnnotations),
+				UsesRuntimeDefault: usesRuntimeDefault,
+				HasRequiredModifier: attributeHost is not IParameterSymbol && IsRequiredMember(attributeHost),
 				FullDeclaredTypeFq: fq,
 				CollectionTargetIsArray: collectionType is IArrayTypeSymbol,
 				CollectionTargetIsSet: defFq is "global::System.Collections.Generic.IReadOnlySet<T>" or "global::System.Collections.Generic.ISet<T>" or "global::System.Collections.Generic.HashSet<T>",
@@ -298,6 +292,7 @@ public sealed partial class CliParserGenerator
 
 			var kind = isArg ? ParameterKind.Positional : ParameterKind.Flag;
 			ReportEnvironmentOnlyIssues(p, p.Type, reportAcc, reportFallbackLocation);
+			ReportTypeIssues(p, p.Type, reportAcc, reportFallbackLocation, out var unsupportedType, isParameter: true);
 			var bs = ClassifyBool(p.Type);
 			if (TryUnwrapCollectionType(p.Type, out var elemType) && bs == BoolSpecialKind.None && TryParserTypeFqFromSymbol(p) is null)
 			{
@@ -334,20 +329,7 @@ public sealed partial class CliParserGenerator
 				out var customValFq
 			);
 			if (reportAcc is not null)
-			{
 				ReportFilesystemPathAttributeIssues(p, sk, p.Name, reportAcc, reportFallbackLocation);
-				if (
-					reportFallbackLocation is not null && sk == CliScalarKind.Primitive && bs == BoolSpecialKind.None && typeName.TrimEnd('?') ==
-						"string" && IsUnsupportedScalarType(p.Type, isCollectionElement: false)
-				)
-					reportAcc.Add(
-						UnsupportedParameterType,
-						reportFallbackLocation,
-						p.Name,
-						p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
-					);
-				ReportRangeAttributeIssues(p, reportAcc, reportFallbackLocation);
-			}
 
 			var required = ComputeRequired(p, bs);
 			var defLit = TryGetDefaultLiteral(p, bs);
@@ -392,6 +374,7 @@ public sealed partial class CliParserGenerator
 				ParserValueTypeFq: ParserValueType(p, p.Type),
 				IsHidden: _paramHideHelp,
 				IsHiddenInSchema: _paramHideSchema,
+				UnsupportedType: unsupportedType,
 				IsConfirmationSkip: HasConfirmationSkipAttribute(p),
 				IsDryRun: HasDryRunAttribute(p),
 				IsCommandOutput: isOutputP,
@@ -447,15 +430,11 @@ public sealed partial class CliParserGenerator
 				out var parserFq,
 				out var customValFq
 			);
-			// A property initializer supplies a CLI default: the flag is not required on the command line.
-			// For cross-assembly types, DeclaringSyntaxReferences is empty so we can't read the initializer
-			// expression from syntax. Mark the property as using a runtime default instead of "required".
-			var isCrossAssemblyDefault = defaultValueLiteral is null && prop.DeclaringSyntaxReferences.IsEmpty;
-			var required = !isCrossAssemblyDefault && ComputeRequiredForOptionsType(prop.Type, bs) && defaultValueLiteral is null;
+			var (required, usesRuntimeDefault, defaultLiteral) = ReadDefault(prop, prop.Type, bs, defaultValueLiteral);
 			var enumDocs = sk == CliScalarKind.Enum ? TryGetEnumDocs(prop.Type) : default;
 			var enumCliNames = sk == CliScalarKind.Enum ? TryGetEnumCliNames(prop.Type) : default;
 			var validations = ReadValidationConstraints(prop, sk, typeName);
-			var defLit = QualifyOptionsEnumDefaultLiteral(defaultValueLiteral, sk, enumFq, enumMembers);
+			var defLit = QualifyOptionsEnumDefaultLiteral(defaultLiteral, sk, enumFq, enumMembers);
 			var expandProf = TryReadExpandUserProfileBeforeBind(prop, sk);
 			var unionTypeFqProp = sk == CliScalarKind.Union && prop.Type is INamedTypeSymbol unionTp
 				? unionTp.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
@@ -487,7 +466,8 @@ public sealed partial class CliParserGenerator
 				ParserValueTypeFq: ParserValueType(prop, prop.Type),
 				IsHidden: _propHideHelp,
 				IsHiddenInSchema: _propHideSchema,
-				UsesRuntimeDefault: isCrossAssemblyDefault,
+				UsesRuntimeDefault: usesRuntimeDefault,
+				HasRequiredModifier: IsRequiredMember(prop),
 				IsNullableAnnotated: prop.Type.NullableAnnotation == NullableAnnotation.Annotated ||
 					prop.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T },
 				IsConfirmationSkip: HasConfirmationSkipAttribute(prop),
@@ -541,11 +521,10 @@ public sealed partial class CliParserGenerator
 				out var parserFq,
 				out var customValFq
 			);
-			var isCrossAssemblyDefault = defaultValueLiteral is null && field.DeclaringSyntaxReferences.IsEmpty;
-			var required = !isCrossAssemblyDefault && ComputeRequiredForOptionsType(field.Type, bs) && defaultValueLiteral is null;
+			var (required, usesRuntimeDefault, defaultLiteral) = ReadDefault(field, field.Type, bs, defaultValueLiteral);
 			var enumCliNames = sk == CliScalarKind.Enum ? TryGetEnumCliNames(field.Type) : default;
 			var validations = ReadValidationConstraints(field, sk, typeName);
-			var defLit = QualifyOptionsEnumDefaultLiteral(defaultValueLiteral, sk, enumFq, enumMembers);
+			var defLit = QualifyOptionsEnumDefaultLiteral(defaultLiteral, sk, enumFq, enumMembers);
 			var expandProf = TryReadExpandUserProfileBeforeBind(field, sk);
 			var (_fieldHideHelp, _fieldHideSchema) = GetHiddenFlags(field);
 			var (_fieldEnvVar, _fieldEnvEmpty) = GetEnvAttribute(field);
@@ -572,7 +551,8 @@ public sealed partial class CliParserGenerator
 				ParserValueTypeFq: ParserValueType(field, field.Type),
 				IsHidden: _fieldHideHelp,
 				IsHiddenInSchema: _fieldHideSchema,
-				UsesRuntimeDefault: isCrossAssemblyDefault,
+				UsesRuntimeDefault: usesRuntimeDefault,
+				HasRequiredModifier: IsRequiredMember(field),
 				IsNullableAnnotated: field.Type.NullableAnnotation == NullableAnnotation.Annotated ||
 					field.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T },
 				EnvVarName: _fieldEnvVar,
@@ -624,6 +604,7 @@ public sealed partial class CliParserGenerator
 			var isArg = HasArgumentAttribute(cp);
 			var kind = isArg ? ParameterKind.Positional : ParameterKind.Flag;
 			ReportEnvironmentOnlyIssues(cp, cp.Type, reportAcc, reportFallbackLocation);
+			ReportTypeIssues(cp, cp.Type, reportAcc, reportFallbackLocation, out _);
 			var bs = ClassifyBool(cp.Type);
 			var cli = namePrefix + Naming.ToCliLongName(cp.Name);
 			var local = SafeLocalName(methodParamName + "__" + cp.Name);
@@ -680,7 +661,6 @@ public sealed partial class CliParserGenerator
 			);
 			if (reportAcc is not null)
 				ReportFilesystemPathAttributeIssues(cp, sk, cp.Name, reportAcc, cp.Locations.FirstOrDefault() ?? reportFallbackLocation);
-			ReportRangeAttributeIssues(cp, reportAcc, reportFallbackLocation);
 
 			var required = ComputeRequired(cp, bs);
 			var defLit = TryGetDefaultLiteral(cp, bs);
@@ -720,6 +700,8 @@ public sealed partial class CliParserGenerator
 				IsDryRun: HasDryRunAttribute(cp),
 				IsCommandOutput: isOutputCp,
 				CommandOutputExplicitFormats: outputFormatsCp,
+				IsHidden: GetHiddenFlags(cp).HideHelp,
+				IsHiddenInSchema: GetHiddenFlags(cp).HideSchema,
 				IsDeprecated: isDeprecatedCp,
 				DeprecationMessage: deprecationMsgCp,
 				IsNullableAnnotated: IsNullableValueType(cp.Type),
@@ -772,6 +754,7 @@ public sealed partial class CliParserGenerator
 			var isArg = HasArgumentAttribute(prop);
 			var kind = isArg ? ParameterKind.Positional : ParameterKind.Flag;
 			ReportEnvironmentOnlyIssues(prop, prop.Type, reportAcc, reportFallbackLocation);
+			ReportTypeIssues(prop, prop.Type, reportAcc, reportFallbackLocation, out _);
 			var bs = ClassifyBool(prop.Type);
 			var local = SafeLocalName(methodParamName + "__" + prop.Name);
 			var rawSummary = Documentation.GetPropertySummaryLine(prop, compilation, TryExtractFullDocumentationFromPropertyTrivia(prop));
@@ -816,13 +799,10 @@ public sealed partial class CliParserGenerator
 			);
 			if (reportAcc is not null)
 				ReportFilesystemPathAttributeIssues(prop, sk, prop.Name, reportAcc, prop.Locations.FirstOrDefault() ?? reportFallbackLocation);
-			ReportRangeAttributeIssues(prop, reportAcc, reportFallbackLocation);
 
 			var defaultValueLiteral = compilation is not null ? TryGetOptionsPropertyDefaultLiteral(prop, compilation) : null;
-			// Cross-assembly [AsParameters] types: syntax refs empty, can't read initializer.
-			var isCrossAssemblyDefault = defaultValueLiteral is null && prop.DeclaringSyntaxReferences.IsEmpty;
-			var required = !isCrossAssemblyDefault && ComputeRequiredForOptionsType(prop.Type, bs) && defaultValueLiteral is null;
-			var defLit = QualifyOptionsEnumDefaultLiteral(defaultValueLiteral, sk, enumFq, enumMembers);
+			var (required, usesRuntimeDefault, defaultLiteral) = ReadDefault(prop, prop.Type, bs, defaultValueLiteral);
+			var defLit = QualifyOptionsEnumDefaultLiteral(defaultLiteral, sk, enumFq, enumMembers);
 			var enumCliNames = sk == CliScalarKind.Enum ? TryGetEnumCliNames(prop.Type) : default;
 			var validations = ReadValidationConstraints(prop, sk, typeName);
 			var expandProf = TryReadExpandUserProfileBeforeBind(prop, sk);
@@ -855,19 +835,55 @@ public sealed partial class CliParserGenerator
 				ExpandUserProfileBeforeBind: expandProf,
 				Validations: validations,
 				ParserValueTypeFq: ParserValueType(prop, prop.Type),
-				UsesRuntimeDefault: isCrossAssemblyDefault,
+				UsesRuntimeDefault: usesRuntimeDefault,
+				HasRequiredModifier: IsRequiredMember(prop),
 				IsNullableAnnotated: prop.Type.NullableAnnotation == NullableAnnotation.Annotated ||
 					prop.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T },
 				IsConfirmationSkip: HasConfirmationSkipAttribute(prop),
 				IsDryRun: HasDryRunAttribute(prop),
 				IsCommandOutput: isOutputProp,
 				CommandOutputExplicitFormats: outputFormatsProp,
+				IsHidden: GetHiddenFlags(prop).HideHelp,
+				IsHiddenInSchema: GetHiddenFlags(prop).HideSchema,
 				IsDeprecated: isDeprecatedProp,
 				DeprecationMessage: deprecationMsgProp,
 				EnvVarName: initPropEnvVar,
 				EnvTreatEmptyAsUnset: initPropEnvEmpty
 			);
 		}
+
+		private static bool IsRequiredMember(ISymbol member) => member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true };
+
+		/// <summary>
+		/// Whether a property or field must be given, and its default otherwise: <paramref name="literal"/> when the initializer
+		/// has one, else the value it has in a new instance (<see cref="UsesRuntimeDefault"/>).
+		/// </summary>
+		private static (bool Required, bool RuntimeDefault, string? Literal) ReadDefault(ISymbol member, ITypeSymbol type, BoolSpecialKind bs, string? literal)
+		{
+			if (literal is not null)
+				return (false, false, literal);
+
+			// The constructor's parameter decides, whatever the member's initializer makes of it.
+			var parameter = ConstructorParameterOf(member);
+			if (parameter is { HasExplicitDefaultValue: true })
+				return (false, false, TryGetDefaultLiteral(parameter, bs));
+
+			// The initializer of a type in another assembly isn't readable. That of a required member can't be had from an
+			// instance, which needs a value for it.
+			var runtimeDefault = parameter is null && !IsRequiredMember(member) && (member.DeclaringSyntaxReferences.IsEmpty || HasInitializer(member, type));
+			return (!runtimeDefault && ComputeRequiredForOptionsType(type, bs), runtimeDefault, null);
+		}
+
+		/// <summary>The constructor parameter that sets a member of a type without a parameterless constructor.</summary>
+		private static IParameterSymbol? ConstructorParameterOf(ISymbol member) =>
+			member.ContainingType.InstanceConstructors.Any(IsPublicParameterless)
+				? null
+				: member
+					.ContainingType
+					.InstanceConstructors
+					.Where(static c => c.DeclaredAccessibility == Accessibility.Public)
+					.SelectMany(static c => c.Parameters)
+					.FirstOrDefault(p => string.Equals(p.Name, member.Name, StringComparison.OrdinalIgnoreCase));
 
 		private static bool ComputeRequiredForOptionsType(ITypeSymbol type, BoolSpecialKind bs)
 		{
@@ -1341,23 +1357,85 @@ public sealed partial class CliParserGenerator
 		}
 
 		/// <summary>
-		/// True when <paramref name="type"/> fell through the scalar classification as the "string" fallback although it is not
-		/// a string, and no conversion from the parsed string can exist, so the generated handler call would not compile.
-		/// Class and interface types are deliberately not reported for a bare parameter: they may be options types
-		/// that are spliced in later, or a type that string converts to (<c>object</c>, <c>IComparable</c>).
+		/// Reports a type that can't bind (AGH0041), an enum with two members of one value (AGH0055), and a <c>[Range]</c>,
+		/// <c>[UriScheme]</c> or <c>[TimeSpanRange]</c> that doesn't fit the type. A class or interface may still turn out to be an
+		/// options type when it's a parameter: <paramref name="unsupportedType"/> then has its name instead.
 		/// </summary>
-		private static bool IsUnsupportedScalarType(ITypeSymbol type, bool isCollectionElement)
+		internal static void ReportTypeIssues(
+			ISymbol host,
+			ITypeSymbol type,
+			DiagnosticAccumulator? acc,
+			Location? fallbackLocation,
+			out string? unsupportedType,
+			bool isParameter = false
+		)
 		{
-			var t = type;
-			if (t is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nn)
-				t = nn.TypeArguments[0];
-			if (t.SpecialType == SpecialType.System_String || t.TypeKind is TypeKind.Enum or TypeKind.Error or TypeKind.TypeParameter)
-				return false;
-			if (GetSimpleTypeName(t) != "string")
-				return false;
-			if (isCollectionElement)
-				return true;
-			return t.TypeKind is TypeKind.Struct or TypeKind.Delegate or TypeKind.Array or TypeKind.Pointer or TypeKind.FunctionPointer;
+			unsupportedType = null;
+			if (acc is null || fallbackLocation is null)
+				return;
+			ReportRangeAttributeIssues(host, acc, fallbackLocation);
+
+			// A parameter's diagnostics are at its command, a member's at the member.
+			var location = isParameter ? fallbackLocation : host.Locations.FirstOrDefault(static l => l.IsInSource) ?? fallbackLocation;
+			var value = BoundType(host)!;
+			foreach (var attribute in AttributesOf(host))
+			{
+				var name = attribute.AttributeClass?.ToDisplayString();
+				if (name == "Nullean.Argh.UriSchemeAttribute" && value.ToDisplayString() != "System.Uri")
+					acc.Add(UriSchemeOnNonUriParam, location, host.Name);
+				else if (name == "Nullean.Argh.TimeSpanRangeAttribute" && value.ToDisplayString() != "System.TimeSpan")
+					acc.Add(TimeSpanRangeOnNonTimeSpanParam, location, host.Name);
+			}
+
+			if (TryParserTypeFqFromSymbol(host) is not null)
+				return;
+
+			if (value is INamedTypeSymbol { TypeKind: TypeKind.Enum } en)
+			{
+				var names = GetEnumMemberCliNames(en);
+				var duplicate = (names.IsDefault ? GetEnumMemberNames(en) : names).GroupBy(static n => n, StringComparer.OrdinalIgnoreCase).FirstOrDefault(
+					static g => g.Count() > 1
+				);
+				if (duplicate is not null)
+					acc.Add(DuplicateEnumValue, location, en.Name, duplicate.Key);
+				return;
+			}
+
+			// A collection has a type of its own, and so does T?.
+			var isPlain = SymbolEqualityComparer.Default.Equals(value, type);
+			ClassifyScalarForType(value, host, ClassifyBool(value), out var kind, out var typeName, out _, out _, out _, out _);
+			var isUnsupported = kind == CliScalarKind.Union
+				? !isPlain || !isParameter
+				: kind == CliScalarKind.Primitive && typeName == "string" && !ConvertsFromString(value, StringType(host));
+			if (!isUnsupported)
+				return;
+
+			var display = type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+			if (isPlain && isParameter && value.TypeKind is TypeKind.Class or TypeKind.Interface)
+				unsupportedType = display;
+			else
+				acc.Add(UnsupportedParameterType, location, host.Name, display);
+		}
+
+		/// <summary>
+		/// Whether a string can be passed as <paramref name="type"/>. "string" is also the fallback for a type that isn't supported,
+		/// and the generated code doesn't compile when this is false. An unresolved type is the compiler's to report.
+		/// </summary>
+		private static bool ConvertsFromString(ITypeSymbol type, ITypeSymbol? stringType) =>
+			type.SpecialType is SpecialType.System_String or SpecialType.System_Object ||
+				type.TypeKind is TypeKind.Error or TypeKind.TypeParameter or TypeKind.Dynamic ||
+				(stringType is not null && stringType.AllInterfaces.Contains(type, SymbolEqualityComparer.Default)) || type
+				.GetMembers(WellKnownMemberNames.ImplicitConversionName)
+				.OfType<IMethodSymbol>()
+				.Any(static m => m.Parameters.Length == 1 && m.Parameters[0].Type.SpecialType == SpecialType.System_String);
+
+		/// <summary><c>string</c>, as <c>object.ToString()</c> returns it.</summary>
+		private static ITypeSymbol? StringType(ISymbol host)
+		{
+			var type = host.ContainingType;
+			while (type?.BaseType is { } baseType)
+				type = baseType;
+			return type?.GetMembers(nameof(ToString)).OfType<IMethodSymbol>().FirstOrDefault()?.ReturnType;
 		}
 
 		private static string GetSimpleTypeName(ITypeSymbol type)
@@ -1454,7 +1532,7 @@ public sealed partial class CliParserGenerator
 				foreach (var member in enumType.GetMembers())
 				{
 					if (member is IFieldSymbol { HasConstantValue: true } field && Equals(field.ConstantValue, v))
-						return enumFq + "." + field.Name;
+						return enumFq + "." + Identifier(field.Name);
 				}
 				return $"({enumFq})({SymbolDisplay.FormatPrimitive(v, quoteStrings: false, useHexadecimalNumbers: false)})";
 			}

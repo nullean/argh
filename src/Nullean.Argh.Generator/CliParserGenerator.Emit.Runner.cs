@@ -48,8 +48,6 @@ public sealed partial class CliParserGenerator
 		string? environmentPrefix = null
 	)
 	{
-		var anyRepeatedCollection = cmd.Parameters.Any(static p => p is { IsCollection: true, Kind: ParameterKind.Flag } && p.CollectionSeparator is null);
-
 		var failureExit = emitDtoTryParse ? "return false" : "return 2";
 		var helpMethodName = emitDtoTryParse ? null : HelpPrinterMethodForCommand(cmd);
 		var flagHelpStdErrMethodName = emitDtoTryParse || cmd.IsRootDefault ? null : $"PrintHelp_{cmd.RunMethodName}_Flag_ToStdErr";
@@ -62,8 +60,6 @@ public sealed partial class CliParserGenerator
 
 		var failure = new ParseFailure(failureExit, helpMethodName, flagHelpStdErrMethodName, parseFailureRunHint);
 		var exit = failureExit + ";";
-
-		string SetFlag(string value) => anyRepeatedCollection ? $"SetFlag(flagName, {value});" : $"flags[flagName] = {value};";
 
 		string header;
 		if (emitDtoTryParse)
@@ -96,36 +92,13 @@ public sealed partial class CliParserGenerator
 				w.Line();
 			}
 
-			EmitCliValueDeclarations(w, cmd, dtoOptionsTypeFq);
+			EmitCliValueDeclarations(w, cmd);
 
-			w.Line("var flags = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
-			if (anyRepeatedCollection)
-			{
-				w.Line("var multiFlags = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);");
-				EmitIsMultiFlagPredicate(w, cmd);
-				using (w.Block("void SetFlag(string name, string? value)"))
-				{
-					using (w.If("IsMultiFlag(name)"))
-					{
-						w.Line("if (value is null) return;");
-						w.Line("if (!multiFlags.TryGetValue(name, out var list)) { list = new List<string>(); multiFlags[name] = list; }");
-						w.Line("list.Add(value);");
-						w.Line("return;");
-					}
-
-					w.Line("flags[name] = value;");
-				}
-			}
-
+			var setFlag = EmitFlagStorage(w, cmd);
 			w.Line("var positionals = new List<string>();");
 			EmitBoolSwitchNames(w, cmd);
 			EmitCanonFlagNameMethod(w, cmd);
-			EmitShortFlagMethods(
-				w,
-				cmd,
-				multiFlagsAvailable: anyRepeatedCollection,
-				emitDtoTryParse || parseFailureRunHint is null ? null : ErrorLine(parseFailureRunHint)
-			);
+			EmitShortFlagMethods(w, cmd, runHintStatement: emitDtoTryParse || parseFailureRunHint is null ? null : ErrorLine(parseFailureRunHint));
 			EmitKnownNonBoolFlagNames(w, cmd);
 			if (!emitDtoTryParse)
 				EmitCommandRunnerFuzzyFailHelper(w, cmd, injectedOptions, flagHelpStdErrMethodName, parseFailureRunHint);
@@ -157,7 +130,7 @@ public sealed partial class CliParserGenerator
 						else if (!emitDtoTryParse)
 							w.If(unknownFlag, "return FailUnknownLongOption(flagName);");
 
-						w.Line(SetFlag("flagValue"));
+						w.Line(setFlag("flagValue"));
 						w.Line("i++;");
 					}
 
@@ -209,7 +182,7 @@ public sealed partial class CliParserGenerator
 								w.Line(exit);
 							}
 
-							w.Line(SetFlag("args[i + 1]"));
+							w.Line(setFlag("args[i + 1]"));
 							w.Line("i += 2;");
 						}
 					}
@@ -295,66 +268,42 @@ public sealed partial class CliParserGenerator
 
 			w.Line();
 			if (!injectedOptions.IsDefaultOrEmpty && injectedOptions.Any(static o => !o.FlatMembers.IsEmpty))
-				w.Line(AddGivenOptions);
+				EmitAddGivenOptions(w, injectedOptions.SelectMany(static o => o.FlatMembers));
 
-			foreach (var p in cmd.Parameters)
+			void BindFlag(ParameterModel p)
 			{
-				if (p.Kind is ParameterKind.Injected or ParameterKind.OptionsInjected or ParameterKind.Positional)
-					continue;
-
 				if (p.Kind == ParameterKind.EnvironmentOnly)
-				{
 					EmitEnvironmentOnlyBinding(w, p, p.LocalVarName, failure);
-					continue;
-				}
-
-				if (p.Special != BoolSpecialKind.None)
-				{
+				else if (p.Special != BoolSpecialKind.None)
 					EmitBoolFlagBinding(w, p, p.LocalVarName, BoolFromEnvironmentCall(p, environmentPrefix), failure);
-					continue;
-				}
-
-				if (p.ScalarKind == CliScalarKind.Union && !p.UnionIsArgument)
-				{
+				else if (p.ScalarKind == CliScalarKind.Union && !p.UnionIsArgument)
 					EmitUnionFlagAssembly(w, p, failure);
-					continue;
-				}
-
-				if (p.IsCollection && p.Kind == ParameterKind.Flag)
-				{
-					EmitBindCollectionParameter(w, p, environmentPrefix, anyRepeatedCollection, failure);
-					continue;
-				}
-
-				EmitValueFlagBinding(w, p, environmentPrefix, failure);
+				else if (p.IsCollection && p.Kind == ParameterKind.Flag)
+					EmitBindCollectionParameter(w, p, environmentPrefix, RuntimeDefault(p), failure);
+				else
+					EmitValueFlagBinding(w, p, environmentPrefix, failure);
 			}
 
-			var posIndex = 0;
-			foreach (var p in cmd.Parameters)
+			void BindArgument(ParameterModel p, int position)
 			{
-				if (p.Kind != ParameterKind.Positional)
-					continue;
-
 				if (p.IsVariadic)
 				{
-					EmitVariadicPositionalParse(w, p, posIndex, environmentPrefix, failure);
-					posIndex++;
-					continue;
+					EmitVariadicPositionalParse(w, p, position, environmentPrefix, failure);
+					return;
 				}
 
 				// Union [Argument] mode: case name is the positional; case props come from flags
 				if (p.ScalarKind == CliScalarKind.Union && p.UnionIsArgument)
 				{
-					EmitUnionArgumentAssembly(w, p, posIndex, failure);
-					posIndex++;
-					continue;
+					EmitUnionArgumentAssembly(w, p, position, failure);
+					return;
 				}
 
-				var text = $"positionals[{posIndex}]";
-				var missing = $"positionals.Count <= {posIndex}";
+				var text = $"positionals[{position}]";
+				var missing = $"positionals.Count <= {position}";
 				if (ComputeEffectiveEnvVarName(p, environmentPrefix) is { } variable)
 				{
-					w.Line($"var {ParamTemp(p, "text")} = positionals.Count > {posIndex} ? {text} : {ReadEnvironment(p, variable)};");
+					w.Line($"var {ParamTemp(p, "text")} = positionals.Count > {position} ? {text} : {ReadEnvironment(p, variable)};");
 					text = ParamTemp(p, "text");
 					missing = text + " is null";
 				}
@@ -363,15 +312,42 @@ public sealed partial class CliParserGenerator
 				{
 					EmitParseError(w, missing, ErrorLine($"Error: missing required argument {Escape(ErrorSubject(p))}."), p, failure);
 					EmitParseFromString(w, p, text, p.LocalVarName, outVarKeyword: false, failure);
-				}
-				else
-				{
-					w.If(missing, $"{p.LocalVarName} = {p.DefaultValueLiteral ?? "default!"};");
-					using (w.Else())
-						EmitParseFromString(w, p, text, p.LocalVarName, outVarKeyword: false, failure);
+					return;
 				}
 
-				posIndex++;
+				w.If(missing, $"{p.LocalVarName} = {RuntimeDefault(p) ?? p.DefaultValueLiteral ?? "default!"};");
+				using (w.Else())
+					EmitParseFromString(w, p, text, p.LocalVarName, outVarKeyword: false, failure);
+			}
+
+			var bound = cmd.Parameters.Where(static p => p.Kind is not (ParameterKind.Injected or ParameterKind.OptionsInjected)).ToList();
+			var arguments = bound.Where(static p => p.Kind == ParameterKind.Positional).ToList();
+
+			void Bind(bool withRuntimeDefault)
+			{
+				foreach (var p in bound)
+				{
+					if (p.UsesRuntimeDefault == withRuntimeDefault && p.Kind != ParameterKind.Positional)
+						BindFlag(p);
+				}
+
+				for (var i = 0; i < arguments.Count; i++)
+				{
+					if (arguments[i].UsesRuntimeDefault == withRuntimeDefault)
+						BindArgument(arguments[i], i);
+				}
+			}
+
+			Bind(withRuntimeDefault: false);
+			if (bound.Any(static p => p.UsesRuntimeDefault))
+			{
+				EmitDefaultInstances(
+					w,
+					cmd.Parameters.Where(static p => p.Kind != ParameterKind.OptionsInjected).ToList(),
+					dtoOptionsTypeFq,
+					dtoOptionsBestCtorParamOrder
+				);
+				Bind(withRuntimeDefault: true);
 			}
 
 			if (emitDtoTryParse)
@@ -390,9 +366,9 @@ public sealed partial class CliParserGenerator
 				// path included, and stays tolerant.
 				if (!cmd.Parameters.Any(static p => p.Kind == ParameterKind.Positional && p.IsVariadic))
 				{
-					using (w.If($"positionals.Count > {posIndex}"))
+					using (w.If($"positionals.Count > {arguments.Count}"))
 					{
-						w.Line($"Console.Error.WriteLine($\"Error: unexpected argument '{{positionals[{posIndex}]}}'.\");");
+						w.Line($"Console.Error.WriteLine($\"Error: unexpected argument '{{positionals[{arguments.Count}]}}'.\");");
 						if (failure.HelpMethod is not null)
 							w.Line($"{failure.HelpMethod}();");
 						w.Line($"{failure.Exit};");
@@ -687,28 +663,51 @@ public sealed partial class CliParserGenerator
 
 	private static void EmitCommandPathLiteral(CodeWriter w, CommandModel cmd) => w.Line($"var commandPath = {InlineStringArray(cmd.Path)};");
 
-	private static void EmitCliValueDeclarations(CodeWriter w, CommandModel cmd, string? rtDefaultTypeFq = null)
-	{
-		// For cross-assembly options types, seed non-nullable properties from a runtime instance.
-		// rtDefaultTypeFq covers UseGlobalOptions / UseNamespaceOptions DTO paths.
-		// AsParametersTypeFq covers [AsParameters] init-property paths from cross-assembly types.
-		var hasRtDefaults = rtDefaultTypeFq is not null && cmd.Parameters.Any(static p => p.UsesRuntimeDefault);
-		if (hasRtDefaults)
-			w.Line($"var __rt_default = new {rtDefaultTypeFq}();");
+	/// <summary>The default of a member that has it from an instance, which <see cref="EmitDefaultInstances"/> declares.</summary>
+	private static string? RuntimeDefault(ParameterModel p) => p.UsesRuntimeDefault ? $"{DefaultInstanceName(p)}.{Identifier(p.SymbolName)}" : null;
 
-		// Emit one runtime-default instance per unique cross-assembly [AsParameters] type.
-		var asParamsRtTypes = new Dictionary<string, string>(StringComparer.Ordinal);
-		foreach (var p in cmd.Parameters)
+	private static string DefaultInstanceName(ParameterModel p) => "__rt_default" + (p.AsParametersOwnerParamName is { } owner ? "_" + owner : "");
+
+	/// <summary>
+	/// The instances that defaults come from which aren't literals, or are in another assembly. What their constructors and
+	/// <c>required</c> members take is bound by now.
+	/// </summary>
+	private static void EmitDefaultInstances(
+		CodeWriter w,
+		IReadOnlyList<ParameterModel> parameters,
+		string? optionsTypeFq,
+		ImmutableArray<string>? optionsCtorParamOrder
+	)
+	{
+		foreach (var members in parameters.GroupBy(static p => p.AsParametersOwnerParamName))
 		{
-			if (!p.UsesRuntimeDefault || p.AsParametersTypeFq is null)
+			if (members.FirstOrDefault(static p => p.UsesRuntimeDefault) is not { } member || (member.AsParametersTypeFq ?? optionsTypeFq) is not { } typeFq)
 				continue;
-			if (asParamsRtTypes.ContainsKey(p.AsParametersTypeFq))
-				continue;
-			var suffix = DtoMethodSuffix(p.AsParametersTypeFq);
-			asParamsRtTypes[p.AsParametersTypeFq] = suffix;
-			w.Line($"var __rt_default_{suffix} = new {p.AsParametersTypeFq}();");
+			var ctorParameters = members.Key is null
+				? optionsCtorParamOrder
+				: members
+					.Where(static m => !m.AsParametersUseInit)
+					.OrderBy(static m => m.AsParametersMemberOrder)
+					.Select(static m => m.SymbolName)
+					.ToImmutableArray();
+			w.Line($"var {DefaultInstanceName(member)} = {DefaultInstance(typeFq, members.ToList(), ctorParameters)};");
 		}
 
+		foreach (var p in parameters)
+		{
+			if (p.UsesRuntimeDefault && !p.IsCollection)
+				w.Line($"{p.LocalVarName} = {RuntimeDefault(p)};");
+		}
+	}
+
+	private static void EmitCollectionAccumulator(CodeWriter w, ParameterModel p)
+	{
+		var type = p.CollectionTargetIsSet ? "global::System.Collections.Generic.HashSet" : "global::System.Collections.Generic.List";
+		w.Line($"var {ParamTemp(p, "acc")} = new {type}<{GetElementCSharpFq(p)}>();");
+	}
+
+	private static void EmitCliValueDeclarations(CodeWriter w, CommandModel cmd)
+	{
 		foreach (var p in cmd.Parameters)
 		{
 			if (p.Kind == ParameterKind.Injected || p.Kind == ParameterKind.OptionsInjected)
@@ -719,81 +718,13 @@ public sealed partial class CliParserGenerator
 				continue;
 
 			if (p.IsCollection && p.Kind == ParameterKind.Flag)
-			{
-				var accType = p.CollectionTargetIsSet ? "global::System.Collections.Generic.HashSet" : "global::System.Collections.Generic.List";
-				w.Line($"var {ParamTemp(p, "acc")} = new {accType}<{GetElementCSharpFq(p)}>();");
-				continue;
-			}
-
-			string initializer;
-			if (p.UsesRuntimeDefault)
-			{
-				if (hasRtDefaults && rtDefaultTypeFq is not null)
-					initializer = $"__rt_default.{p.SymbolName}";
-				else if (p.AsParametersTypeFq is not null && asParamsRtTypes.TryGetValue(p.AsParametersTypeFq, out var asParamsSuffix))
-					initializer = $"__rt_default_{asParamsSuffix}.{p.SymbolName}";
-				else
-					initializer = GetCliInitializer(p);
-			}
+				EmitCollectionAccumulator(w, p);
 			else
-				initializer = GetCliInitializer(p);
-
-			w.Line($"{GetCSharpCliType(p)} {p.LocalVarName} = {initializer};");
+				w.Line($"{GetCSharpCliType(p)} {p.LocalVarName} = {(p.UsesRuntimeDefault ? "default!" : GetCliInitializer(p))};");
 		}
 	}
 
-	private static string GetElementCSharpFq(ParameterModel p)
-	{
-		switch (p.ElementScalarKind)
-		{
-			case CliScalarKind.Enum when p.ElementEnumTypeFq is not null:
-				return p.ElementEnumTypeFq;
-			case CliScalarKind.FileInfo:
-				return "global::System.IO.FileInfo";
-			case CliScalarKind.DirectoryInfo:
-				return "global::System.IO.DirectoryInfo";
-			case CliScalarKind.FileSystemInfo:
-				return "global::System.IO.FileSystemInfo";
-			case CliScalarKind.Uri:
-				return "global::System.Uri";
-			case CliScalarKind.Glob:
-				return "global::Nullean.Argh.Glob";
-			case CliScalarKind.CustomParser when p.ElementCustomValueTypeFq is not null:
-				return p.ElementCustomValueTypeFq;
-			case CliScalarKind.Parsable or CliScalarKind.ParsableNumber:
-				return GetCSharpCliType(ForElementParsing(p));
-			default:
-				break;
-		}
-
-		return p.ElementTypeName switch
-		{
-			"string" => "string",
-			"int" => "int",
-			"long" => "long",
-			"float" => "float",
-			"double" => "double",
-			"decimal" => "decimal",
-			"bool" => "bool",
-			"byte" => "byte",
-			"char" => "char",
-			"Guid" => "global::System.Guid",
-			"byte?" => "byte?",
-			"char?" => "char?",
-			"Guid?" => "global::System.Guid?",
-			"DateTime" => "global::System.DateTime",
-			"DateTimeOffset" => "global::System.DateTimeOffset",
-			"TimeSpan" => "global::System.TimeSpan",
-			"DateOnly" => "global::System.DateOnly",
-			"TimeOnly" => "global::System.TimeOnly",
-			"DateTime?" => "global::System.DateTime?",
-			"DateTimeOffset?" => "global::System.DateTimeOffset?",
-			"TimeSpan?" => "global::System.TimeSpan?",
-			"DateOnly?" => "global::System.DateOnly?",
-			"TimeOnly?" => "global::System.TimeOnly?",
-			_ => "string"
-		};
-	}
+	private static string GetElementCSharpFq(ParameterModel p) => p.ElementTypeFq ?? "string";
 
 	private static ParameterModel ForElementParsing(ParameterModel p) =>
 		p with
@@ -843,7 +774,7 @@ public sealed partial class CliParserGenerator
 		}
 
 		w.Line($"var {countVar} = {given}.Count > {start} ? {given}.Count - {start} : 0;");
-		w.Line($"var {arrVar} = new {GetCSharpCliType(elemModel)}[{countVar}];");
+		w.Line($"var {arrVar} = new {GetElementCSharpFq(p)}[{countVar}];");
 		using (w.For($"var {vi} = 0; {vi} < {countVar}; {vi}++"))
 		{
 			if (p.ElementScalarKind == CliScalarKind.Primitive && p.ElementTypeName == "string")
@@ -852,7 +783,7 @@ public sealed partial class CliParserGenerator
 				EmitParseFromString(w, elemModel, $"{given}[{start} + {vi}]", $"{arrVar}[{vi}]", outVarKeyword: false, failure);
 		}
 
-		w.Line($"{p.LocalVarName} = {arrVar};");
+		w.Line($"{p.LocalVarName} = {(RuntimeDefault(p) is { } unset ? $"{countVar} == 0 ? {unset} : {arrVar}" : arrVar)};");
 	}
 
 	private static string GetCSharpCliType(ParameterModel p)
@@ -1215,6 +1146,9 @@ public sealed partial class CliParserGenerator
 			EmitPrimitiveScalarParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
 	}
 
+	/// <summary>An empty value of an optional path, URI or glob: its default from an instance, which the target already holds, else null.</summary>
+	private static string EmptyValue(ParameterModel p, string targetVar) => p.UsesRuntimeDefault ? targetVar : "null";
+
 	/// <summary><c>var target = value;</c> when declaring the target, <c>target = value;</c> otherwise.</summary>
 	private static void EmitAssign(CodeWriter w, bool declare, string targetVar, string value) =>
 		w.Line(declare ? $"var {targetVar} = {value};" : $"{targetVar} = {value};");
@@ -1240,7 +1174,7 @@ public sealed partial class CliParserGenerator
 			{
 				var memberName = p.EnumMemberNames[i];
 				var cliName = ResolveEnumMemberCliName(p.EnumMemberCliNames, i, memberName);
-				w.Line($"case {Quote(cliName.ToLowerInvariant())}: {evVar} = {p.EnumTypeFq}.{memberName}; {evParsed} = true; break;");
+				w.Line($"case {Quote(cliName.ToLowerInvariant())}: {evVar} = {p.EnumTypeFq}.{Identifier(memberName)}; {evParsed} = true; break;");
 			}
 		}
 
@@ -1273,7 +1207,7 @@ public sealed partial class CliParserGenerator
 		if (!p.IsRequired)
 		{
 			var tmp = ParamTemp(p, "nullable" + infoType);
-			w.Line($"{GetCSharpCliType(p)} {tmp} = null;");
+			w.Line($"{GetCSharpCliType(p)} {tmp} = {EmptyValue(p, targetVar)};");
 			using (w.If($"!string.IsNullOrWhiteSpace({rawExpr})"))
 			{
 				var optionalSource = PathSource();
@@ -1299,7 +1233,7 @@ public sealed partial class CliParserGenerator
 		if (!p.IsRequired)
 		{
 			var tmp = ParamTemp(p, "nullableFsi");
-			w.Line($"{GetCSharpCliType(p)} {tmp} = null;");
+			w.Line($"{GetCSharpCliType(p)} {tmp} = {EmptyValue(p, targetVar)};");
 			w.If($"!string.IsNullOrWhiteSpace({rawExpr})", $"{tmp} = {value};");
 			value = tmp;
 		}
@@ -1348,7 +1282,7 @@ public sealed partial class CliParserGenerator
 		if (!p.IsRequired)
 		{
 			var tmp = ParamTemp(p, "nullableGlob");
-			w.Line($"{GetCSharpCliType(p)} {tmp} = null;");
+			w.Line($"{GetCSharpCliType(p)} {tmp} = {EmptyValue(p, targetVar)};");
 			using (w.If($"!string.IsNullOrWhiteSpace({rawExpr})"))
 			{
 				EmitParseError(w, tryParseFails, error, p, failure);
@@ -1371,7 +1305,7 @@ public sealed partial class CliParserGenerator
 		if (!p.IsRequired)
 		{
 			var tmpUri = ParamTemp(p, "nullableUriParsed");
-			w.Line($"{GetCSharpCliType(p)} {tmpUri} = null;");
+			w.Line($"{GetCSharpCliType(p)} {tmpUri} = {EmptyValue(p, targetVar)};");
 			using (w.If($"!string.IsNullOrWhiteSpace({rawExpr})"))
 			{
 				EmitParseError(w, tryCreateFails, InvalidValueError("URI", p, rawExpr), p, failure);
@@ -1624,7 +1558,7 @@ public sealed partial class CliParserGenerator
 				{
 					var member = prop.EnumMemberNames[i];
 					var cli = ResolveEnumMemberCliName(prop.EnumMemberCliNames, i, member);
-					w.Line($"case {Quote(cli.ToLowerInvariant())}: {parsedVar} = {prop.EnumTypeFq}.{member}; break;");
+					w.Line($"case {Quote(cli.ToLowerInvariant())}: {parsedVar} = {prop.EnumTypeFq}.{Identifier(member)}; break;");
 				}
 
 				EmitInvalidDefaultCase(w, invalidValue, helpRow, failure);

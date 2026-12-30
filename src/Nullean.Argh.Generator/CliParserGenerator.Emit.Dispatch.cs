@@ -281,7 +281,7 @@ public sealed partial class CliParserGenerator
 		var sorted = entries.OrderBy(e => e.Name, StringComparer.Ordinal).ToList();
 
 		var pathPrefix = path.IsDefaultOrEmpty ? "" : string.Join(" ", path) + " ";
-		var nsHelp = path.IsDefaultOrEmpty ? "--help" : Escape(string.Join(" ", path)) + " --help";
+		var nsHelp = path.IsDefaultOrEmpty ? "--help" : EscapeInterpolated(string.Join(" ", path)) + " --help";
 		var nsUsage = $"Console.Error.WriteLine($\"Run '{{__app}} {nsHelp}' for usage.\");";
 
 		using (w.Block($"private static void {UnknownCommandMethodName(path)}(string __tok)"))
@@ -309,9 +309,9 @@ public sealed partial class CliParserGenerator
 			using (w.ElseIf("__matches.Count == 1"))
 			{
 				w.Line("var __m = __matches[0];");
-				w.Line($"Console.Error.WriteLine($\"Error: unknown {kind} '{{__tok}}'. Did you mean '{Escape(pathPrefix)}{{__m}}'?\");");
+				w.Line($"Console.Error.WriteLine($\"Error: unknown {kind} '{{__tok}}'. Did you mean '{EscapeInterpolated(pathPrefix)}{{__m}}'?\");");
 				w.Line("Console.Error.WriteLine();");
-				w.Line($"Console.Error.WriteLine($\"Run '{{__app}} {Escape(pathPrefix)}{{__m}} --help' for usage.\");");
+				w.Line($"Console.Error.WriteLine($\"Run '{{__app}} {EscapeInterpolated(pathPrefix)}{{__m}} --help' for usage.\");");
 				w.Line(nsUsage);
 			}
 
@@ -326,7 +326,7 @@ public sealed partial class CliParserGenerator
 				}
 
 				w.Line("Console.Error.WriteLine();");
-				w.Line($"Console.Error.WriteLine($\"Run '{{__app}} {Escape(pathPrefix)}<command> --help' for usage.\");");
+				w.Line($"Console.Error.WriteLine($\"Run '{{__app}} {EscapeInterpolated(pathPrefix)}<command> --help' for usage.\");");
 				w.Line(nsUsage);
 			}
 		}
@@ -479,8 +479,14 @@ public sealed partial class CliParserGenerator
 		if (HasOptions(app))
 		{
 			w.Line("/// <summary>The global and namespace options given so far on the command line, as text.</summary>");
-			w.Line("private static Dictionary<string, string?> s_givenOptions = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
+			w.Line($"private static Dictionary<string, string?> s_givenOptions = {NewFlags};");
 			w.Line();
+			if (HasRepeatedOption(app))
+			{
+				w.Line("/// <summary>The values of the repeated options given so far on the command line.</summary>");
+				w.Line($"private static Dictionary<string, List<string>> s_givenValues = {NewMultiFlags};");
+				w.Line();
+			}
 		}
 
 		w.Arrow("public static Task<int> RunAsync(string[] args)", "ArghRuntime.RunWithCancellationAsync(ct => RunCoreAsync(args, ct))");
@@ -541,6 +547,12 @@ public sealed partial class CliParserGenerator
 			static n => n.node.CommandNamespaceOptionsModel is { FlattenedMembers.IsEmpty: false }
 		);
 
+	private static bool HasRepeatedOption(AppEmitModel app) =>
+		app.GlobalOptionsModel is { } global && global.FlattenedMembers.Any(IsRepeatedFlag) || EnumerateCommandNamespaceNodesWithPath(
+			app.Root,
+			ImmutableArray<string>.Empty
+		).Any(static n => n.node.CommandNamespaceOptionsModel is { } options && options.FlattenedMembers.Any(IsRepeatedFlag));
+
 	private static string CommandNamespaceOptionsParseMethodName(ImmutableArray<string> path) =>
 		"TryParseCommandNamespaceOptions_" + CommandNamespacePathKey(path);
 
@@ -587,7 +599,9 @@ public sealed partial class CliParserGenerator
 			EmitRootPowerShellBlock(w);
 			w.Line("var idx = new int[1];");
 			if (HasOptions(app))
-				w.Line("s_givenOptions = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);");
+				w.Line($"s_givenOptions = {NewFlags};");
+			if (HasRepeatedOption(app))
+				w.Line($"s_givenValues = {NewMultiFlags};");
 			if (HasLeadingOptions(app))
 				w.Line($"if (!{GlobalOptionsParseMethodName}(args, idx, \"\")) return 2;");
 

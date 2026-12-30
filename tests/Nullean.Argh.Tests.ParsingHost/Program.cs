@@ -12,6 +12,7 @@ app.Map("flags", Handlers.Flags);
 app.Map("tags", Handlers.Tags);
 app.Map("need-tags", Handlers.NeedTags);
 app.Map("items", Handlers.Items);
+app.Map("secrets", Handlers.Secrets);
 app.Map("file", Handlers.File);
 app.Map("folder", Handlers.Folder);
 app.Map("any-path", Handlers.AnyPath);

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AwesomeAssertions;
 using Nullean.Argh.IntegrationTests.Infrastructure;
 
@@ -154,6 +155,29 @@ public class ParsingTests
 	{
 		ShouldFail("", "size --width 9", "--width: value must be between 1 and 5.", "size ");
 		ShouldPrint("HEIGHT=7", "size", "[2] [7]");
+	}
+
+	[Test]
+	public void Hidden_members_and_unions_are_not_shown()
+	{
+		ShouldPrint("", "secrets --code a --pin b --output html --html-indent 1", "[a] [1] [b] [Html { Indent = 1, Title =  }]");
+		foreach (var args in new[] { "secrets --help", "__complete bash -- secrets --" })
+			Run("", args).Out.Should().Contain("--shown").And.NotContainAny("--code", "--pin", "--output", "--html", "--csv");
+
+		using var schema = JsonDocument.Parse(Run("", "__schema").Out);
+		schema
+			.RootElement
+			.GetProperty("commands")
+			.EnumerateArray()
+			.Single(static c => c.GetProperty("name").GetString() == "secrets")
+			.GetProperty("parameters")
+			.EnumerateArray()
+			.Where(static p => !p.TryGetProperty("hidden", out var hidden) || !hidden.GetBoolean())
+			.Select(static p => p.GetProperty("name").GetString())
+			.Should()
+			.Contain("shown")
+			.And
+			.BeSubsetOf(["shown", "quiet"]);
 	}
 
 	[Test]

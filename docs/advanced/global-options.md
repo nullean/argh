@@ -38,6 +38,7 @@ An options type can be a class or a record. The generator binds:
 - records and classes that inherit from another options type
 - `init` and `required` members, and constructor parameters, with the defaults the constructor declares
 - one type used in more than one scope, such as `Options` as the global options and as the options of a namespace
+- collections: a repeated flag takes the values given before and after the command, `myapp --tag a run --tag b`
 
 A `required` member or a constructor parameter without a default is a required option.
 

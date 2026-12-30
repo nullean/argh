@@ -40,6 +40,12 @@ public record Target([Argument] string Name);
 
 public record Size([property: Range(1, 5)] int Width = 2, [property: Env("PARSING_HEIGHT")] int Height = 3);
 
+public record Secret([property: Hidden(Schema = true)] string Code = "c", int Shown = 1)
+{
+	[Hidden(Schema = true)]
+	public string? Pin { get; init; }
+}
+
 public record Html([property: Range(1, 5)] int Indent = 2, [MaxLength(3)] string? Title = null);
 
 public record Csv([Range(1, 9)] int Columns, [AllowedValues(",", ";")] string Separator = ",");
@@ -94,6 +100,11 @@ internal static class Handlers
 
 	[NoOptionsInjection]
 	public static void Sized([AsParameters] Size size) => Print(size.Width, size.Height);
+
+	/// <summary>Has members and a union that are hidden.</summary>
+	[NoOptionsInjection]
+	public static void Secrets([AsParameters] Secret secret, [Hidden(Schema = true)] Output output = default) =>
+		Print(secret.Code, secret.Shown, secret.Pin, output.Value);
 
 	[NoOptionsInjection]
 	public static void Convert(Output output) => Print(output.Value);
