@@ -137,7 +137,8 @@ public static Task Delete([ConfirmationSkip] bool yes = false) { … }
   give no short names or descriptions there.
 - The generator reads registrations at build time: names must be string literals or constants (`AGH0050`), handlers
   lambdas or non-private methods, not local functions (`AGH0002`), and `MapNamespace` callbacks lambdas (`AGH0051`).
-- `UseMiddleware` takes a type (`UseMiddleware<T>()`); an inline delegate is not emitted (`AGH0006`).
+- `UseMiddleware` takes a type (`UseMiddleware<T>()`); an inline delegate is not emitted (`AGH0006`). In a
+  `MapNamespace` callback it wraps only the commands of that namespace.
 - Exit code `2` means a parse error (unknown command, missing or invalid value). Argh prints the error, the flag's
   help line and a "did you mean" suggestion itself, so do not catch it.
 - `myapp __schema` prints a JSON description of the whole CLI; `myapp __completion bash|zsh|fish|powershell` prints a

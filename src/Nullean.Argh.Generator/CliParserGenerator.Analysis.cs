@@ -30,7 +30,7 @@ public sealed partial class CliParserGenerator
 		{
 			if (diagnostics.IsEmpty)
 				return null;
-			analyzed = new AIUnregistered(invocation.SyntaxTree.FilePath, invocation.SpanStart);
+			analyzed = new AIUnregistered(invocation.SyntaxTree.FilePath, GetPosition(invocation));
 		}
 		return analyzed with
 		{
@@ -43,6 +43,10 @@ public sealed partial class CliParserGenerator
 	/// <summary>The name of the called method. In a chain of calls, every call starts where the first one does.</summary>
 	private static Location GetNameLocation(InvocationExpressionSyntax invocation) =>
 		invocation.Expression is MemberAccessExpressionSyntax member ? member.Name.GetLocation() : invocation.GetLocation();
+
+	/// <summary>Where a call comes in the order of registrations: at its method name, for the same reason.</summary>
+	private static int GetPosition(InvocationExpressionSyntax invocation) =>
+		invocation.Expression is MemberAccessExpressionSyntax member ? member.Name.SpanStart : invocation.SpanStart;
 
 	/// <summary>The argument for a parameter of <paramref name="method"/>, which can be given by position or by name.</summary>
 	private static ExpressionSyntax? GetArgument(InvocationExpressionSyntax invocation, IMethodSymbol method, string parameterName)
@@ -110,7 +114,7 @@ public sealed partial class CliParserGenerator
 	)
 	{
 		var filePath = invocation.SyntaxTree.FilePath;
-		var spanStart = invocation.SpanStart;
+		var spanStart = GetPosition(invocation);
 		var parseOpts = invocation.SyntaxTree.Options as CSharpParseOptions ?? CSharpParseOptions.Default;
 
 		switch (method.Name)
@@ -141,15 +145,12 @@ public sealed partial class CliParserGenerator
 				{
 					if (method.TypeArguments[0] is not INamedTypeSymbol mwType || mwType.TypeKind == TypeKind.Error)
 						return null;
-					var reg = new GlobalMiddlewareRegistration(
-						mwType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-						HasPublicParameterlessCtor(mwType)
-					);
+					var reg = new MiddlewareRegistration(mwType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), HasPublicParameterlessCtor(mwType));
 					return new AIUseMiddleware(filePath, spanStart, reg);
 				}
 			case "UseMiddleware":
 				// Inline delegate — diagnostic will be reported by TryBuildAppEmitModel (option 2 from plan).
-				return new AIUseMiddleware(filePath, spanStart, new GlobalMiddlewareRegistration("", false));
+				return new AIUseMiddleware(filePath, spanStart, new MiddlewareRegistration("", false));
 			case "Map" or "MapTransient" or "MapScoped" or "MapSingleton" when method.IsGenericMethod && method.TypeArguments.Length > 0:
 				{
 					if (method.TypeArguments[0] is not INamedTypeSymbol named || named.TypeKind == TypeKind.Error)
@@ -261,7 +262,7 @@ public sealed partial class CliParserGenerator
 		if (ReadHandler(semanticModel, handlerExpr, acc) is not { } handler)
 			return null;
 		var command = CommandModel.FromRootMethod(handler, parseOpts, ImmutableArray<string>.Empty, acc, invocation.GetLocation(), semanticModel.Compilation);
-		return new AIMapRootCommand(invocation.SyntaxTree.FilePath, invocation.SpanStart, command, isNamespaceRoot);
+		return new AIMapRootCommand(invocation.SyntaxTree.FilePath, GetPosition(invocation), command, isNamespaceRoot);
 	}
 
 	/// <summary>The method a handler argument names, or its lambda. Null, and reported, when the generated code can't call it.</summary>
@@ -392,7 +393,7 @@ public sealed partial class CliParserGenerator
 		var (hideInHelp, hideInSchema) = entryType is not null ? GetHiddenFlags(entryType) : (false, false);
 		return new AIMapNamespace(
 			invocation.SyntaxTree.FilePath,
-			invocation.SpanStart,
+			GetPosition(invocation),
 			segmentName,
 			bodyStart,
 			bodyEnd,
@@ -479,17 +480,6 @@ public sealed partial class CliParserGenerator
 		}
 
 		var app = new AppEmitModel();
-
-		// Collect global middleware from root UseMiddleware invocations.
-		var mwBuilder = ImmutableArray.CreateBuilder<GlobalMiddlewareRegistration>();
-		foreach (var ai in rootAnalyzed)
-		{
-			if (ai is AIUseMiddleware { Registration: { TypeFq: { Length: > 0 } } reg })
-				mwBuilder.Add(reg);
-			else if (ai is AIUseMiddleware { Registration: { TypeFq: "" } })
-				context.ReportDiagnostic(DiagnosticInfo.Create(UseMiddlewareDelegateNotSupported, ai.Span.ToLocation()));
-		}
-		app.GlobalMiddleware = mwBuilder.ToImmutable();
 
 		foreach (var ai in rootAnalyzed)
 		{
@@ -596,8 +586,6 @@ public sealed partial class CliParserGenerator
 				continue;
 			if (!string.Equals(ns.FilePath, ai.FilePath, StringComparison.Ordinal))
 				continue;
-			// Inclusive lower bound: for expression-bodied lambdas (e.g. g => g.MapNamespace(...)),
-			// the nested invocation's SpanStart equals the lambda body's SpanStart and must count as inside.
 			if (ai.SpanStart >= ns.LambdaBodyStart && ai.SpanStart < ns.LambdaBodyEnd)
 				return true;
 		}
@@ -693,8 +681,11 @@ public sealed partial class CliParserGenerator
 						node.RootCommand = prefixedRoot;
 						break;
 					}
-				case AIUseMiddleware:
-					// Handled at root level for global middleware (done before this method is called).
+				case AIUseMiddleware { Registration.TypeFq: "" }:
+					context.ReportDiagnostic(DiagnosticInfo.Create(UseMiddlewareDelegateNotSupported, ai.Span.ToLocation()));
+					break;
+				case AIUseMiddleware { Registration: var middleware }:
+					node.Middleware.Add(middleware);
 					break;
 				case AIMapNamespace { SegmentName: { } segment } ns:
 					ReportName(context, segment, isRoot, ai.Span);

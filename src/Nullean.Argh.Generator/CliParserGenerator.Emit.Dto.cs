@@ -130,7 +130,7 @@ public sealed partial class CliParserGenerator
 		EmitCommandRunner(
 			w,
 			syn,
-			ImmutableArray<GlobalMiddlewareRegistration>.Empty,
+			ImmutableArray<MiddlewareRegistration>.Empty,
 			emitDtoTryParse: true,
 			dtoLenient: true,
 			dtoMethodName: lenientName,
@@ -142,7 +142,7 @@ public sealed partial class CliParserGenerator
 		EmitCommandRunner(
 			w,
 			syn,
-			ImmutableArray<GlobalMiddlewareRegistration>.Empty,
+			ImmutableArray<MiddlewareRegistration>.Empty,
 			emitDtoTryParse: true,
 			dtoLenient: false,
 			dtoMethodName: strictName,

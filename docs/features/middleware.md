@@ -26,6 +26,16 @@ Runs for every command:
 app.UseMiddleware<TimingMiddleware>();
 ```
 
+## Namespace middleware
+
+Runs for every command of a namespace, those of nested namespaces and its default command included:
+
+```csharp
+app.MapNamespace<AdminCommands>("admin", admin => admin.UseMiddleware<RequireAdminMiddleware>());
+```
+
+Global middleware runs outermost, then that of each namespace along the route, then that of the handler. Within one scope, the first one registered runs outermost.
+
 ## Per-handler middleware
 
 Apply via attribute on the method:

@@ -50,7 +50,7 @@ public sealed partial class CliParserGenerator
 						command,
 						app.GlobalOptionsModel,
 						GetNamespaceOptions(app, command.RoutePrefix).ToImmutableArray(),
-						app.GlobalMiddleware,
+						GetMiddleware(app, command.RoutePrefix),
 						app.EnvironmentPrefix,
 						TransformRemarksInnerXmlForHelp(command.RemarksInnerXml, command, app.AllCommands, AssemblyName)
 					)
@@ -83,6 +83,10 @@ public sealed partial class CliParserGenerator
 		public ImmutableArray<BoundTypeInput> BoundTypes { get; } = ImmutableArray<BoundTypeInput>.Empty;
 	}
 
+	/// <summary>The middleware of the app and of the namespaces along a route, outermost first.</summary>
+	private static ImmutableArray<MiddlewareRegistration> GetMiddleware(AppEmitModel app, ImmutableArray<string> routePrefix) =>
+		[.. app.Root.Middleware, .. GetNamespaces(app, routePrefix).SelectMany(static n => n.Node.Middleware)];
+
 	/// <summary>Everything the code of one command is generated from. Anything added here regenerates the command when it changes.</summary>
 	private sealed record CommandInput(
 		string HintName,
@@ -93,7 +97,8 @@ public sealed partial class CliParserGenerator
 		OptionsTypeModel? GlobalOptions,
 		/// <summary>The options of the namespaces along the command's route.</summary>
 		EquatableArray<NamespaceOptions> NamespaceOptions,
-		EquatableArray<GlobalMiddlewareRegistration> GlobalMiddleware,
+		/// <summary>The middleware of the app and of the namespaces along the command's route, outermost first.</summary>
+		EquatableArray<MiddlewareRegistration> Middleware,
 		string? EnvironmentPrefix,
 		/// <summary>The remarks with references to other commands resolved.</summary>
 		string? HelpRemarksXml

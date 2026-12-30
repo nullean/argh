@@ -168,7 +168,7 @@ public sealed partial class CliParserGenerator
 
 		return new AIMapAlias(
 			invocation.SyntaxTree.FilePath,
-			invocation.SpanStart,
+			GetPosition(invocation),
 			SplitAliasPath(new[] { from }),
 			SplitAliasPath(new[] { to }),
 			visible,
