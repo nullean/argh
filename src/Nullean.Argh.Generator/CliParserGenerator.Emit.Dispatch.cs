@@ -670,6 +670,10 @@ public sealed partial class CliParserGenerator
 		var maxOptWidthRoot = Math.Min(widthCandidatesGlobalRoot.Max(), 40);
 		maxOptWidthRoot = Math.Max(maxOptWidthRoot, "-h, --help".Length);
 
+		var showsGlobals = app.Root.RootCommand is not null || app.Root.RootAlias is not null;
+		var environmentOnly = EnvironmentOnlyRows(
+			OptionsMembers(showsGlobals ? app.GlobalOptionsModel : null).Concat(app.Root.RootCommand?.Parameters.AsEnumerable() ?? [])
+		);
 		var (rootNsRows, rootCmdRows) = HelpListingRows(app, app.Root, ImmutableArray<string>.Empty);
 
 		using (w.Block("private static void PrintRootHelp()"))
@@ -693,6 +697,11 @@ public sealed partial class CliParserGenerator
 			w.Line(HelpBuiltInRow("--version", maxOptWidthRoot, "Show version."));
 			EmitHelpOptionRows(w, rootGlobalFlags, maxOptWidthRoot);
 			w.Line(HelpBlankLine);
+			if (environmentOnly.Count > 0)
+			{
+				EmitEnvironmentVariablesSection(w, environmentOnly);
+				w.Line(HelpBlankLine);
+			}
 			if (rootNsRows.Count > 0)
 			{
 				w.Line(HelpSection("Namespaces:"));
@@ -754,6 +763,14 @@ public sealed partial class CliParserGenerator
 		var maxOptWidth = Math.Min(widthCandidatesNs.Max(), 40);
 		maxOptWidth = Math.Max(maxOptWidth, "-h, --help".Length);
 
+		// Shown where the option sections are: with a default command or a documented namespace.
+		var environmentOnly = EnvironmentOnlyRows(
+			showNamespaceScopedOptionSections
+				? OptionsMembers(app.GlobalOptionsModel)
+					.Concat(GetCommandNamespaceOptionChain(app, path).SelectMany(static o => o.Model.FlattenedMembers))
+					.Concat(node.RootCommand?.Parameters.AsEnumerable() ?? [])
+				: []
+		);
 		var (childNsRows, childCmdRows) = HelpListingRows(app, node, path);
 
 		using (w.Block($"private static void PrintHelp_CommandNamespace_{key}()"))
@@ -785,6 +802,12 @@ public sealed partial class CliParserGenerator
 					EmitHelpOptionRows(w, gRows, maxOptWidth);
 					w.Line(HelpBlankLine);
 				}
+			}
+
+			if (environmentOnly.Count > 0)
+			{
+				EmitEnvironmentVariablesSection(w, environmentOnly);
+				w.Line(HelpBlankLine);
 			}
 
 			if (childNsRows.Count > 0)

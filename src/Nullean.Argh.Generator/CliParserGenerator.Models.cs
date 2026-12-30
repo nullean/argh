@@ -349,7 +349,9 @@ public sealed partial class CliParserGenerator
 		/// but is skipped by value-declaration and binding emission (the value is obtained from a
 		/// locally-reconstructed options instance instead).
 		/// </summary>
-		OptionsInjected
+		OptionsInjected,
+		/// <summary>An option with no flag, read from its environment variable: <c>[Env(Only = true)]</c>.</summary>
+		EnvironmentOnly
 	}
 
 	private enum CliScalarKind

@@ -74,6 +74,23 @@ A boolean value on the command line, such as `--flag=<value>`, `-f=<value>` or a
 
 The command line wins over the environment variable; the environment variable wins over the default.
 
+## Options read only from the environment
+
+For a secret, `[Env(…, Only = true)]` leaves out the flag, so the value can't end up in shell history or a process list:
+
+```csharp
+public static int Migrate(string server, [Env("DB_PASSWORD", Only = true)] string password) { … }
+```
+
+```
+Environment variables:
+  DB_PASSWORD  [required] The database password.
+```
+
+The value is parsed and validated like any option. A missing or invalid one is an error that names the variable and never shows its value. `--password` is an unknown option, and the error says which variable to set.
+
+It works on parameters, `[AsParameters]` members, and global and namespace options, but not on an `[Argument]`, a collection or a union (`AGH0048`). `AGH0049` reports an empty variable name.
+
 ## Required vs optional
 
 Parameters without a default value are required flags. Parameters with a default value are optional.

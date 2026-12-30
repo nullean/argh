@@ -19,6 +19,7 @@
     <ProjectReference Include="..\Nullean.Argh.Tests.AliasHost\Nullean.Argh.Tests.AliasHost.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Nullean.Argh.Tests.HostedHost\Nullean.Argh.Tests.HostedHost.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Nullean.Argh.Tests.BoolHost\Nullean.Argh.Tests.BoolHost.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\Nullean.Argh.Tests.EnvironmentHost\Nullean.Argh.Tests.EnvironmentHost.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Nullean.Argh.Tests.NetstandardHost\Nullean.Argh.Tests.NetstandardHost.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\Nullean.Argh.Tests.NetstandardHost.NullableDisabled\Nullean.Argh.Tests.NetstandardHost.NullableDisabled.csproj" ReferenceOutputAssembly="false" />
     <!-- Builds every target framework of the multi-targeted host (the outer build), not just the nearest one. -->
@@ -61,6 +62,7 @@
       <_HostedHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.HostedHost', '$(_CliHostCfg)'))\</_HostedHostDir>
       <_BoolHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.BoolHost', '$(_CliHostCfg)'))\</_BoolHostDir>
       <_PowerShellHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.PowerShellHost', '$(_CliHostCfg)'))\</_PowerShellHostDir>
+      <_EnvironmentHostDir>$([System.IO.Path]::Combine('$(ArtifactsPath)', 'bin', 'Nullean.Argh.Tests.EnvironmentHost', '$(_CliHostCfg)'))\</_EnvironmentHostDir>
     </PropertyGroup>
     <ItemGroup>
       <_CliHostFiles Include="$(_CliHostDir)*.*" Exclude="$(_CliHostDir)*.pdb" />
@@ -70,6 +72,7 @@
       <_HostedHostFiles Include="$(_HostedHostDir)**" Exclude="$(_HostedHostDir)**\*.pdb" />
       <_CliHostFiles Include="$(_BoolHostDir)Nullean.Argh.Tests.BoolHost.*" Exclude="$(_BoolHostDir)*.pdb" />
       <_CliHostFiles Include="$(_PowerShellHostDir)psapp.*" Exclude="$(_PowerShellHostDir)*.pdb" />
+      <_CliHostFiles Include="$(_EnvironmentHostDir)Nullean.Argh.Tests.EnvironmentHost.*" Exclude="$(_EnvironmentHostDir)*.pdb" />
     </ItemGroup>
     <Copy SourceFiles="@(_CliHostFiles)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" Condition="'@(_CliHostFiles)' != ''" />
     <Copy SourceFiles="@(_HostedHostFiles)" DestinationFiles="@(_HostedHostFiles->'$(OutDir)hosted\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />

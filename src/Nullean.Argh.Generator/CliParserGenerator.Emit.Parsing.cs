@@ -11,8 +11,16 @@ public sealed partial class CliParserGenerator
 	/// <summary>
 	/// The body of a local <c>FailUnknownLongOption(flagName)</c>: the error, with the closest known flags when any are
 	/// near (each with its help row when there's a <paramref name="flagHelpMethod"/>), then the run hint; it returns <paramref name="result"/>.
+	/// For an environment-only option among <paramref name="parameters"/>, the error names its variable.
 	/// </summary>
-	private static void EmitUnknownLongOptionBody(CodeWriter w, string? flagHelpMethod, string? runHintStatement, string result)
+	private static void EmitUnknownLongOptionBody(
+		CodeWriter w,
+		IEnumerable<ParameterModel> parameters,
+		bool hasFlags,
+		string? flagHelpMethod,
+		string? runHintStatement,
+		string result
+	)
 	{
 		void RunHint()
 		{
@@ -20,6 +28,15 @@ public sealed partial class CliParserGenerator
 				return;
 			w.Line("Console.Error.WriteLine();");
 			w.Line(runHintStatement);
+		}
+
+		EmitEnvironmentOnlyOptionErrors(w, parameters, RunHint, result);
+		if (!hasFlags)
+		{
+			w.Line(UnknownLongOptionError);
+			RunHint();
+			w.Return(result);
+			return;
 		}
 
 		w.Line($"var __matches = FuzzyMatch.FindClosest(flagName, __flagFuzzyCands, {FuzzyMaxDistance});");
@@ -84,6 +101,7 @@ public sealed partial class CliParserGenerator
 			EmitOptionsTryParseFlagHelpPrinter(w, methodName, flagMembers, maxOptWidth);
 
 		var flagHelpMethodName = methodName + "_FlagHelp_ToStdErr";
+		var explainsUnknownFlag = flagMembers.Count > 0 || members.Any(static p => p.Kind == ParameterKind.EnvironmentOnly);
 		var runHint = !string.IsNullOrEmpty(entryAssemblyName) ? ErrorLine($"Run '{Escape(entryAssemblyName!)} --help' for usage.") : null;
 
 		// An unknown long flag stops here when the root alias command takes it; otherwise it's an error.
@@ -92,7 +110,7 @@ public sealed partial class CliParserGenerator
 			using (w.If("!IsAllowedFlag(flagName)"))
 			{
 				w.If("ShouldDeferLeadingRootAliasCanon(flagName)", "break;");
-				if (flagMembers.Count > 0)
+				if (explainsUnknownFlag)
 					w.Return("FailUnknownLongOption(flagName)");
 				else
 				{
@@ -111,11 +129,12 @@ public sealed partial class CliParserGenerator
 			EmitAllowedFlagPredicate(w, members);
 			EmitDeferLeadingRootAliasHelpers(w, defer, members);
 
-			if (flagMembers.Count > 0)
+			if (explainsUnknownFlag)
 			{
-				w.Line(FlagFuzzyCandidates(flagMembers));
+				if (flagMembers.Count > 0)
+					w.Line(FlagFuzzyCandidates(flagMembers));
 				using (w.Block("bool FailUnknownLongOption(string flagName)"))
-					EmitUnknownLongOptionBody(w, flagHelpMethodName, runHint, "false");
+					EmitUnknownLongOptionBody(w, members, flagMembers.Count > 0, flagHelpMethodName, runHint, "false");
 				w.Line();
 			}
 
@@ -306,12 +325,15 @@ public sealed partial class CliParserGenerator
 		// Extract each member's value from the flags dict.
 		foreach (var m in members)
 		{
-			if (m.Kind != ParameterKind.Flag)
+			if (m.Kind is not (ParameterKind.Flag or ParameterKind.EnvironmentOnly))
 				continue;
 			// Declare the local variable first (EmitParseAndAssign only assigns, does not declare).
 			// For cross-assembly runtime-default properties, seed from the pre-created instance.
 			var initializer = m.UsesRuntimeDefault && hasRtDefaults ? $"__rt_default.{m.SymbolName}" : GetCliInitializer(m);
 			w.Line($"{GetCSharpCliType(m)} {m.LocalVarName} = {initializer};");
+			// The command reads the variable: --help and completion must work without it.
+			if (m.Kind == ParameterKind.EnvironmentOnly)
+				continue;
 			if (m.Special != BoolSpecialKind.None)
 				EmitBoolFlagBinding(w, m, m.LocalVarName, null, failure);
 			else
@@ -387,7 +409,12 @@ public sealed partial class CliParserGenerator
 				// Skip if already emitted by a parent type in the chain (inherited members appear in multiple flat lists).
 				if (!emittedTmpVars.Add(tmpName))
 					continue;
-				if (m.Special != BoolSpecialKind.None)
+				if (m.Kind == ParameterKind.EnvironmentOnly)
+				{
+					w.Line($"{GetCSharpCliType(m)} {tmpName} = {fallback};");
+					EmitEnvironmentOnlyBinding(w, m with { LocalVarName = tmpName }, tmpName, failure);
+				}
+				else if (m.Special != BoolSpecialKind.None)
 				{
 					w.Line($"{GetCSharpCliType(m)} {tmpName} = {fallback};");
 					EmitBoolFlagBinding(w, m, tmpName, BoolFromEnvironmentCall(m, environmentPrefix), failure);
@@ -617,15 +644,13 @@ public sealed partial class CliParserGenerator
 
 		EmitAsParametersCreation(w, "__dto", typeFq, group, "default(global::System.Threading.CancellationToken)");
 		w.Line("value = __dto;");
-		EmitDtoRegisteredValidationAndReturn(w, group.Select(static p => (p.AsParametersClrName ?? p.SymbolName, p.CliLongName)).ToList());
+		EmitDtoRegisteredValidationAndReturn(w, group.Select(static p => new BoundMember(p.AsParametersClrName ?? p.SymbolName, p)).ToList());
 	}
 
 	/// <summary>Ends a DTO try-parse: runs the registered validator over <c>value</c> (errors already printed, like the built-in checks) and returns false when it fails.</summary>
-	private static void EmitDtoRegisteredValidationAndReturn(CodeWriter w, List<(string Member, string Flag)> flags)
+	private static void EmitDtoRegisteredValidationAndReturn(CodeWriter w, List<BoundMember> members)
 	{
-		using (w.If(
-			$"global::Nullean.Argh.Validation.ArghValidation.HasValidators && !global::Nullean.Argh.Validation.ArghValidation.Validate(value, {MemberFlagsLiteral(flags)}, out _)"
-		))
+		using (w.If($"global::Nullean.Argh.Validation.ArghValidation.HasValidators && !{RegisteredValidationCall("value", members, "out _")}"))
 		{
 			w.Line("value = null;");
 			w.Return("false");
@@ -643,7 +668,7 @@ public sealed partial class CliParserGenerator
 	)
 	{
 		EmitOptionsInstance(w, "value", typeFq, members, bestCtorParamOrder);
-		EmitDtoRegisteredValidationAndReturn(w, members.Select(static m => (m.SymbolName, m.CliLongName)).ToList());
+		EmitDtoRegisteredValidationAndReturn(w, members.Select(static m => new BoundMember(m.SymbolName, m)).ToList());
 	}
 
 	private static string AsParametersConstructedVarName(string methodParameterName) => "__as_" + Naming.SanitizeIdentifier(methodParameterName);
@@ -753,11 +778,14 @@ public sealed partial class CliParserGenerator
 	}
 
 	/// <summary><c>Console.Error.WriteLine("Error: --name: <paramref name="message"/>");</c>, the message already escaped.</summary>
-	private static string FlagErrorLine(ValidationTarget t, string message) => ErrorLine($"Error: --{Escape(t.CliName)}: {message}");
+	private static string FlagErrorLine(ValidationTarget t, string message) => ErrorLine($"Error: {Escape(ErrorSubject(t))}: {message}");
 
 	/// <summary>Like <see cref="FlagErrorLine"/> for a message that isn't escaped and may hold <see cref="CultureText"/>.</summary>
 	private static string FlagErrorTextLine(ValidationTarget t, string message) =>
-		$"Console.Error.WriteLine({HelpTextLiteral($"Error: --{t.CliName}: {message}")});";
+		$"Console.Error.WriteLine({HelpTextLiteral($"Error: {ErrorSubject(t)}: {message}")});";
+
+	/// <summary>What a validation error names: the flag, or the variable of an environment-only option.</summary>
+	private static string ErrorSubject(ValidationTarget t) => t.P.Kind == ParameterKind.EnvironmentOnly ? t.P.EnvVarName! : $"--{t.CliName}";
 
 	/// <summary>
 	/// Whether a check reads a value that may be unset: a nullable value type is read through <c>.Value</c> after a
@@ -1187,7 +1215,13 @@ public sealed partial class CliParserGenerator
 
 	private static string EscapeVerbatimString(string s) => s.Replace("\"", "\"\"");
 
-	private static void EmitCommandRunnerFuzzyFailHelper(CodeWriter w, CommandModel cmd, string? flagHelpStdErrMethodName, string? parseFailureRunHint)
+	private static void EmitCommandRunnerFuzzyFailHelper(
+		CodeWriter w,
+		CommandModel cmd,
+		ImmutableArray<(string TypeFq, string TypeMetadataName, ImmutableArray<string> AllBaseTypeMetadataNames, string StaticFieldName, string LocalVarName, ImmutableArray<ParameterModel> FlatMembers, ImmutableArray<string>? BestCtorParamOrder)> injectedOptions,
+		string? flagHelpStdErrMethodName,
+		string? parseFailureRunHint
+	)
 	{
 		var flagParams = cmd.Parameters.Where(static p => IsEmittedFlagLike(p.Kind)).ToList();
 		var runHint = parseFailureRunHint is null ? null : $"Console.Error.WriteLine({Quote(parseFailureRunHint)});";
@@ -1195,22 +1229,9 @@ public sealed partial class CliParserGenerator
 		if (flagParams.Count > 0)
 			w.Line(FlagFuzzyCandidates(flagParams));
 
+		var parameters = injectedOptions.IsDefaultOrEmpty ? cmd.Parameters : cmd.Parameters.Concat(injectedOptions.SelectMany(static o => o.FlatMembers));
 		using (w.Block("int FailUnknownLongOption(string flagName)"))
-		{
-			if (flagParams.Count > 0)
-				EmitUnknownLongOptionBody(w, flagHelpStdErrMethodName, runHint, "2");
-			else
-			{
-				w.Line(UnknownLongOptionError);
-				if (runHint is not null)
-				{
-					w.Line("Console.Error.WriteLine();");
-					w.Line(runHint);
-				}
-
-				w.Return("2");
-			}
-		}
+			EmitUnknownLongOptionBody(w, parameters, flagParams.Count > 0, flagHelpStdErrMethodName, runHint, "2");
 
 		w.Line();
 	}

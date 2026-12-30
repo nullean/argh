@@ -75,7 +75,10 @@ public sealed partial class CliParserGenerator
 				QuoteOrNull(rc.RemarksRendered),
 				QuoteOrNull(BuildCommandUsageSynopsisTail(rc, entryAssemblyName)),
 				SchemaExamplesExpression(rc.ExamplesRendered),
-				SchemaParametersExpression(rc.Parameters.Where(static p => p.Kind != ParameterKind.Injected), environmentPrefix),
+				SchemaParametersExpression(
+					rc.Parameters.Where(static p => p.Kind is not (ParameterKind.Injected or ParameterKind.EnvironmentOnly)),
+					environmentPrefix
+				),
 			]
 		);
 	}
@@ -112,7 +115,10 @@ public sealed partial class CliParserGenerator
 			QuoteOrNull(cmd.RemarksRendered),
 			QuoteOrNull(BuildCommandUsageSynopsisTail(cmd, entryAssemblyName)),
 			SchemaExamplesExpression(cmd.ExamplesRendered),
-			SchemaParametersExpression(cmd.Parameters.Where(static p => p.Kind != ParameterKind.Injected), environmentPrefix),
+			SchemaParametersExpression(
+				cmd.Parameters.Where(static p => p.Kind is not (ParameterKind.Injected or ParameterKind.EnvironmentOnly)),
+				environmentPrefix
+			),
 		};
 		if (!cmd.CommandAliases.IsDefaultOrEmpty)
 			args.Add("Aliases: " + InlineStringArray(cmd.CommandAliases));
@@ -198,21 +204,19 @@ public sealed partial class CliParserGenerator
 	private static string? SchemaEnvironmentExpression(AppEmitModel app)
 	{
 		var args = new List<string>();
-		if (!app.EnvironmentVars.IsDefaultOrEmpty)
+		var variables = SchemaEnvironmentVariables(app);
+		if (variables.Length > 0)
 		{
 			args.Add(
 				"Variables: " + CodeWriter.NewArray(
 					"CliEnvVarSchema",
-					app
-						.EnvironmentVars
-						.Select(v =>
-						{
-							var desc = v.Description is not null ? $", Description: {Quote(v.Description)}" : "";
-							var req = v.Required ? ", Required: true" : "";
-							var defVal = v.DefaultValue is not null ? $", DefaultValue: {Quote(v.DefaultValue)}" : "";
-							return $"new CliEnvVarSchema({Quote(v.Name)}{desc}{req}{defVal})";
-						})
-						.ToList()
+					variables.Select(v =>
+					{
+						var desc = v.Description is not null ? $", Description: {Quote(v.Description)}" : "";
+						var req = v.Required ? ", Required: true" : "";
+						var defVal = v.DefaultValue is not null ? $", DefaultValue: {Quote(v.DefaultValue)}" : "";
+						return $"new CliEnvVarSchema({Quote(v.Name)}{desc}{req}{defVal})";
+					}).ToList()
 				)
 			);
 		}

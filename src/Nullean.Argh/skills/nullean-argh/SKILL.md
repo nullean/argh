@@ -99,7 +99,8 @@ All live in `Nullean.Argh` (`using Nullean.Argh;`), except the last group, in `N
 
 **Parameters**
 
-- `[Argument]` positional; `[AsParameters("prefix")]` binds a DTO as flags; `[Env("VAR")]` env fallback;
+- `[Argument]` positional; `[AsParameters("prefix")]` binds a DTO as flags; `[Env("VAR")]` env fallback,
+  `[Env("VAR", Only = true)]` env only, for secrets;
   `[CollectionSyntax(Separator = ",")]` splits one value; `[ArgumentParser(typeof(P))]` custom parser;
   `[EnumValue("fire-red")]` the CLI string of an enum member.
 - Validation: `[Existing]`, `[NonExisting]`, `[RejectSymbolicLinks]`, `[ExpandUserProfile]`, `[UriScheme("https")]`,

@@ -235,6 +235,12 @@ public sealed class EnvAttribute : Attribute
 
 	/// <summary>When <c>true</c> (default), an empty string from the environment is treated the same as unset.</summary>
 	public bool TreatEmptyAsUnset { get; set; } = true;
+
+	/// <summary>
+	/// When <c>true</c>, the value comes only from the environment variable, for secrets: there is no flag, and errors name
+	/// the variable without showing its value. Help lists it under "Environment variables:".
+	/// </summary>
+	public bool Only { get; set; }
 }
 
 /// <summary>

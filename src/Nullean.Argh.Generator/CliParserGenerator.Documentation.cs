@@ -260,7 +260,7 @@ public sealed partial class CliParserGenerator
 		var flagBySymbol = new Dictionary<string, ParameterModel>(StringComparer.Ordinal);
 		foreach (var p in forCommand.Parameters)
 		{
-			if (p.Kind == ParameterKind.Flag)
+			if (p.Kind is ParameterKind.Flag or ParameterKind.EnvironmentOnly)
 				flagBySymbol[p.SymbolName] = p;
 		}
 
@@ -280,7 +280,7 @@ public sealed partial class CliParserGenerator
 			{
 				var nameAttr = e.Attribute("name")?.Value;
 				if (!string.IsNullOrEmpty(nameAttr) && flagBySymbol.TryGetValue(nameAttr!, out var pm))
-					e.ReplaceWith(new XElement("c", "--" + pm.CliLongName));
+					e.ReplaceWith(new XElement("c", pm.Kind == ParameterKind.EnvironmentOnly ? pm.EnvVarName : "--" + pm.CliLongName));
 				continue;
 			}
 
