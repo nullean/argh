@@ -669,7 +669,7 @@ public sealed partial class CliParserGenerator
 	{
 		var cmd = input.Command;
 		var globalFlagMembers = EnumerateFlagMembers(input.GlobalOptions).ToList();
-		var namespaceOptions = input.NamespaceOptions.Where(static o => o.Model.Members.Length > 0).ToList();
+		var namespaceOptions = input.NamespaceOptions.Where(static o => o.Model.FlattenedMembers.Length > 0).ToList();
 		var namespaceOptionSections = BuildNamespaceOptionSections(namespaceOptions, globalFlagMembers);
 
 		var scopedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

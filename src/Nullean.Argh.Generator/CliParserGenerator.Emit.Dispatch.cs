@@ -637,9 +637,9 @@ public sealed partial class CliParserGenerator
 	private static void EmitPrintRootHelpHierarchical(CodeWriter w, AppEmitModel app, string entryAssemblyName)
 	{
 		var rootGlobalFlags = new List<ParameterModel>();
-		if ((app.Root.RootCommand is not null || app.Root.RootAlias is not null) && app.GlobalOptionsModel is OptionsTypeModel gomH && gomH.Members.Length > 0)
+		if ((app.Root.RootCommand is not null || app.Root.RootAlias is not null) && app.GlobalOptionsModel is OptionsTypeModel gomH)
 		{
-			foreach (var p in gomH.Members)
+			foreach (var p in gomH.FlattenedMembers)
 			{
 				if (p.Kind == ParameterKind.Flag)
 					rootGlobalFlags.Add(p);
