@@ -306,7 +306,8 @@ public sealed partial class CliParserGenerator
 			return "enum";
 		if (sk == CliScalarKind.Collection)
 			return "array";
-		if (sk != CliScalarKind.Primitive)
+		// Parsable types have a type name too, so short and the like are integers
+		if (sk is not (CliScalarKind.Primitive or CliScalarKind.Parsable or CliScalarKind.ParsableNumber))
 			return "string";
 
 		// GetSimpleTypeName returns nullable variants with a trailing '?' (e.g. "int?", "bool?")

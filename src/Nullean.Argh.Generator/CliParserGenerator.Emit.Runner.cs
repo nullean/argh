@@ -741,6 +741,8 @@ public sealed partial class CliParserGenerator
 				return "global::Nullean.Argh.Glob";
 			case CliScalarKind.CustomParser when p.ElementCustomValueTypeFq is not null:
 				return p.ElementCustomValueTypeFq;
+			case CliScalarKind.Parsable or CliScalarKind.ParsableNumber:
+				return GetCSharpCliType(ForElementParsing(p));
 			default:
 				break;
 		}
@@ -855,6 +857,10 @@ public sealed partial class CliParserGenerator
 				return ((p.IsRequired || p.UsesRuntimeDefault) && !p.IsNullableAnnotated) || p.CustomValueTypeFq.EndsWith("?", StringComparison.Ordinal)
 					? p.CustomValueTypeFq
 					: p.CustomValueTypeFq + "?";
+			case CliScalarKind.Parsable or CliScalarKind.ParsableNumber:
+				// Nullable<T> stays T? even when required, and a T with a default value is T.
+				return p.TypeName.EndsWith("?", StringComparison.Ordinal) || p.IsNullableAnnotated ||
+					(!p.IsRequired && !p.UsesRuntimeDefault && p.DefaultValueLiteral is null) ? p.CustomValueTypeFq + "?" : p.CustomValueTypeFq!;
 			default:
 				break;
 		}
@@ -906,7 +912,7 @@ public sealed partial class CliParserGenerator
 
 		if (
 			!p.IsRequired &&
-			p.ScalarKind is CliScalarKind.Enum or CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo or CliScalarKind.Uri or CliScalarKind.Glob or CliScalarKind.CustomParser
+			p.ScalarKind is CliScalarKind.Enum or CliScalarKind.FileInfo or CliScalarKind.DirectoryInfo or CliScalarKind.FileSystemInfo or CliScalarKind.Uri or CliScalarKind.Glob or CliScalarKind.CustomParser or CliScalarKind.Parsable or CliScalarKind.ParsableNumber
 		)
 			return "null";
 
@@ -1159,7 +1165,7 @@ public sealed partial class CliParserGenerator
 			EmitUriParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
 		else if (p.ScalarKind == CliScalarKind.CustomParser && p.ParserTypeFq is not null && p.CustomValueTypeFq is not null)
 			EmitCustomParserFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
-		else if (p.Special == BoolSpecialKind.None && ParsedValueType(p.TypeName) is { } valueType)
+		else if (ParsedValueType(p) is { } valueType)
 			EmitValueParseFromString(w, p, valueType, rawExpr, targetVar, outVarKeyword, failure);
 		else
 			EmitPrimitiveScalarParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);

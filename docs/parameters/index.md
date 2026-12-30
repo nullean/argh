@@ -23,6 +23,7 @@ Nullean.Argh supports several parameter binding modes:
 | System | `Guid`, `DateTime`, `DateTimeOffset`, `TimeSpan`, `DateOnly`, `TimeOnly` (nullable too), `enum`, `FileInfo`, `DirectoryInfo`, `FileSystemInfo`, `Uri` |
 | Filesystem patterns | [`Glob`](globs.md) |
 | Collections | `T[]`, `List<T>`, `IList<T>`, `ICollection<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>`, `IEnumerable<T>`, `ImmutableArray<T>`, `HashSet<T>`, `ISet<T>`, `IReadOnlySet<T>` |
+| Parsable | Any type that implements [`IParsable<T>`](#iparsablet-types), such as `short`, `BigInteger` or your own types |
 
 Numbers and dates parse with the invariant culture unless you [set another](#culture-and-styles). A `char` takes exactly one character, and a `byte` takes 0 to 255. A bad value exits with code 2 and `Error: invalid <type> for --<flag>: '<raw>'.`
 
@@ -93,6 +94,17 @@ myapp deploy --tags blue,green
 :::
 
 ::::
+
+### `IParsable<T>` types
+
+On .NET 8 and later, a type that implements `IParsable<T>` binds without a [custom parser](custom-parsers.md). That covers your own types, such as an `OrderId`, and .NET types such as `short`, `uint`, `Half` and `BigInteger`.
+
+```csharp
+public static Task<int> Ship(OrderId order, short? batch = null) { … }
+// myapp ship --order ORD-42
+```
+
+Its `TryParse` gets the configured culture, and number types get the `NumberStyles` too. An `[ArgumentParser]` on the parameter wins, and the other types in the table keep Argh's own parsing.
 
 ## How it works
 

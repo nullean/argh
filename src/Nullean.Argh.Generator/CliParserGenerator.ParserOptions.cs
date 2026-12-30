@@ -13,17 +13,30 @@ public sealed partial class CliParserGenerator
 	// ── parsing ─────────────────────────────────────────────────────────────
 
 	/// <summary>
-	/// The C# type of a built-in value type that is parsed with the parser options, or null when <paramref name="typeName"/> isn't one.
-	/// <c>int?</c> and the like give the non-nullable type.
+	/// The C# type of a built-in value type or <c>IParsable&lt;T&gt;</c> that is parsed with the parser options, or null when
+	/// <paramref name="p"/> isn't one. <c>int?</c> and the like give the non-nullable type.
 	/// </summary>
-	private static string? ParsedValueType(string typeName) => typeName.TrimEnd('?') switch
+	private static string? ParsedValueType(ParameterModel p) => p.ScalarKind switch
 	{
-		"int" or "long" or "float" or "double" or "decimal" or "byte" or "char" => typeName.TrimEnd('?'),
-		"DateTime" or "DateTimeOffset" or "TimeSpan" or "DateOnly" or "TimeOnly" or "Guid" => "global::System." + typeName.TrimEnd('?'),
+		CliScalarKind.Parsable or CliScalarKind.ParsableNumber => p.CustomValueTypeFq,
+		CliScalarKind.Primitive when p.Special == BoolSpecialKind.None => p.TypeName.TrimEnd('?') switch
+		{
+			"int" or "long" or "float" or "double" or "decimal" or "byte" or "char" => p.TypeName.TrimEnd('?'),
+			"DateTime" or "DateTimeOffset" or "TimeSpan" or "DateOnly" or "TimeOnly" or "Guid" => "global::System." + p.TypeName.TrimEnd('?'),
+			_ => null,
+		},
 		_ => null,
 	};
 
-	/// <summary>The call that parses <paramref name="text"/> as a <see cref="ParsedValueType"/>. <paramref name="outArgument"/> must have that type.</summary>
+	/// <summary>The call that parses <paramref name="text"/> as the <see cref="ParsedValueType"/> of <paramref name="p"/>, into a new local.</summary>
+	private static string ValueTryParse(ParameterModel p, string valueType, string text, string local) => p.ScalarKind switch
+	{
+		CliScalarKind.Parsable => $"global::Nullean.Argh.Runtime.ArghValueParser.TryParseParsable<{valueType}>({text}, out var {local})",
+		CliScalarKind.ParsableNumber => $"global::Nullean.Argh.Runtime.ArghValueParser.TryParseNumber<{valueType}>({text}, out var {local})",
+		_ => ValueTryParse(valueType, text, $"{valueType} {local}"),
+	};
+
+	/// <summary>The call that parses <paramref name="text"/> as a built-in value type. <paramref name="outArgument"/> must have that type.</summary>
 	private static string ValueTryParse(string valueType, string text, string outArgument) =>
 		valueType is "global::System.DateOnly" or "global::System.TimeOnly"
 			// Not in Core, whose netstandard2.0 build can't name them. They fail to parse with any style but the whitespace ones.
@@ -44,13 +57,7 @@ public sealed partial class CliParserGenerator
 		var parsed = ParamTemp(p, "value");
 
 		void EmitParse() =>
-			EmitParseError(
-				w,
-				$"!{ValueTryParse(valueType, rawExpr, $"{valueType} {parsed}")}",
-				InvalidValueError(p.TypeName.TrimEnd('?'), p, rawExpr),
-				p,
-				failure
-			);
+			EmitParseError(w, $"!{ValueTryParse(p, valueType, rawExpr, parsed)}", InvalidValueError(p.TypeName.TrimEnd('?'), p, rawExpr), p, failure);
 
 		if (!p.TypeName.EndsWith("?", StringComparison.Ordinal))
 		{
@@ -122,7 +129,7 @@ public sealed partial class CliParserGenerator
 
 	/// <summary>Attribute constants as help and errors show them: numbers are <see cref="CultureText"/>, the rest is <see cref="ConstantsAsTyped"/>.</summary>
 	private static IEnumerable<string> ConstantsForHelp(ParameterModel p, IEnumerable<string> values, IEnumerable<string> literals) =>
-		IsNumber(p) ? literals.Select(literal => CultureText(literal)) : ConstantsAsTyped(p, values);
+		IsNumber(p) || p.ScalarKind == CliScalarKind.ParsableNumber ? literals.Select(literal => CultureText(literal)) : ConstantsAsTyped(p, values);
 
 	/// <summary>Turns each <see cref="CultureText"/> in escaped text into an interpolation hole that formats the number at runtime.</summary>
 	private static string ExpandCultureText(string escaped) =>

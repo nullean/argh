@@ -75,18 +75,9 @@ public class UnsupportedParameterTypeTests
 	}
 
 	[Test]
-	[Arguments("short level")]
-	[Arguments("short? level")]
-	[Arguments("ushort level")]
-	[Arguments("uint level")]
-	[Arguments("ulong level")]
-	[Arguments("sbyte level")]
 	[Arguments("Point point")]
 	[Arguments("Action callback")]
-	[Arguments("List<short> levels")]
-	[Arguments("short[] levels")]
 	[Arguments("ISet<Point> points")]
-	[Arguments("ImmutableArray<ulong> levels")]
 	[Arguments("int[,] grid")]
 	[Arguments("int[][] jagged")]
 	public void Unsupported_type_is_reported(string parameter)
@@ -101,9 +92,9 @@ public class UnsupportedParameterTypeTests
 	[Test]
 	public void Report_names_the_parameter_and_its_type()
 	{
-		var (generator, _) = Run(Source("short level"));
+		var (generator, _) = Run(Source("Point point"));
 
-		generator.Should().ContainSingle().Which.GetMessage().Should().Contain("'level'").And.Contain("'short'");
+		generator.Should().ContainSingle().Which.GetMessage().Should().Contain("'point'").And.Contain("'Point'");
 	}
 
 	[Test]
@@ -114,6 +105,8 @@ public class UnsupportedParameterTypeTests
 	[Arguments("int n, long l, float f, double d, decimal m")]
 	[Arguments("int? n, long? l, float? f, double? d, decimal? m")]
 	[Arguments("byte b, byte? ob, char c, char? oc, Guid g, Guid? og")]
+	[Arguments("short s, short? os, ushort us, uint ui, ulong ul, sbyte sb")]
+	[Arguments("List<short> shorts, short[] array, ImmutableArray<ulong> longs")]
 	[Arguments("DateTime d, DateTimeOffset o, TimeSpan t, DateOnly n")]
 	[Arguments("DateTime? d, DateTimeOffset? o, TimeSpan? t, DateOnly? n")]
 	[Arguments("Mode mode")]

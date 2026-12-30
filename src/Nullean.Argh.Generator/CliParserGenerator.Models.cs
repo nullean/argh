@@ -361,6 +361,12 @@ public sealed partial class CliParserGenerator
 		FileSystemInfo,
 		Uri,
 		CustomParser,
+
+		/// <summary>A type no other kind handles that implements <c>IParsable&lt;TSelf&gt;</c>.</summary>
+		Parsable,
+
+		/// <summary>A <see cref="Parsable"/> that implements <c>INumberBase&lt;TSelf&gt;</c>, so it is parsed with the number styles too.</summary>
+		ParsableNumber,
 		Collection,
 		Union,
 		/// <summary><c>Nullean.Argh.Glob</c>: a glob pattern expanded against the filesystem.</summary>

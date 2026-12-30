@@ -29,6 +29,7 @@ Numbers, dates and times parse with the invariant culture, whatever the machine'
 | `FileInfo`, `DirectoryInfo` | a path | no existence check unless you add `[Existing]`; see [Paths](#paths) |
 | `FileSystemInfo` | a path to a file or a directory | a `DirectoryInfo` for an existing directory or a path ending in a separator, otherwise a `FileInfo` |
 | `Glob` | a glob pattern | expanded and validated per match; see [Globs](globs.md) |
+| any type that implements `IParsable<T>`, such as `short` or your own `OrderId` | whatever its `TryParse` accepts | .NET 8 and later; see [`IParsable<T>` types](index.md#iparsablet-types) |
 | any type with `[ArgumentParser]` | whatever the parser accepts | see [custom parsers](custom-parsers.md) |
 | C# 15 `union` | a case | see [unions](unions.md) |
 
