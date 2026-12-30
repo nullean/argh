@@ -337,13 +337,13 @@ public sealed partial class CliParserGenerator
 				}
 
 				var flagKey = Escape(p.CliLongName);
-				var text = p.LocalVarName + "Text";
+				var text = ParamTemp(p, "text");
 				var effectiveEnvVar = ComputeEffectiveEnvVarName(p, environmentPrefix);
 				var missingRequired = $"Console.Error.WriteLine($\"Error: missing required flag --{flagKey}.\");";
 				using (w.If($"!flags.TryGetValue(\"{flagKey}\", out var {text})"))
 				{
 					if (effectiveEnvVar != null)
-						EmitEnvironmentFallback(w, p, effectiveEnvVar, text, p.LocalVarName + "EnvVal");
+						EmitEnvironmentFallback(w, p, effectiveEnvVar, text, ParamTemp(p, "envVal"));
 					if (p.IsRequired)
 					{
 						if (effectiveEnvVar != null)
@@ -701,7 +701,7 @@ public sealed partial class CliParserGenerator
 			if (p.IsCollection && p.Kind == ParameterKind.Flag)
 			{
 				var accType = p.CollectionTargetIsSet ? "global::System.Collections.Generic.HashSet" : "global::System.Collections.Generic.List";
-				w.Line($"var {p.LocalVarName}_acc = new {accType}<{GetElementCSharpFq(p)}>();");
+				w.Line($"var {ParamTemp(p, "acc")} = new {accType}<{GetElementCSharpFq(p)}>();");
 				continue;
 			}
 
@@ -763,10 +763,12 @@ public sealed partial class CliParserGenerator
 			"DateTimeOffset" => "global::System.DateTimeOffset",
 			"TimeSpan" => "global::System.TimeSpan",
 			"DateOnly" => "global::System.DateOnly",
+			"TimeOnly" => "global::System.TimeOnly",
 			"DateTime?" => "global::System.DateTime?",
 			"DateTimeOffset?" => "global::System.DateTimeOffset?",
 			"TimeSpan?" => "global::System.TimeSpan?",
 			"DateOnly?" => "global::System.DateOnly?",
+			"TimeOnly?" => "global::System.TimeOnly?",
 			_ => "string"
 		};
 	}
@@ -788,9 +790,9 @@ public sealed partial class CliParserGenerator
 
 	private static void EmitVariadicPositionalParse(CodeWriter w, ParameterModel p, int startIndex, ParseFailure failure)
 	{
-		var countVar = "__varCount_" + p.LocalVarName;
-		var arrVar = "__arr_" + p.LocalVarName;
-		var vi = "__vi_" + p.LocalVarName;
+		var countVar = ParamTemp(p, "varCount");
+		var arrVar = ParamTemp(p, "arr");
+		var vi = ParamTemp(p, "vi");
 		var elemModel = ForElementParsing(p);
 
 		// For [Argument] params T[] with no [MinLength], zero items is valid (C# params convention).
@@ -884,7 +886,9 @@ public sealed partial class CliParserGenerator
 			"TimeSpan" => "global::System.TimeSpan",
 			"TimeSpan?" => "global::System.TimeSpan?",
 			"DateOnly" => "global::System.DateOnly",
+			"TimeOnly" => "global::System.TimeOnly",
 			"DateOnly?" => "global::System.DateOnly?",
+			"TimeOnly?" => "global::System.TimeOnly?",
 			_ => "string?"
 		};
 	}
@@ -1100,15 +1104,17 @@ public sealed partial class CliParserGenerator
 	/// </summary>
 	private static void EmitBoolFlagBinding(CodeWriter w, ParameterModel p, string target, string? fallback, ParseFailure failure)
 	{
+		var given = "__cli_" + target;
+		var error = "__err_" + target;
 		var negatable = BoolLiteral(p.Special == BoolSpecialKind.NullableBool);
 		EmitParseError(
 			w,
-			$"!{ArghBoolBindingFq}.TryGetFlag(flags, {Quote(p.CliLongName)}, {negatable}, out var {target}_cli, out var {target}_err)",
-			$"Console.Error.WriteLine({target}_err);",
+			$"!{ArghBoolBindingFq}.TryGetFlag(flags, {Quote(p.CliLongName)}, {negatable}, out var {given}, out var {error})",
+			$"Console.Error.WriteLine({error});",
 			p,
 			failure
 		);
-		w.Line($"{target} = {target}_cli ?? {(fallback is null ? "" : fallback + " ?? ")}{target};");
+		w.Line($"{target} = {given} ?? {(fallback is null ? "" : fallback + " ?? ")}{target};");
 	}
 
 	private static void EmitParseAndAssign(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, ParseFailure failure)
@@ -1152,7 +1158,7 @@ public sealed partial class CliParserGenerator
 			EmitCustomParserFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
 		else if (
 			p.Special == BoolSpecialKind.None &&
-			p.TypeName is "int?" or "long?" or "float?" or "double?" or "decimal?" or "byte?" or "char?" or "Guid?" or "DateTime?" or "DateTimeOffset?" or "TimeSpan?" or "DateOnly?"
+			p.TypeName is "int?" or "long?" or "float?" or "double?" or "decimal?" or "byte?" or "char?" or "Guid?" or "DateTime?" or "DateTimeOffset?" or "TimeSpan?" or "DateOnly?" or "TimeOnly?"
 		)
 			EmitNullableParseFromString(w, p, rawExpr, targetVar, outVarKeyword, failure);
 		else
@@ -1169,8 +1175,8 @@ public sealed partial class CliParserGenerator
 
 	private static void EmitEnumParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
-		var evVar = "__ev_" + p.LocalVarName;
-		var evParsed = "__evp_" + p.LocalVarName;
+		var evVar = ParamTemp(p, "ev");
+		var evParsed = ParamTemp(p, "evp");
 		w.Line($"var {evParsed} = false;");
 		w.Line($"{p.EnumTypeFq} {evVar} = default;");
 		using (w.Switch($"({rawExpr} ?? \"\").ToLowerInvariant()"))
@@ -1198,13 +1204,11 @@ public sealed partial class CliParserGenerator
 		string pathTemp
 	)
 	{
-		var suffix = Naming.SanitizeIdentifier(p.LocalVarName);
-
 		string PathSource()
 		{
 			if (!p.ExpandUserProfileBeforeBind)
 				return $"{rawExpr}!";
-			var expanded = $"__{pathTemp}_{suffix}";
+			var expanded = ParamTemp(p, pathTemp);
 			w.Line($"var {expanded} = global::Nullean.Argh.ArghPath.ExpandUserProfilePath({rawExpr}!);");
 			return expanded;
 		}
@@ -1212,7 +1216,7 @@ public sealed partial class CliParserGenerator
 		// An optional one must stay null when the flag was not provided, not pass null into the constructor (ArgumentNullException).
 		if (!p.IsRequired)
 		{
-			var tmp = $"__nullable{infoType}_{suffix}";
+			var tmp = ParamTemp(p, "nullable" + infoType);
 			w.Line($"{GetCSharpCliType(p)} {tmp} = null;");
 			using (w.If($"!string.IsNullOrWhiteSpace({rawExpr})"))
 			{
@@ -1233,7 +1237,7 @@ public sealed partial class CliParserGenerator
 		var value = ToFileSystemInfo(p, rawExpr + "!");
 		if (!p.IsRequired)
 		{
-			var tmp = "__nullableFsi_" + Naming.SanitizeIdentifier(p.LocalVarName);
+			var tmp = ParamTemp(p, "nullableFsi");
 			w.Line($"{GetCSharpCliType(p)} {tmp} = null;");
 			w.If($"!string.IsNullOrWhiteSpace({rawExpr})", $"{tmp} = {value};");
 			value = tmp;
@@ -1274,14 +1278,13 @@ public sealed partial class CliParserGenerator
 
 	private static void EmitGlobParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
-		var suffix = Naming.SanitizeIdentifier(p.LocalVarName);
-		var globVar = "__glob_" + suffix;
-		var errVar = "__globErr_" + suffix;
+		var globVar = ParamTemp(p, "glob");
+		var errVar = ParamTemp(p, "globErr");
 		var tryParseFails = $"!global::Nullean.Argh.Glob.TryParse({rawExpr}, {GlobKindLiteral(p)}, out var {globVar}, out var {errVar})";
 		var error = $"Console.Error.WriteLine($\"Error: invalid value for --{Escape(p.CliLongName)}: '{{{rawExpr}}}': {{{errVar}}}\");";
 		if (!p.IsRequired)
 		{
-			var tmp = "__nullableGlob_" + suffix;
+			var tmp = ParamTemp(p, "nullableGlob");
 			w.Line($"{GetCSharpCliType(p)} {tmp} = null;");
 			using (w.If($"!string.IsNullOrWhiteSpace({rawExpr})"))
 			{
@@ -1299,16 +1302,17 @@ public sealed partial class CliParserGenerator
 
 	private static void EmitUriParseFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
-		var tryCreateFails = $"!global::System.Uri.TryCreate({rawExpr}, global::System.UriKind.RelativeOrAbsolute, out var __uri)";
+		var uri = ParamTemp(p, "uri");
+		var tryCreateFails = $"!global::System.Uri.TryCreate({rawExpr}, global::System.UriKind.RelativeOrAbsolute, out var {uri})";
 		// Optional Uri? must treat omitted flags as null (raw text is null), not run Uri.TryCreate on null/whitespace.
 		if (!p.IsRequired)
 		{
-			var tmpUri = "__nullableUriParsed_" + Naming.SanitizeIdentifier(p.LocalVarName);
+			var tmpUri = ParamTemp(p, "nullableUriParsed");
 			w.Line($"{GetCSharpCliType(p)} {tmpUri} = null;");
 			using (w.If($"!string.IsNullOrWhiteSpace({rawExpr})"))
 			{
 				EmitParseError(w, tryCreateFails, InvalidValueError("URI", p, rawExpr), p, failure);
-				w.Line($"{tmpUri} = __uri;");
+				w.Line($"{tmpUri} = {uri};");
 			}
 
 			EmitAssign(w, outVarKeyword, targetVar, tmpUri);
@@ -1316,20 +1320,22 @@ public sealed partial class CliParserGenerator
 		}
 
 		EmitParseError(w, tryCreateFails, InvalidValueError("URI", p, rawExpr), p, failure);
-		EmitAssign(w, outVarKeyword, targetVar, "__uri");
+		EmitAssign(w, outVarKeyword, targetVar, uri);
 	}
 
 	private static void EmitCustomParserFromString(CodeWriter w, ParameterModel p, string rawExpr, string targetVar, bool outVarKeyword, ParseFailure failure)
 	{
-		w.Line($"var __parser = new {p.ParserTypeFq}();");
+		var parser = ParamTemp(p, "parser");
+		var parsed = ParamTemp(p, "pv");
+		w.Line($"var {parser} = new {p.ParserTypeFq}();");
 		EmitParseError(
 			w,
-			$"!__parser.TryParse({rawExpr}!, out var __pv)",
+			$"!{parser}.TryParse({rawExpr}!, out var {parsed})",
 			$"Console.Error.WriteLine($\"Error: invalid value for --{Escape(p.CliLongName)}.\");",
 			p,
 			failure
 		);
-		EmitAssign(w, outVarKeyword, targetVar, "__pv");
+		EmitAssign(w, outVarKeyword, targetVar, parsed);
 	}
 
 	private static bool IsNumericTypeName(string typeName) => typeName is "int" or "long" or "float" or "double" or "decimal";
@@ -1356,7 +1362,7 @@ public sealed partial class CliParserGenerator
 			"DateTime" or "DateTimeOffset" =>
 				$"global::System.{typeName}.TryParse({text}, {invariant}, {dateStyles}RoundtripKind | {dateStyles}AllowWhiteSpaces, {outArg})",
 			"TimeSpan" => $"global::Nullean.Argh.ArghTimeSpan.TryParse({text}, {outArg})",
-			"DateOnly" => $"global::System.DateOnly.TryParse({text}, {invariant}, {dateStyles}None, {outArg})",
+			"DateOnly" or "TimeOnly" => $"global::System.{typeName}.TryParse({text}, {invariant}, {dateStyles}None, {outArg})",
 			_ => null
 		};
 	}
@@ -1368,6 +1374,7 @@ public sealed partial class CliParserGenerator
 		"DateTimeOffset" => "dto",
 		"TimeSpan" => "ts",
 		"DateOnly" => "do",
+		"TimeOnly" => "to",
 		_ => null,
 	};
 
@@ -1394,9 +1401,9 @@ public sealed partial class CliParserGenerator
 			return;
 		}
 
-		if (PrimitiveParseTemp(type) is { } tempSuffix)
+		if (PrimitiveParseTemp(type) is { } tempRole)
 		{
-			var tmp = $"__{tempSuffix}_{p.LocalVarName}";
+			var tmp = ParamTemp(p, tempRole);
 			EmitParseError(w, $"!{ScalarTryParseCall(type, rawExpr, "out var " + tmp)}", InvalidValueError(type, p, rawExpr), p, failure);
 			EmitAssign(w, outVarKeyword, targetVar, tmp);
 			return;
@@ -1405,7 +1412,7 @@ public sealed partial class CliParserGenerator
 		if (type == "bool" || p.Special != BoolSpecialKind.None)
 		{
 			// A bool argument or collection element: the same spellings as a bool flag's value.
-			var tmp = "__b_" + p.LocalVarName;
+			var tmp = ParamTemp(p, "bool");
 			var name = p.Kind == ParameterKind.Positional ? $"<{p.CliLongName}>" : $"--{p.CliLongName}";
 			EmitParseError(
 				w,
@@ -1436,7 +1443,7 @@ public sealed partial class CliParserGenerator
 		if (p.UnionTypeFq is null || p.UnionCases.IsDefaultOrEmpty)
 			return;
 		var flagKey = Escape(p.CliLongName);
-		var caseVar = "__union_case_" + p.LocalVarName;
+		var caseVar = ParamTemp(p, "union_case");
 
 		w.Line($"flags.TryGetValue(\"{flagKey}\", out var {caseVar});");
 		if (p.IsRequired)
@@ -1455,7 +1462,7 @@ public sealed partial class CliParserGenerator
 		if (p.UnionTypeFq is null || p.UnionCases.IsDefaultOrEmpty)
 			return;
 		var argName = $"<{Escape(p.CliLongName)}>";
-		var caseVar = "__union_case_" + p.LocalVarName;
+		var caseVar = ParamTemp(p, "union_case");
 
 		if (p.IsRequired)
 		{
@@ -1478,8 +1485,9 @@ public sealed partial class CliParserGenerator
 
 	private static string UnionCasePropFlagName(ParameterModel union, UnionCasePropInfo prop) => union.UnionIsArgument ? prop.CliName : prop.FlagModeName;
 
-	private static string UnionCasePropVar(ParameterModel union, UnionCaseInfo c, UnionCasePropInfo prop) =>
-		"__up_" + union.LocalVarName + "_" + Naming.SanitizeIdentifier(c.CliName) + "_" + Naming.SanitizeIdentifier(prop.CliName);
+	/// <summary>The local holding a case property's bound value, or its flag text for role <c>unionPropText</c>.</summary>
+	private static string UnionCasePropVar(ParameterModel union, UnionCaseInfo c, UnionCasePropInfo prop, string role = "unionProp") =>
+		ParamTemp(union, role) + "__" + c.Name + "__" + prop.Name;
 
 	/// <summary>Reads and parses every case property flag, whichever case is selected.</summary>
 	private static void EmitUnionCasePropReads(CodeWriter w, ParameterModel p, ParseFailure failure)
@@ -1498,8 +1506,9 @@ public sealed partial class CliParserGenerator
 					continue;
 				}
 
-				w.Line($"flags.TryGetValue({Quote(flagName)}, out var {propVar}Raw);");
-				EmitUnionPropParse(w, prop, flagName, propVar + "Raw", propVar + "_parsed", failure);
+				var text = UnionCasePropVar(p, c, prop, "unionPropText");
+				w.Line($"flags.TryGetValue({Quote(flagName)}, out var {text});");
+				EmitUnionPropParse(w, prop, flagName, text, propVar, failure);
 			}
 		}
 	}
@@ -1513,7 +1522,7 @@ public sealed partial class CliParserGenerator
 			{
 				foreach (var c in p.UnionCases)
 				{
-					var propArgs = c.Properties.Select(prop => UnionCasePropVar(p, c, prop) + (prop.Special == BoolSpecialKind.Bool ? "" : "_parsed"));
+					var propArgs = c.Properties.Select(prop => UnionCasePropVar(p, c, prop));
 					using (w.Case(Quote(c.CliName)))
 					{
 						w.Line($"{p.LocalVarName} = new {p.UnionTypeFq}(new {c.TypeFq}({string.Join(", ", propArgs)}));");
@@ -1599,8 +1608,8 @@ public sealed partial class CliParserGenerator
 	{
 		var type = p.TypeName.TrimEnd('?');
 		var (nullable, value) = ParsesIntoTarget(type)
-			? ("__nullableNumericParsed_" + p.LocalVarName, "__nv_" + p.LocalVarName)
-			: ("__nullableTemporalParsed_" + p.LocalVarName, "__nt_" + p.LocalVarName);
+			? (ParamTemp(p, "nullableNumericParsed"), ParamTemp(p, "nv"))
+			: (ParamTemp(p, "nullableTemporalParsed"), ParamTemp(p, "nt"));
 		w.Line($"{GetCSharpCliType(p)} {nullable} = null;");
 		using (w.If($"{rawExpr} is not null"))
 		{

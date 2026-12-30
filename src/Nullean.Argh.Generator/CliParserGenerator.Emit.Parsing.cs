@@ -316,7 +316,7 @@ public sealed partial class CliParserGenerator
 				EmitBoolFlagBinding(w, m, m.LocalVarName, null, failure);
 			else
 			{
-				var text = m.LocalVarName + "Text";
+				var text = ParamTemp(m, "text");
 				var canOmitFlag = !m.IsRequired || m.DefaultValueLiteral is not null;
 				if (canOmitFlag)
 				{
@@ -382,7 +382,8 @@ public sealed partial class CliParserGenerator
 			foreach (var m in flatMembers)
 			{
 				var fallback = fallbackMap.TryGetValue(m.CliLongName, out var fb) ? fb : "default";
-				var tmpName = "__ropt_" + m.LocalVarName;
+				var tmpName = ParamTemp(m, "ropt");
+
 				// Skip if already emitted by a parent type in the chain (inherited members appear in multiple flat lists).
 				if (!emittedTmpVars.Add(tmpName))
 					continue;
@@ -405,12 +406,13 @@ public sealed partial class CliParserGenerator
 	/// </summary>
 	private static void EmitReparseOptionsMember(CodeWriter w, ParameterModel m, string tmpName, string fallback, string? environmentPrefix)
 	{
-		var text = tmpName + "Txt";
+		var text = ParamTemp(m, "roptText");
+		var parsed = ParamTemp(m, "roptParsed");
 		w.Line($"flags.TryGetValue({Quote(m.CliLongName)}, out var {text});");
 		if (ComputeEffectiveEnvVarName(m, environmentPrefix) is { } optEnvVar)
 		{
 			using (w.If($"{text} == null"))
-				EmitEnvironmentFallback(w, m, optEnvVar, text, tmpName + "EnvVal");
+				EmitEnvironmentFallback(w, m, optEnvVar, text, ParamTemp(m, "roptEnv"));
 		}
 
 		w.Line($"var {tmpName} = {fallback};");
@@ -418,7 +420,7 @@ public sealed partial class CliParserGenerator
 		{
 			// Re-parse from text if present, keeping static value if not.
 			// int, long, float and double parse differently from their nullable forms here.
-			var outArg = $"out var {tmpName}P";
+			var outArg = "out var " + parsed;
 			var reparse = m.TypeName switch
 			{
 				"int" or "long" => $"{m.TypeName}.TryParse({text}, {outArg})",
@@ -428,7 +430,7 @@ public sealed partial class CliParserGenerator
 			};
 			var cast = m.TypeName.EndsWith("?", StringComparison.Ordinal) ? "(" + GetCSharpCliType(m) + ")" : "";
 			var parseExpr = reparse is not null
-				? $"{reparse} ? {cast}{tmpName}P : {tmpName}"
+				? $"{reparse} ? {cast}{parsed} : {tmpName}"
 				: m.TypeName is "string" or "string?" ? $"{text} ?? {tmpName}" : $"{text} != null ? {text} : {tmpName}";
 			if (m.TypeName is "string" or "string?")
 				w.Line($"{tmpName} = {parseExpr};");
@@ -438,7 +440,7 @@ public sealed partial class CliParserGenerator
 		else if (m.ScalarKind == CliScalarKind.Enum && m.EnumTypeFq is not null)
 		{
 			// Re-parse enum from command-trailing flags; null-guard required (TryGetValue out-var is string?).
-			var evVar = "__ev_ropt_" + m.LocalVarName;
+			var evVar = ParamTemp(m, "ev_ropt");
 			using (w.If($"{text} is not null"))
 			{
 				w.If(
@@ -454,7 +456,7 @@ public sealed partial class CliParserGenerator
 			{
 				if (m.ExpandUserProfileBeforeBind)
 				{
-					var expanded = "__path_ropt_" + m.LocalVarName;
+					var expanded = ParamTemp(m, "path_ropt");
 					w.Line($"var {expanded} = global::Nullean.Argh.ArghPath.ExpandUserProfilePath({text});");
 					w.Line($"{tmpName} = new {infoType}({expanded});");
 				}
@@ -466,7 +468,7 @@ public sealed partial class CliParserGenerator
 			w.If($"{text} is not null", $"{tmpName} = {ToFileSystemInfo(m, text)};");
 		else if (m.ScalarKind == CliScalarKind.Glob)
 		{
-			var globVar = "__glob_ropt_" + m.LocalVarName;
+			var globVar = ParamTemp(m, "glob_ropt");
 			w.If(
 				$"{text} is not null && global::Nullean.Argh.Glob.TryParse({text}, {GlobKindLiteral(m)}, out var {globVar}, out _)",
 				$"{tmpName} = {globVar};"
@@ -474,7 +476,7 @@ public sealed partial class CliParserGenerator
 		}
 		else if (m.ScalarKind == CliScalarKind.Uri)
 		{
-			var uriVar = "__uri_ropt_" + m.LocalVarName;
+			var uriVar = ParamTemp(m, "uri_ropt");
 			w.If(
 				$"{text} is not null && global::System.Uri.TryCreate({text}, global::System.UriKind.RelativeOrAbsolute, out var {uriVar})",
 				$"{tmpName} = {uriVar};"
@@ -482,8 +484,8 @@ public sealed partial class CliParserGenerator
 		}
 		else if (m.ScalarKind == CliScalarKind.CustomParser && m.ParserTypeFq is not null)
 		{
-			var parserVar = "__parser_ropt_" + m.LocalVarName;
-			var pvVar = "__pv_ropt_" + m.LocalVarName;
+			var parserVar = ParamTemp(m, "parser_ropt");
+			var pvVar = ParamTemp(m, "pv_ropt");
 			using (w.If($"{text} is not null"))
 			{
 				w.Line($"var {parserVar} = new {m.ParserTypeFq}();");
@@ -495,8 +497,8 @@ public sealed partial class CliParserGenerator
 	private static void EmitBindCollectionParameter(CodeWriter w, ParameterModel p, bool multiFlagsAvailable, ParseFailure failure)
 	{
 		var flagKey = Escape(p.CliLongName);
-		var acc = p.LocalVarName + "_acc";
-		var element = "__ce_" + p.LocalVarName;
+		var acc = ParamTemp(p, "acc");
+		var element = ParamTemp(p, "ce");
 		var elemModel = ForElementParsing(p);
 		var missingRequired = $"Console.Error.WriteLine($\"Error: missing required flag --{flagKey}.\");";
 
@@ -517,7 +519,7 @@ public sealed partial class CliParserGenerator
 
 		if (p.CollectionSeparator is string sep)
 		{
-			var joined = p.LocalVarName + "Joined";
+			var joined = ParamTemp(p, "joined");
 			var missing = $"!flags.TryGetValue(\"{flagKey}\", out var {joined})";
 			if (p.IsRequired)
 				EmitParseError(w, missing, missingRequired, p, failure);
@@ -526,7 +528,7 @@ public sealed partial class CliParserGenerator
 
 			using (w.If($"!string.IsNullOrEmpty({joined})"))
 			{
-				var sepLocal = "__sep_" + p.LocalVarName;
+				var sepLocal = ParamTemp(p, "sep");
 				w.Line($"var {sepLocal} = {Quote(sep)};");
 				// netstandard2.0 has only the array overload of Split, and its IsNullOrEmpty isn't annotated, hence the '!'.
 				using (w.Foreach($"var __part in {joined}!.Split(new[] {{ {sepLocal} }}, StringSplitOptions.None)"))
@@ -541,7 +543,7 @@ public sealed partial class CliParserGenerator
 			if (!multiFlagsAvailable)
 				return;
 
-			var rawList = "__rawList_" + p.LocalVarName;
+			var rawList = ParamTemp(p, "rawList");
 			w.If($"!multiFlags.TryGetValue(\"{flagKey}\", out var {rawList})", $"{rawList} = new List<string>();");
 			using (w.Foreach($"var __raw in {rawList}"))
 				AddElement();
@@ -971,12 +973,11 @@ public sealed partial class CliParserGenerator
 	private static void EmitGlobValidation(CodeWriter w, ValidationTarget t)
 	{
 		var p = t.P;
-		var local = Naming.SanitizeIdentifier(p.LocalVarName);
-		var failuresVar = "__gf_" + local;
-		var msgVar = "__gmsg_" + local;
-		var globVar = "__gg_" + local;
-		var matchesVar = "__gm_" + local;
-		var itemVar = "__gx_" + local;
+		var failuresVar = ParamTemp(p, "gf");
+		var msgVar = ParamTemp(p, "gmsg");
+		var globVar = ParamTemp(p, "gg");
+		var matchesVar = ParamTemp(p, "gm");
+		var itemVar = ParamTemp(p, "gx");
 		var argToken = p.Kind == ParameterKind.Positional ? $"<{Escape(t.CliName)}>" : $"--{Escape(t.CliName)}";
 		var allowEmpty = p.Validations.Any(static c => c is GlobAllowEmptyConstraint);
 		// [MinLength] and [MaxLength] arrive as separate constraints; fold them into one range.
@@ -1088,9 +1089,9 @@ public sealed partial class CliParserGenerator
 		if (fsConstraints.Count == 0)
 			return;
 
-		var failuresVar = "__fsFailures_" + p.LocalVarName;
-		var itemVar = "__fsItem_" + p.LocalVarName;
-		var msgVar = "__fsMsg_" + p.LocalVarName;
+		var failuresVar = ParamTemp(p, "fsFailures");
+		var itemVar = ParamTemp(p, "fsItem");
+		var msgVar = ParamTemp(p, "fsMsg");
 		var argToken = p.Kind == ParameterKind.Positional ? $"<{Escape(t.CliName)}>" : $"--{Escape(t.CliName)}";
 
 		string AddFailure(string message) => $"{failuresVar}.Add({itemVar}.FullName + \": {message}\");";
